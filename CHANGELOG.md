@@ -7,8 +7,10 @@
 - Added `node scripts/verify.mjs` to record checks, logs and the exact commit tested (#4).
 - Added the [Korean orchestration manual](https://github.com/wlsdn020416/herdr-orchestra/blob/main/docs/manual.md) (#5).
 - Allowed limited GitHub PR commands for read-only Claude reviewers, clarified worktree paths, avoided narrow panes and added warnings when the selected OpenCode model cannot be confirmed (#6).
-- Added the `herchestra` npm package with the `herchestra install` installer and global `orch` command.
+- Added the `herchestra` npm package (#7) with the `herchestra install` installer and global `orch` command.
 - Added SemVer release instructions and a tag workflow that runs CI, optionally publishes to npm with provenance and creates GitHub Releases from these notes.
+- `orch spawn` starts the worker hidden with a warning instead of failing when the Herdr window is too narrow for a visible pane; read-only Claude workers are told to write files with the Write tool and may run `npm pack --dry-run`; worker footers locate `orch.mjs` from the module itself.
+- `orch diff --brief` and `orch status --brief` (both with `--json`) print one line per file or worker, and `orch diff <name> -- <path>` limits the patch to given paths.
 
 ## 0.7.0 (2026-12-17)
 
