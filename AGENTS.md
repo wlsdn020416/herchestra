@@ -36,7 +36,7 @@ sh tests/install.test.sh           # installer tests in a temporary home
 claude plugin validate .           # plugin manifest check (if Claude Code is installed)
 ```
 
-Run all of them before you report work as done. CI (`.github/workflows/ci.yml`) runs them on ubuntu and windows with Node 20, plus shellcheck.
+Run all of them before you report work as done. CI (`.github/workflows/ci.yml`) runs them on ubuntu and windows with Node 20 and 24, plus shellcheck.
 
 ## Rules for code
 
