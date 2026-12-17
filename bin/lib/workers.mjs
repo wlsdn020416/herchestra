@@ -1,0 +1,457 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { NAME_RE } from './constants.mjs';
+import { die, me, parseArgs, passthrough, run, runJson, sleep } from './util.mjs';
+import { loadState, reportsDir, statePath, stateRoot, updateState } from './state.mjs';
+import { readJsonFile, worker } from './config.mjs';
+
+function liveStatus(strict = false, previous = null) {
+  let ls = runJson('hc', ['ls', '--json', '--all'], { allowFail: true });
+  if (!ls && strict) die('hc ls failed: cannot see worker terminals, nothing was changed');
+  if (!ls && previous) return previous;
+  ls = ls || { terminals: [] };
+  const map = {};
+  for (const t of ls.terminals || []) map[t.address] = t;
+  return map;
+}
+
+// A worker is in scope when the caller owns it, when it predates ownership, or when its
+// owner terminal is gone (an orchestrator that restarted gets a new terminal ID).
+function inScope(w, any, live = null) {
+  if (any || !w.owner || w.owner === me()) return true;
+  return live ? !(live[w.owner] && live[w.owner].state === 'live') : false;
+}
+
+function* reportEntries(dir) {
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); }
+  catch (e) { if (e.code === 'ENOENT') return; throw e; }
+  for (const entry of entries) {
+    const match = /^(.+)-([1-9]\d*)\.md$/.exec(entry.name);
+    if (!match || !entry.isFile()) continue;
+    const [, name, number] = match;
+    const n = Number(number);
+    if (Number.isSafeInteger(n)) yield [name, n];
+  }
+}
+
+function reportAttempts(dir) {
+  const attempts = new Map();
+  for (const [name, n] of reportEntries(dir)) {
+    if (n > (attempts.get(name) || 0)) attempts.set(name, n);
+  }
+  return attempts;
+}
+
+export function cmdReport(argv) {
+  const a = parseArgs(argv, { opts: ['to', 'body-file'] });
+  const [name, outcome, ...words] = a._;
+  const summary = words.join(' ').trim().replace(/[\r\n]+/g, ' ');
+  if (!name || !NAME_RE.test(name) || !['DONE', 'STUCK', 'QUESTION'].includes(outcome) || !summary) {
+    die('usage: orch report <name> <DONE|STUCK|QUESTION> <summary...> [--to <terminal>] [--body-file <file>]');
+  }
+  const terminal = me();
+  const cwd = process.cwd();
+  const to = a.to ?? readJsonFile(path.join(stateRoot(), '.orchestra', 'parent.json'))?.parentTerminal;
+  if (!to) die('orch report needs --to <terminal> when no parent is recorded');
+  const head = run('git', ['rev-parse', 'HEAD'], { allowFail: true });
+  const dir = reportsDir(cwd);
+  let file;
+  try {
+    const body = a['body-file'] === undefined ? '' : fs.readFileSync(a['body-file'], 'utf8');
+    const text = [
+      `name: ${name}`, `outcome: ${outcome}`, `terminal: ${terminal}`, `cwd: ${cwd}`,
+      `head: ${head.ok ? head.out : '-'}`, `time: ${new Date().toISOString()}`, `summary: ${summary}`, '', body,
+    ].join('\n');
+    fs.mkdirSync(dir, { recursive: true });
+    // No state lock here: read-only workers can only write in the shared reports directory.
+    let n = reportAttempts(dir).get(name) || 0;
+    for (;;) {
+      if (!Number.isSafeInteger(++n)) die('report attempt number out of range');
+      file = path.join(dir, `${name}-${n}.md`);
+      try { fs.writeFileSync(file, text, { flag: 'wx' }); break; }
+      catch (e) { if (e.code !== 'EEXIST') throw e; }
+    }
+  } catch (e) { die(`cannot save report: ${e.message}`); }
+  console.log(file);
+  run('hc', ['send', to, `[${name}] ${outcome}: ${summary} (report: ${file})`]);
+}
+
+function latestReport(dir, name, attempt, w = {}) {
+  if (!attempt) return null;
+  const file = path.join(dir, `${name}-${attempt}.md`);
+  // Status only needs the first two lines, even for a long report.
+  // The header holds a cwd: leave room for the longest paths.
+  const header = Buffer.alloc(16384);
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    fs.readSync(fd, header);
+  } catch { return null; }
+  finally { if (fd !== undefined) fs.closeSync(fd); }
+  const text = header.toString();
+  const match = /^name: (.+)\r?\noutcome: (DONE|STUCK|QUESTION)\r?\n/.exec(text);
+  if (!match || match[1] !== name) return null;
+  // Names are reused after cleanup and shared across streams: the report must come from
+  // this worker's terminal and be newer than its start.
+  const field = k => (new RegExp(`^${k}: (.*)$`, 'm').exec(text) || [])[1];
+  if (w.terminal && field('terminal') !== w.terminal) return null;
+  const time = Date.parse(field('time')), started = Date.parse(w.started);
+  if (!Number.isNaN(started) && !(time >= started)) return null;
+  return { path: file, outcome: match[2], attempt };
+}
+
+export function cmdStatus(argv) {
+  const a = parseArgs(argv, { flags: ['json', 'any'] });
+  const state = loadState();
+  const live = liveStatus();
+  const reports = new Map();
+  const rows = Object.entries(state.workers).filter(([, w]) => inScope(w, a.any, live)).map(([name, w]) => {
+    const root = w.worktree?.repo || w.cwd || process.cwd();
+    if (!reports.has(root)) {
+      const dir = reportsDir(root);
+      reports.set(root, { dir, attempts: reportAttempts(dir) });
+    }
+    const { dir, attempts } = reports.get(root);
+    // The newest attempt can belong to another worker with this name: walk back to ours.
+    let report = null;
+    for (let n = attempts.get(name) || 0; n > 0 && !report; n--) report = latestReport(dir, name, n, w);
+    const t = live[w.terminal];
+    const st = !t ? 'gone' : t.state === 'finished' ? `finished(${t.exit_code ?? '?'})` : (t.status || 'running(no status)');
+    return { name, owner: w.owner ?? null, agent: w.role === 'orchestrator' ? `${w.agent} (orch)` : w.agent, role: w.role || 'worker', tier: w.tier || '-', model: w.model || (w.effort ? `effort=${w.effort}` : '-'), terminal: w.terminal, status: st, branch: w.worktree ? w.worktree.branch : '-', cwd: w.cwd, report };
+  });
+  if (a.json) { console.log(JSON.stringify(rows, null, 2)); return; }
+  if (!rows.length) { console.log(`no workers (${statePath()})`); return; }
+  for (const r of rows) r.report = r.report ? `${r.report.outcome}#${r.report.attempt}` : '-';
+  const cols = ['name', 'agent', 'tier', 'model', 'terminal', 'status', 'branch', 'report'];
+  const width = c => Math.max(c.length, ...rows.map(r => String(r[c]).length));
+  const line = r => cols.map(c => String(r[c]).padEnd(width(c))).join('  ');
+  console.log(line(Object.fromEntries(cols.map(c => [c, c.toUpperCase()]))));
+  for (const r of rows) console.log(line(r));
+}
+
+export function cmdSend(argv) {
+  const [name, ...rest] = argv;
+  if (!name || !rest.length) die('usage: orch send <name> <text...>');
+  const state = loadState();
+  const w = worker(state, name);
+  const text = rest.join(' ');
+  const res = runJson('hc', ['send', '--json', w.terminal, text], { allowFail: true });
+  if (!res) die(`hc send to ${w.terminal} failed`);
+  if (w.agent === 'codex' && res.started === false) {
+    sleep(1500);
+    const terminal = runJson('hc', ['get', w.terminal], { allowFail: true });
+    res.enter_sent = false;
+    if (!terminal) res.reason = 'cannot check worker status';
+    else if ((terminal.status?.state ?? terminal.status) === 'blocked') res.reason = 'worker is blocked';
+    else {
+      const screen = run('hc', ['read', w.terminal, '--lines', '12'], { allowFail: true });
+      const normalize = s => s.trim().replace(/\s+/g, ' ');
+      const prefix = normalize(text).slice(0, 30);
+      if (!screen.ok) res.reason = 'cannot read worker screen';
+      else if (!prefix || !normalize(screen.out).includes(prefix)) res.reason = 'message not visible';
+      else {
+        res.enter_sent = run('hc', ['keys', w.terminal, 'enter'], { allowFail: true }).ok;
+        res.reason = res.enter_sent ? 'message visible on screen' : 'failed to send Enter';
+      }
+    }
+    if (!res.enter_sent) {
+      res.delivered = 'uncertain';
+      res.hint = `orch read ${name}`;
+    }
+  }
+  console.log(JSON.stringify(res));
+}
+
+export function cmdRead(argv) {
+  const a = parseArgs(argv, { opts: ['lines'] });
+  const [name] = a._;
+  if (!name) die('usage: orch read <name> [--lines N]');
+  const w = worker(loadState(), name);
+  passthrough('hc', ['read', w.terminal, '--lines', a.lines || '60']);
+}
+
+function waitReports(targets) {
+  const dirs = new Map();
+  for (const target of targets) {
+    const { dir, name, w } = target;
+    target.report = null;
+    if (!w.terminal) continue;
+    if (!dirs.has(dir)) {
+      const attempts = new Map();
+      for (const [workerName, n] of reportEntries(dir)) {
+        if (!attempts.has(workerName)) attempts.set(workerName, []);
+        attempts.get(workerName).push(n);
+      }
+      dirs.set(dir, attempts);
+    }
+    const numbers = dirs.get(dir).get(name) || [];
+    for (const n of numbers.sort((a, b) => b - a)) {
+      if (n <= target.baseline) break;
+      target.report = latestReport(dir, name, n, w);
+      if (target.report) break;
+    }
+  }
+}
+
+function waitDone(names, timeout, json) {
+  const deadline = Date.now() + timeout * 1000;
+  const poll = Number(process.env.ORCH_TEST_POLL_MS) || 3000;
+  const grace = Number(process.env.ORCH_TEST_IDLE_GRACE_MS ?? 60000);
+  const state = loadState();
+  const roots = new Map();
+  function makeTarget(name, w) {
+    const root = w.worktree?.repo || w.cwd || process.cwd();
+    if (!roots.has(root)) roots.set(root, reportsDir(root));
+    return { name, w, dir: roots.get(root), baseline: 0 };
+  }
+  const selected = names.length ? [...new Set(names)] : Object.keys(state.workers);
+  let targets = selected.map(name => makeTarget(name, worker(state, name)));
+  waitReports(targets);
+  let live = liveStatus(true);
+  if (!names.length) {
+    targets = targets.filter(({ w, report }) => inScope(w, false, live) && !report);
+  }
+  for (const target of targets) target.baseline = target.report?.attempt || 0;
+
+  let pending = targets;
+  for (;;) {
+    waitReports(pending);
+    const now = Date.now();
+    let action = false;
+    for (const target of pending) {
+      const { w, report } = target;
+      const t = live[w.terminal];
+      const status = t?.status?.state ?? t?.status;
+      const turn = t?.status?.turn ?? t?.turn;
+      let outcome = 'pending';
+      let detail = w.terminal || '-';
+      if (report) {
+        outcome = report.outcome;
+        detail = report.path;
+      } else if (!t) outcome = w.reserved && !w.terminal ? 'pending' : 'gone';
+      else if (['finished', 'exited'].includes(t.state)) {
+        outcome = t.state;
+        detail = `exit ${t.exit_code ?? '?'}`;
+      } else if (['blocked', 'finished', 'exited'].includes(status)) outcome = status;
+      else if (status === 'idle' || status === 'done') {
+        if (status !== target.status || turn !== target.turn) target.idleSince = now;
+        if (!['claude', 'codex', 'opencode'].includes(w.agent) || now - target.idleSince >= grace) {
+          outcome = 'idle-no-report';
+        }
+      }
+      target.status = status;
+      target.turn = turn;
+      target.result = { name: target.name, outcome, detail };
+      if (['blocked', 'STUCK', 'QUESTION'].includes(outcome)) action = true;
+    }
+    pending = pending.filter(target => target.result.outcome === 'pending');
+    const remaining = deadline - Date.now();
+    if (action || !pending.length || remaining <= 0) {
+      const rows = targets.map(target => target.result);
+      if (json) console.log(JSON.stringify(rows));
+      else {
+        for (const r of rows) console.log(`${r.name}  ${r.outcome}  ${r.detail}`);
+        if (pending.length) console.log('pending: ' + pending.map(target => target.name).join(', '));
+      }
+      process.exitCode = action ? 3 : pending.length ? 2 : 0;
+      return;
+    }
+    sleep(Math.min(poll, remaining));
+    // Only use a terminal snapshot taken after the reservation was resolved.
+    const reservations = pending.filter(({ w }) => w.reserved && !w.terminal);
+    const workers = reservations.length ? loadState().workers : null;
+    const next = liveStatus(false, live);
+    for (const target of reservations) {
+      const w = workers[target.name];
+      if (!w) target.w = {};
+      else if (next !== live && (w.terminal || !w.reserved)) Object.assign(target, makeTarget(target.name, w));
+    }
+    live = next;
+  }
+}
+
+export function cmdWait(argv) {
+  if (argv[0] === 'done') {
+    const a = parseArgs(argv.slice(1), { opts: ['timeout'], flags: ['json'] });
+    const timeout = Number(a.timeout ?? 540);
+    if (!(timeout > 0 && Number.isFinite(timeout))) die('--timeout must be a positive number of seconds');
+    return waitDone(a._, timeout, a.json);
+  }
+  const a = parseArgs(argv, { opts: ['timeout'] });
+  const mode = a._[0] || 'any';
+  if (!['any', 'all'].includes(mode)) die('usage: orch wait [any|all] [--timeout S]');
+  const timeout = Number(a.timeout || 180);
+  if (!(timeout > 0)) die('--timeout must be a positive number of seconds');
+  if (mode === 'all') { passthrough('hc', ['wait', '--children', 'all', '--timeout', String(timeout)]); return; }
+
+  // `hc wait --children any` also returns news from finished workers it already reported and
+  // from terminals that are not this orchestration's workers. Keep only fresh news about our
+  // own workers (and messages to us); otherwise wait again until the timeout.
+  const deadline = Date.now() + timeout * 1000;
+  const live = liveStatus();
+  const state = loadState();
+  const mine = new Map();
+  for (const [name, w] of Object.entries(state.workers)) {
+    if (w.terminal && inScope(w, false, live)) mine.set(w.terminal, name);
+  }
+  const key = c => [c.status, c.turn, c.exit_code, c.reason].join('|');
+  let last = null;
+  for (;;) {
+    const remaining = Math.ceil((deadline - Date.now()) / 1000);
+    if (remaining <= 0) break;
+    const r = runJson('hc', ['wait', '--children', 'any', '--timeout', String(remaining), '--json'], { allowFail: true });
+    if (!r) die('hc wait failed');
+    last = r;
+    if (r.reason === 'message' || r.from) { console.log(JSON.stringify(r)); return; }
+    const children = r.children || [];
+    if (!children.length) break; // timeout or nothing to wait for
+    const fresh = children.filter(c => mine.has(c.terminal) && (state.workers[mine.get(c.terminal)].lastNews !== key(c)));
+    if (fresh.length) {
+      updateState(s => {
+        for (const c of fresh) { const w = s.workers[mine.get(c.terminal)]; if (w) w.lastNews = key(c); }
+      });
+      console.log(JSON.stringify({ ...r, children: fresh.map(c => ({ ...c, name: mine.get(c.terminal) })) }));
+      return;
+    }
+    sleep(2000); // only stale news: do not spin
+  }
+  console.log(JSON.stringify(last && !(last.children || []).length ? last : { ended: false, reason: 'timeout', children: [] }));
+}
+
+function preserveLegacyReport(name, worktree) {
+  const source = path.join(worktree.path, '.orchestra', `${name}.md`);
+  if (!fs.lstatSync(source, { throwIfNoEntry: false })?.isFile()) return;
+  const dir = reportsDir(worktree.repo);
+  fs.mkdirSync(dir, { recursive: true });
+  const dest = path.join(dir, `${name}-legacy.md`);
+  const tmp = `${dest}.${process.pid}.tmp`;
+  fs.copyFileSync(source, tmp, fs.constants.COPYFILE_EXCL);
+  fs.renameSync(tmp, dest);
+}
+
+export function cmdCleanup(argv) {
+  const a = parseArgs(argv, { flags: ['all', 'any', 'force', 'keep-worktree'] });
+  const state = loadState();
+  const live = liveStatus(true);
+  const names = a.all ? Object.keys(state.workers).filter(n => inScope(state.workers[n], a.any, live)) : a._;
+  if (a.all && !names.length) return;
+  if (!names.length) die('usage: orch cleanup <name...> | --all [--any] [--force] [--keep-worktree]');
+  const unknown = names.filter(n => !state.workers[n]);
+  if (unknown.length) die(`no worker named ${unknown.join(', ')} in ${statePath()}; nothing was changed`);
+  for (const name of names) {
+    const w = state.workers[name];
+    if (!inScope(w, a.any, live)) {
+      die(`worker ${name} is owned by live terminal ${w.owner}; use --any to override`);
+    }
+  }
+  const removed = [];
+  for (const name of names) {
+    const w = state.workers[name];
+    const t = w.terminal ? live[w.terminal] : null;
+    if (t && t.state === 'live') run('hc', ['kill', w.terminal], { allowFail: true });
+    if (t) run('hc', ['rm', w.terminal], { allowFail: true });
+    let note = w.terminal ? 'terminal removed' : 'reservation removed';
+    // a sub-orchestrator's own workers live in its worktree's state: clean them up first
+    const subState = w.role === 'orchestrator' && w.worktree
+      ? readJsonFile(path.join(w.worktree.path, '.orchestra', 'state.json')) : null;
+    if (subState && Object.keys(subState.workers || {}).length) {
+      const sub = spawnSync(process.execPath, [path.resolve(process.argv[1]), 'cleanup', '--all', '--any', ...(a.force ? ['--force'] : [])],
+        { cwd: w.worktree.path, encoding: 'utf8', windowsHide: true });
+      const lines = `${sub.stdout || ''}${sub.stderr || ''}`.trim();
+      if (lines) console.log(lines.split(/\r?\n/).map(s => `  ${name}/${s}`).join('\n'));
+      if (sub.status !== 0) {
+        console.error(`${name}: recursive cleanup failed (${sub.error?.message || sub.signal || sub.status}); record and worktree kept: ${w.worktree.path}`);
+        process.exitCode = 1;
+        continue;
+      }
+      note += '; its workers cleaned up';
+    }
+    if (w.worktree && !a['keep-worktree'] && fs.existsSync(w.worktree.path)) {
+      const dirty = run('git', ['-C', w.worktree.path, 'status', '--porcelain'], { allowFail: true });
+      if (dirty.ok && dirty.out && !a.force) {
+        note += `; worktree kept (uncommitted changes): ${w.worktree.path}`;
+      } else {
+        try { preserveLegacyReport(name, w.worktree); }
+        catch (e) {
+          console.error(`${name}: cannot preserve legacy report (${e.message}); record and worktree kept: ${w.worktree.path}`);
+          process.exitCode = 1;
+          continue;
+        }
+        const r = run('git', ['-C', w.worktree.repo, 'worktree', 'remove', ...(a.force ? ['--force'] : []), w.worktree.path], { allowFail: true });
+        note += r.ok ? `; worktree removed (branch ${w.worktree.branch} kept)` : `; worktree not removed: ${r.err}`;
+      }
+    }
+    removed.push(name);
+    console.log(`${name}: ${note}`);
+  }
+  // save before touching the window, so a missing window cannot lose the cleanup
+  const after = updateState(s => { for (const n of removed) delete s.workers[n]; return s; });
+
+  // close orch tabs that orch created and that now hold only their root shell
+  const used = new Set(Object.values(after.workers).map(w => w.tab));
+  const l = runJson('herdr-app', ['ls'], { allowFail: true });
+  if (!l) { console.log('Herdr window not reachable: orch tabs left open'); return; }
+  const closed = [];
+  const gone = [];
+  for (const [tabId, info] of Object.entries(after.tabs || {})) {
+    if (used.has(tabId)) continue;
+    let tab = null;
+    for (const sp of l.spaces || []) for (const tb of sp.tabs || []) if (tb.id === tabId) tab = tb;
+    if (!tab) { gone.push(tabId); continue; }
+    const others = (tab.terminals || []).filter(t => t.terminal !== info.rootTerminal);
+    if (!others.length) {
+      run('herdr-app', ['do', 'tab.close', '--id', tabId, '--confirmed', 'true'], { allowFail: true });
+      closed.push(tabId);
+      console.log(`closed tab ${tab.name || tabId}`);
+    }
+  }
+  if (closed.length || gone.length) updateState(s => { for (const id of [...closed, ...gone]) delete s.tabs[id]; });
+}
+
+export function cmdDiff(argv) {
+  const a = parseArgs(argv, { flags: ['full'] });
+  const [name] = a._;
+  if (!name) die('usage: orch diff <name> [--full]');
+  const w = worker(loadState(), name);
+  if (!w.worktree) die(`${name} has no worktree`);
+  const range = `${w.worktree.base || 'main'}...${w.worktree.branch}`;
+  console.log(run('git', ['-C', w.worktree.repo, 'log', '--oneline', range.replace('...', '..')], { allowFail: true }).out || '(no commits yet)');
+  const uncommitted = run('git', ['-C', w.worktree.path, 'status', '--porcelain'], { allowFail: true }).out;
+  if (uncommitted) console.log(`uncommitted in worktree:\n${uncommitted}`);
+  passthrough('git', ['-C', w.worktree.repo, 'diff', a.full ? range : '--stat', ...(a.full ? [] : [range])]);
+}
+
+export function cmdMerge(argv) {
+  const a = parseArgs(argv, { opts: ['check', 'message'] });
+  const [name] = a._;
+  if (!name) die('usage: orch merge <name> [--check "<command>"] [--message <m>]');
+  const w = worker(loadState(), name);
+  if (!w.worktree) die(`${name} has no worktree`);
+  const repo = w.worktree.repo;
+  const dirtyWt = run('git', ['-C', w.worktree.path, 'status', '--porcelain'], { allowFail: true }).out;
+  if (dirtyWt) die(`${name} has uncommitted changes in ${w.worktree.path}: ask the worker to commit, or commit them yourself`);
+  const dirty = run('git', ['-C', repo, 'status', '--porcelain', '--untracked-files=no'], { allowFail: true }).out;
+  if (dirty) die(`the main checkout has uncommitted changes: commit or stash them first`);
+  const cur = run('git', ['-C', repo, 'rev-parse', '--abbrev-ref', 'HEAD']).out;
+  const base = w.worktree.base || 'main';
+  if (cur !== base) die(`main checkout is on ${cur}, but ${name} branched from ${base}: switch first`);
+  const ahead = run('git', ['-C', repo, 'rev-list', '--count', `${cur}..${w.worktree.branch}`], { allowFail: true }).out;
+  if (ahead === '0') die(`${w.worktree.branch} has no commits that ${cur} lacks: nothing to merge`);
+  const before = run('git', ['-C', repo, 'rev-parse', 'HEAD']).out;
+  const msg = a.message || `Merge ${w.worktree.branch}`;
+  const m = run('git', ['-C', repo, 'merge', '--no-ff', '-m', msg, w.worktree.branch], { allowFail: true });
+  if (!m.ok) {
+    run('git', ['-C', repo, 'merge', '--abort'], { allowFail: true });
+    die(`merge of ${w.worktree.branch} failed and was aborted:\n${m.out}\n${m.err}`);
+  }
+  console.log(`merged ${w.worktree.branch} into ${cur}`);
+  if (a.check) {
+    const shell = process.platform === 'win32' ? ['powershell', ['-NoProfile', '-Command', a.check]] : ['sh', ['-c', a.check]];
+    const r = spawnSync(shell[0], shell[1], { cwd: repo, stdio: 'inherit', windowsHide: true });
+    if (r.status !== 0) die(`check failed after merge (exit ${r.status}). Undo with: git -C "${repo}" reset --hard ${before}`);
+    console.log('check passed');
+  }
+}
