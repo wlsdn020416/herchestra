@@ -13,7 +13,8 @@ let tools;
 
 function run(args, { cwd, env = process.env } = {}) {
   const result = spawnSync(process.execPath, args, {
-    cwd, env, encoding: 'utf8', timeout: 10_000, windowsHide: true,
+    // One CLI call can start several Git and stub processes on slow Windows runners.
+    cwd, env, encoding: 'utf8', timeout: windows ? 60_000 : 10_000, windowsHide: true,
   });
   assert.ifError(result.error);
   return result;
