@@ -209,7 +209,7 @@ test('Claude --readonly limits built-ins and only permits report edits', (t) => 
   assert.equal(argv[argv.indexOf('--allowedTools') + 2], '--disallowedTools');
   // git diff/log/show --output would write anywhere despite the git inspection rules
   assert.deepEqual(argv[argv.indexOf('--disallowedTools') + 1].split(','),
-    ['Bash(git * --output*)', 'PowerShell(git * --output*)', 'Bash(git *--output=*)', 'PowerShell(git *--output=*)']);
+    ['Bash(git * --output *)', 'PowerShell(git * --output *)', 'Bash(git *--output=*)', 'PowerShell(git *--output=*)']);
   assert.equal(argv[argv.indexOf('--disallowedTools') + 2], '--permission-mode');
   const tools = argv[argv.indexOf('--allowedTools') + 1].split(',');
   for (const tool of ['Bash(hc send:*)', 'PowerShell(hc send:*)', 'Read', 'Grep', 'Glob', 'Bash(git diff:*)', 'PowerShell(git diff:*)']) {
@@ -699,6 +699,10 @@ test('status ignores a report from another terminal or from before the worker st
   assert.equal(report(), null);
   write('t-worker', '2026-12-17T09:00:00.000Z');
   assert.equal(report().outcome, 'DONE');
+  // a newer attempt from another worker with this name does not hide ours
+  writeFileSync(path.join(dir, 'job-2.md'),
+    'name: job\noutcome: STUCK\nterminal: t-other\ncwd: x\nhead: -\ntime: 2026-12-17T10:00:00.000Z\nsummary: s\n');
+  assert.deepEqual([report().outcome, report().attempt], ['DONE', 1]);
 });
 
 test('report validates input before writing and preserves results if sending fails without git', (t) => {
