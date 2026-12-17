@@ -80,7 +80,7 @@ Use this unless the user asks for something else:
 6. Clean up    orch cleanup --all
 ```
 
-Small, single-file tasks can skip steps 3-4. Trivial tasks need no workers at all: do them yourself.
+Skip steps 3-4 for small, single-file tasks only if repository rules allow it. Do trivial tasks yourself. Keep required PR reviews.
 
 ### Structures
 
@@ -107,7 +107,7 @@ orch spawn codex frontend --orchestrator --tier large --task-file .orchestra/str
 - One level only: a sub-orchestrator cannot start another. Use 2-3 streams at most, with no shared files and the contracts between streams written into each stream task.
 - Claude sub-orchestrators get full tool access (they run orch, git and tests unattended). Codex and OpenCode use their own approval settings.
 - It cannot ask the user: it sends `[name] QUESTION: ...` to you. Answer with `orch send <name> "..."`, or ask the user first.
-- Its `DONE` report means the stream is merged on its branch; start the stream review with `orch diff <name> --brief` and merge it into main with `orch merge <name> --check "<tests>"` like any worker.
+- Its `DONE` report means the stream is merged on its branch. Start the stream review with `orch diff <name> --brief` and merge it into the work branch with `orch merge <name> --check "<tests>"` like any worker.
 - `orch cleanup <name>` stops the sub-orchestrator and its workers. If recursive cleanup fails, inspect the error and retry. The stream record and worktree remain.
 
 ## 1. Plan before launching
@@ -117,6 +117,7 @@ orch spawn codex frontend --orchestrator --tier large --task-file .orchestra/str
 - **Fix the contracts first**: when pieces meet (a function one writes and another calls, a file path, a data format), write the exact names and shapes into both tasks.
 - For each piece decide: agent, tier (or model), name (`a-z0-9-_`, max 32), files it may change, what "done" means, and the check that proves it (for example "done when `npm test` passes, then commit").
 - Choose at least two distinct reviewers who did not build the piece. Ask the user if authorship is unclear.
+- Assign each worker a counterexample and related tests. Require their results before DONE. Leave full verification optional for workers.
 - Tell the user the plan in a few lines (workers, agents, tiers, reviewers) before launching more than one worker.
 
 ## 2. Launch
@@ -148,7 +149,7 @@ orch spawn codex landing-ui --worktree --tier small "Restyle web/landing.html an
 
 ## 4. Independent review and fixes
 
-- Never trust a report alone. Start with `orch diff <name> --brief` for committed file counts and the head SHA. Open full patches only for files you need with `orch diff <name> -- <path>...`. Run the check yourself.
+- Never trust a report alone. Start with `orch diff <name> --brief` for committed file counts and the head SHA. Open full patches only for files you need with `orch diff <name> -- <path>...`. Reproduce suspect cases.
 - For visual work, take a screenshot (`herdr-app shot`) or open the page and look at it.
 - Run `orch review` for each committed branch. Use the actual base branch and the reviewers from the plan. For example, after OpenCode builds `orch/api-auth`, run these commands in separate calls.
   ```sh
@@ -156,15 +157,25 @@ orch spawn codex landing-ui --worktree --tier small "Restyle web/landing.html an
   orch wait done
   orch review collect auth-review
   ```
+- Keep first reviews independent. Share evidence only for matching SHAs and environments. Ask one reviewer to try real-world counterexamples and another to check compatibility and failure paths. Allow overlap.
 - Keep verdicts private until all reviewers report. Check `orch review list` for missing files. Treat `no result` as incomplete.
-- Read `.orchestra/reviews/auth-review/report.md`. Check agreed findings first, then each agent's unique findings. Verify each scenario yourself. Nearby lines can describe different bugs.
-- For a new revision, start a new review. Omit `--id` for a generated ID and collect with the printed ID.
+- Read `.orchestra/reviews/auth-review/report.md`. Check shared and unique findings. Use the three-line grouping only to locate issues.
 - Send confirmed fixes back to the builder (`orch send <name> "..."`), or spawn a new worker on the same branch's area after cleaning up the old one. Escalate the tier if the same worker failed twice.
 
 ## 5. Merge
 
-- Merge branches one at a time with `orch merge <name> --check "<test command>"`: it needs a clean main checkout on the branch the worker started from, aborts on conflicts, and tells you how to undo if the check fails. Do not push unless the user asks.
-- On a conflict: merge the other branches first, then ask the conflicting worker (`orch send`) to rebase on the new main, or resolve it yourself.
+- Merge one branch at a time. Run an integration check at each merge with `orch merge <name> --check "<test command>"`. Use a clean main checkout on the branch the worker started from. Stop on check failure and inspect the merge commit. Do not push unless the user asks.
+- On conflict, merge the other branches first. Then ask the worker (`orch send`) to rebase on the updated work branch or resolve it yourself.
+
+### PRs in herdr-orchestra
+
+- Follow `CONTRIBUTING.md`. Keep at least two independent non-authors per PR, excluding yourself, until decision 0001 records five R0/R1 entries. Exclude #6–#8. Then apply the switch and audit rules.
+- Own the last edit. Run `node scripts/verify.mjs` on clean final integration HEAD before push. Repeat after any SHA or environment change. Put the JSON path and summary in the PR. Never substitute worker JSON.
+- On check or CI failure, stop. Record `owner | SHA | first failing check | next action | pause reason` on one line in the PR or, before opening it, in `.orchestra/handoff.md`. Use `미상` for an unknown reason.
+- Keep each reviewer's PR verdict. Skip reposting the full report.
+- Have authors map every PR review ID/finding number once in one comment. Group only identical failing inputs, results and fixes. Answer once per defect at the highest severity.
+- Run re-checks alongside CI. Send only original high/medium reviewers the previous and current SHAs, their findings, the counterexample and new JSON path. Use their existing sessions. Recall low-only reviewers only for a new high-risk change.
+- Match PR HEAD to the evidence. Check CI and review requirements. Post the merge conditions. Only the authorized orchestrator may squash-merge.
 
 ## 6. Clean up
 
