@@ -11,28 +11,32 @@ jobs:
   checks:
     uses: ./.github/workflows/ci.yml
 
-  release:
+  prepare:
     needs: checks
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      id-token: write
-    env:
-      HAS_NPM_TOKEN: ${{ secrets.NPM_TOKEN != '' }}
+    outputs:
+      publish: ${{ secrets.NPM_TOKEN != '' }}
+      notes: ${{ steps.notes.outputs.notes }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - name: Require a commit on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-          registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - name: Verify tag and extract release notes
+        id: notes
         run: |
           node --input-type=module <<'NODE'
-          import { readFileSync, writeFileSync } from 'node:fs';
+          import { appendFileSync, readFileSync } from 'node:fs';
           const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
+          if (!/^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$/.test(version)) {
+            throw new Error(`Expected a stable X.Y.Z version, got ${version}`);
+          }
           if (process.env.GITHUB_REF_NAME !== 'v' + version) {
             throw new Error(`Expected tag v${version}, got ${process.env.GITHUB_REF_NAME}`);
           }
@@ -40,15 +44,46 @@ jobs:
           const section = sections.find(text => text.split(/\s/, 1)[0] === version);
           const notes = section?.split('\n').slice(1).join('\n').trim();
           if (!notes) throw new Error(`Missing CHANGELOG.md notes for ${version}`);
-          writeFileSync('release-notes.md', notes + '\n');
+          appendFileSync(process.env.GITHUB_OUTPUT, 'notes=' + JSON.stringify(notes) + '\n');
           NODE
       - run: npm pack --dry-run
-      - name: Create GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file release-notes.md
+
+  publish:
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
       - name: Publish to npm
-        if: env.HAS_NPM_TOKEN == 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish --provenance --access public
+
+  release:
+    needs: [prepare, publish]
+    if: >-
+      ${{ !cancelled() && needs.prepare.result == 'success' &&
+          (needs.publish.result == 'success' ||
+           (needs.prepare.outputs.publish == 'false' && needs.publish.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NOTES: ${{ fromJSON(needs.prepare.outputs.notes) }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file - <<< "$NOTES"

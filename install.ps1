@@ -63,16 +63,20 @@ Copy-Item (Join-Path $repo 'bin\*') $orchBin -Recurse -Force
 Write-Note "$orchBin (run: node `"$orchBin\orch.mjs`" help)"
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Write-Note 'warning: node is not on PATH; orch needs Node 18+' }
 
-# 2. Claude Code plugin
+# 2. Claude Code plugin. A Git checkout can be updated locally, an npm cache can disappear.
+$marketplace = 'wlsdn020416/herdr-orchestra'
+if (Test-Path -LiteralPath (Join-Path $repo '.git')) { $marketplace = $repo }
 if ($SkipPlugin -or $TargetHome -ne $HOME) {
   Write-Step 'Claude Code plugin: skipped'
 } elseif (Get-Command claude -ErrorAction SilentlyContinue) {
   Write-Step 'Claude Code plugin'
-  & claude plugin marketplace add $repo
+  & claude plugin marketplace add $marketplace
+  if ($LASTEXITCODE -ne 0) { Write-Note 'already registered? run: claude plugin marketplace update herdr-orchestra' }
   & claude plugin install 'herdr-orchestra@herdr-orchestra'
+  if ($LASTEXITCODE -ne 0) { Write-Note 'already installed? run: claude plugin update herdr-orchestra@herdr-orchestra' }
 } else {
   Write-Step 'Claude Code not found: install it, then run'
-  Write-Note "claude plugin marketplace add `"$repo`""
+  Write-Note "claude plugin marketplace add `"$marketplace`""
   Write-Note 'claude plugin install herdr-orchestra@herdr-orchestra'
 }
 

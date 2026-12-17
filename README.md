@@ -68,7 +68,9 @@ npx herchestra install
 
 Windows, macOS, Linux에서 스킬과 플러그인, `orch`를 설치합니다. Claude Code 플러그인 등록을 건너뛰려면 `--skip-plugin`을 붙입니다. `--full-access`는 Codex와 OpenCode의 승인 요청을 끄므로 신뢰하는 환경에서만 사용하세요.
 
-`npm i -g herchestra`로 전역 설치하면 PATH에서 `orch`와 `herchestra`를 사용할 수 있습니다. 스킬과 플러그인도 설치하려면 `herchestra install`을 실행하세요.
+`npm i -g herchestra`로 전역 설치하면 PATH에서 `orch`와 `herchestra`를 사용할 수 있습니다. 스킬과 플러그인도 설치하려면 `herchestra install`을 실행하세요. 이미 다른 도구가 `orch` 명령을 사용한다면 충돌을 피하려고 전역 설치 대신 `npx herchestra install`을 사용하세요.
+
+npm 설치는 Claude Code 마켓플레이스로 GitHub 저장소 `wlsdn020416/herdr-orchestra`를 등록합니다. Git 클론에서 설치하면 로컬 저장소를 등록합니다.
 
 ### Git으로 설치
 

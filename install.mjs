@@ -3,12 +3,12 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { VERSION } from './bin/lib/constants.mjs';
 
-const help = `herdr-orchestra ${VERSION}
+const help = `herchestra ${VERSION}
 
 Usage:
   herchestra install [--full-access] [--skip-plugin]
-  herdr-orchestra help
-  herdr-orchestra --version
+  herchestra help
+  herchestra --version
 
   --full-access  Run Codex and OpenCode without approval prompts.
   --skip-plugin  Skip Claude Code plugin registration.`;
@@ -44,6 +44,6 @@ switch (command) {
   case '--version': case 'version': console.log(VERSION); break;
   case undefined: case 'help': case '--help': case '-h': console.log(help); break;
   default:
-    console.error(`Unknown command: ${command}. See herdr-orchestra help.`);
+    console.error(`Unknown command: ${command}. See herchestra help.`);
     process.exitCode = 2;
 }
