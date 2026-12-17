@@ -17,11 +17,11 @@ Codex, OpenCode, Claude Code 중 가용한 도구를 고른다. 역할은 작업
 
 | PR | 구현 작업자 | 개설부터 병합까지 | 리뷰 반영 수정 | 리뷰어별 단독 발견 결함(high·medium) |
 |---|---|---|---|---|
-| #7 | 1명 | 3시간 5분 58초 | 1회 | Sonnet 3건, GLM 0건 |
+| #7 | 1명 | 3시간 5분 58초 | 1회 | Sonnet 2건, GLM 0건 |
 | #8 | 2명 병렬 | 16분 47초 | 1회 | Sonnet 0건, DeepSeek 0건 |
 
 두 PR 모두 high는 없었다. #7의 설치 도움말 오류는 두 리뷰어가 모두 medium으로 지적했다.
-#8의 diff 기본 출력 변경은 Sonnet이 medium, DeepSeek가 low로 지적해 같은 결함을 둘 다 찾은 것으로 셌다.
+#8의 diff 기본 출력 변경은 Sonnet이 medium, DeepSeek가 low로 지적해 같은 결함을 둘 다 찾은 것으로 셌다. 같은 기준으로 #7의 CHANGELOG 지적(Sonnet medium, GLM low)도 둘 다 찾은 것으로 셌다.
 두 PR은 작업 규모와 대기 원인이 달랐고, #7에는 소유자가 작업을 일시 중단한 시간도 포함됐다.
 이 기록만으로 어느 방식이 더 빠른지 판단하지 않았다. 전달 바이트는 토큰 수로 환산하지 않았다.
 
