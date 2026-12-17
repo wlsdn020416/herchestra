@@ -1,14 +1,14 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
-function checks(cwd, os) {
-  const lib = path.join(cwd, 'bin/lib');
-  const modules = existsSync(lib) ? readdirSync(lib).filter(f => f.endsWith('.mjs')).sort() : [];
+function checks(git, os) {
+  const modules = git('ls-tree', '-r', '--name-only', '-z', 'HEAD', 'bin/lib')
+    .toString().split('\0').filter(f => f.endsWith('.mjs')).sort();
   return [
-    ...['bin/orch.mjs', ...modules.map(f => 'bin/lib/' + f)].map(file => ({
+    ...['bin/orch.mjs', ...modules].map(file => ({
       name: 'syntax', argv: ['node', '--check', file],
     })),
     { name: 'tests', argv: ['node', '--test'] },
@@ -21,14 +21,14 @@ function checks(cwd, os) {
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
-function execute([tool, ...args], cwd) {
+export function execute([tool, ...args], cwd, os = process.platform, spawn = spawnSync) {
   const options = { cwd, windowsHide: true, encoding: 'utf8', maxBuffer: Infinity };
-  const result = spawnSync(tool === 'node' ? process.execPath : tool, args, options);
+  const result = spawn(tool === 'node' ? process.execPath : tool, args, options);
   // Windows npm shims need cmd.exe. Only fixed commands, never file or CLI inputs, use it.
-  if (process.platform === 'win32' && result.error?.code === 'ENOENT' &&
+  if (os === 'win32' && result.error?.code === 'ENOENT' &&
       (tool === 'claude' || tool === 'shellcheck') &&
-      spawnSync('where.exe', ['/q', tool + '.cmd'], options).status === 0) {
-    return spawnSync('cmd.exe', ['/d', '/c', tool + '.cmd', ...args], options);
+      spawn('where.exe', ['/q', tool + '.cmd'], options).status === 0) {
+    return spawn('cmd.exe', ['/d', '/c', tool + '.cmd', ...args], options);
   }
   return result;
 }
@@ -54,27 +54,38 @@ function summary({ head, base, mergeBase, checks }) {
 }
 
 export function verify({ cwd = process.cwd(), base = 'main', out = '.orchestra/verify',
-  os = process.platform, exec = execute } = {}) {
+  os = process.platform, exec = (argv, dir) => execute(argv, dir, os) } = {}) {
   const git = (...args) => execFileSync('git', args, { cwd, maxBuffer: Infinity, windowsHide: true });
+  const dir = path.resolve(cwd, out);
+  const relative = path.relative(cwd, dir).split(path.sep).join('/');
+  const outputPrefix = '?? ' + relative + '/';
   function cleanHead() {
-    if (git('status', '--porcelain', '--untracked-files=no').length) {
-      throw new Error('Uncommitted changes to tracked files. Commit or stash them before verification.');
+    // Keep tracked changes visible even under out. Disable renames for one path per record.
+    const entries = git('status', '--porcelain', '--untracked-files=all', '-z', '--no-renames')
+      .toString().split('\0');
+    if (entries.some(entry => entry && !entry.startsWith(outputPrefix))) {
+      throw new Error('Uncommitted changes or untracked files. Commit or stash them before verification.');
     }
     return git('rev-parse', 'HEAD').toString().trim();
   }
 
   const head = cleanHead();
   const mergeBase = git('merge-base', '--', base, head).toString().trim();
-  const patchHash = sha256(git('diff', `${mergeBase}..${head}`));
-  const dir = path.resolve(cwd, out);
+  const patchHash = sha256(git('-c', 'core.quotePath=true', 'diff', '--no-ext-diff', '--no-textconv',
+    '--no-color', '--full-index', '--unified=3', '--diff-algorithm=myers', '--no-renames',
+    `${mergeBase}..${head}`));
   const versions = new Map();
   const logs = new Map();
 
-  const results = checks(cwd, os).map(({ name, argv, skip, optional }, i) => {
+  const results = checks(git, os).map(({ name, argv, skip, optional }, i) => {
     const start = performance.now();
     const result = skip ? null : exec(argv, cwd);
     const durationMs = Math.round(performance.now() - start);
-    const skipReason = skip || (optional && result?.error?.code === 'ENOENT' ? 'not installed' : null);
+    let skipReason = skip || null;
+    if (optional && result?.error) {
+      if (result.error.code === 'ENOENT') skipReason = 'not installed';
+      else if (os === 'win32') skipReason = 'cannot start: ' + result.error.code;
+    }
     const exitCode = result?.status ?? null;
     const status = skipReason ? 'skipped' : !result?.error && exitCode === 0 ? 'pass' : 'fail';
     const tool = argv[0];
@@ -100,7 +111,7 @@ export function verify({ cwd = process.cwd(), base = 'main', out = '.orchestra/v
   return { json, markdown, exitCode: results.some(c => c.status === 'fail') ? 1 : 0 };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
   try {
     const args = {};
     const argv = process.argv.slice(2);
