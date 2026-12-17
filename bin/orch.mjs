@@ -222,10 +222,32 @@ function loadConfig() {
 // returns { model, effort } for an agent and tier (fields may be null)
 function resolveTier(agent, tier) {
   if (!TIERS.includes(tier)) die(`--tier must be one of ${TIERS.join(', ')}`);
-  const entry = (loadConfig().tiers[agent] || {})[tier];
+  return tierEntry(agent, tier);
+}
+
+const OPENCODE_HINT = 'opencode tiers are unset: --tier uses OpenCode\'s default model; set them with orch tier set opencode <tier> <provider/model>';
+
+function tierEntry(agent, tier) {
+  return resolveTierEntry((loadConfig().tiers[agent] || {})[tier]);
+}
+function resolveTierEntry(entry) {
   if (entry == null) return { model: null, effort: null };
   if (typeof entry === 'string') return { model: entry, effort: null };
   return { model: entry.model || null, effort: entry.effort || null };
+}
+
+// where each tier value comes from: default, user or repo (the last file that mentions the key wins)
+function tierSource(agent, tier) {
+  let src = 'default';
+  for (const [label, p] of [['user', userConfigPath()], ['repo', repoConfigPath()]]) {
+    const c = readJsonFile(p);
+    if (c && c.tiers && c.tiers[agent] && Object.hasOwn(c.tiers[agent], tier)) src = label;
+  }
+  return src;
+}
+
+function opencodeTiersUnset() {
+  return TIERS.every(t => !tierEntry('opencode', t).model);
 }
 
 function worker(state, name) {
@@ -465,10 +487,12 @@ function prepareSpawn(a, review) {
   // everything that can fail cheaply happens before anything is created
   let model = a.model || null; // explicit --model wins over --tier
   let effort = null;
+  let tierWarning = null;
   if (a.tier !== undefined) {
     const t = resolveTier(agent, a.tier);
     if (!model) model = t.model;
     effort = t.effort;
+    if (agent === 'opencode' && !model) tierWarning = OPENCODE_HINT;
   }
   const cwd = path.resolve(a.cwd || process.cwd());
   // set when this checkout belongs to a sub-orchestrator (written by its parent)
@@ -495,7 +519,7 @@ function prepareSpawn(a, review) {
     plan = { path: wtPath, branch, repo, base, baseSha };
   }
 
-  return { a, agent, name, task, orchestrator, model, effort, cwd, parentInfo, role, plan, review, readonly, reports: reportsDir(cwd) };
+  return { a, agent, name, task, orchestrator, model, effort, cwd, parentInfo, role, plan, review, readonly, tierWarning, reports: reportsDir(cwd) };
 }
 
 // A lost hc run reply is not proof that the terminal never started.
@@ -523,7 +547,7 @@ function checkLaunch(name, wt, cwd) {
   return {};
 }
 
-function spawnWorker({ a, agent, name, task, orchestrator, model, effort, cwd, parentInfo, role, plan, review, readonly, reports }) {
+function spawnWorker({ a, agent, name, task, orchestrator, model, effort, cwd, parentInfo, role, plan, review, readonly, tierWarning, reports }) {
   // reserve the name under the state lock (parallel spawns)
   const taken = updateState(s => {
     if (s.workers[name]) return true;
@@ -602,6 +626,7 @@ function spawnWorker({ a, agent, name, task, orchestrator, model, effort, cwd, p
   // Codex stops at a "Trust this folder?" dialog for repositories it has not trusted yet.
   // Do not answer it for the user: warn so the orchestrator can ask.
   const warnings = [];
+  if (tierWarning) warnings.push(tierWarning);
   const trustRoot = wt ? wt.repo : stateRoot(cwd);
   if (agent === 'codex' && !codexTrusted(trustRoot)) {
     warnings.push(`codex has not trusted ${trustRoot}: it will stop at a trust dialog. Ask the user, then answer in its pane (orch read ${name}).`);
@@ -1207,6 +1232,86 @@ function cmdModels() {
   }
 }
 
+function tierValue(e) {
+  const { model, effort } = resolveTierEntry(e);
+  return [model || 'default', effort && `effort=${effort}`].filter(Boolean).join(' ');
+}
+
+function writeJsonAtomic(p, obj) {
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  const tmp = `${p}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n');
+  fs.renameSync(tmp, p);
+}
+
+// check an OpenCode model id against `opencode models`; returns a warning string when it cannot check
+function checkOpencodeModel(model) {
+  const { prefix, batch } = resolveProgram('opencode');
+  if (batch || !findOnPath('opencode')) return 'could not run opencode models: model id not checked';
+  const r = run(prefix[0], [...prefix.slice(1), 'models'], { allowFail: true, timeout: 20000 });
+  if (!r.ok) return 'could not run opencode models: model id not checked';
+  const ids = r.out.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (!ids.includes(model)) {
+    die(`unknown OpenCode model ${model}: run opencode models to list the ids (or pass --no-check)`);
+  }
+  return null;
+}
+
+function cmdTier(argv) {
+  const a = parseArgs(argv, { flags: ['repo', 'no-check'], opts: ['effort'] });
+  const [sub, agent, tier, model, ...extra] = a._;
+  if (!sub) {
+    const unrelated = a.effort !== undefined || a.repo || a['no-check'];
+    if (unrelated) die('usage: orch tier | orch tier set <agent> <tier> <model> [...] | orch tier unset <agent> <tier> [--repo]');
+    console.log(`config: ${userConfigPath()} (user), ${repoConfigPath()} (repo); repo wins`);
+    const cfg = loadConfig();
+    for (const ag of AGENTS) for (const t of TIERS) {
+      console.log(`${ag.padEnd(9)} ${t.padEnd(7)} ${tierValue((cfg.tiers[ag] || {})[t]).padEnd(28)} (${tierSource(ag, t)})`);
+    }
+    return;
+  }
+  if (sub !== 'set' && sub !== 'unset') die(`unknown tier command ${sub}; use: orch tier, orch tier set, orch tier unset`);
+  if (!AGENTS.includes(agent)) die(`unknown agent ${agent || ''} (use ${AGENTS.join(', ')})`);
+  if (!TIERS.includes(tier)) die(`tier must be one of ${TIERS.join(', ')}`);
+  const file = a.repo ? repoConfigPath() : userConfigPath();
+  const cfgFile = readJsonFile(file) ?? {};
+  if (typeof cfgFile !== 'object' || Array.isArray(cfgFile)) die(`${file} must contain a JSON object`);
+  let warning = null;
+  let entry;
+  if (sub === 'unset') {
+    if (model !== undefined || a.effort !== undefined || a['no-check']) die('usage: orch tier unset <agent> <tier> [--repo]');
+  } else {
+    if (!model || extra.length) die('usage: orch tier set <agent> <tier> <model> [--effort low|medium|high|xhigh] [--repo] [--no-check]');
+    if (a.effort !== undefined) {
+      if (!['low', 'medium', 'high', 'xhigh'].includes(a.effort)) die('--effort must be one of low, medium, high, xhigh');
+      if (agent !== 'codex') die('--effort only applies to codex');
+    }
+    if (model === 'none') {
+      if (a.effort !== undefined) die('model none cannot be combined with --effort');
+      entry = null;
+    } else if (model === '-') {
+      if (agent !== 'codex') die('model - (keep the default model) only applies to codex');
+      if (!a.effort) die('model - needs --effort');
+      entry = { effort: a.effort };
+    } else {
+      if (agent === 'opencode' && !a['no-check']) warning = checkOpencodeModel(model);
+      entry = a.effort ? { model, effort: a.effort } : model;
+    }
+  }
+  cfgFile.tiers = cfgFile.tiers && typeof cfgFile.tiers === 'object' ? cfgFile.tiers : {};
+  cfgFile.tiers[agent] = cfgFile.tiers[agent] && typeof cfgFile.tiers[agent] === 'object' ? cfgFile.tiers[agent] : {};
+  if (sub === 'unset') {
+    delete cfgFile.tiers[agent][tier];
+    if (!Object.keys(cfgFile.tiers[agent]).length) delete cfgFile.tiers[agent];
+  } else {
+    cfgFile.tiers[agent][tier] = entry;
+  }
+  writeJsonAtomic(file, cfgFile);
+  if (warning) process.stderr.write(`orch: warning: ${warning}\n`);
+  const now = tierValue(tierEntry(agent, tier));
+  console.log(`${sub === 'set' ? 'set' : 'unset'} ${agent} ${tier} in ${file}; effective: ${now} (${tierSource(agent, tier)})`);
+}
+
 function cmdDoctor() {
   const check = (label, ok, detail) => console.log(`${ok ? 'ok  ' : 'warn'}  ${label}${detail ? ': ' + detail : ''}`);
   check('node', true, process.version);
@@ -1229,7 +1334,8 @@ function cmdDoctor() {
   check('opencode permission', true, perm);
   const ocPlugin = ['plugin', 'plugins'].map(d => path.join(os.homedir(), '.config', 'opencode', d, 'orch-status.js')).find(p => fs.existsSync(p));
   check('opencode status plugin', !!ocPlugin, ocPlugin || 'not installed: hc cannot tell when OpenCode finishes (run the install script)');
-  check('model tiers', true, `orch models (${fs.existsSync(userConfigPath()) ? userConfigPath() : 'defaults'})`);
+  if (opencodeTiersUnset()) console.log(`hint  ${OPENCODE_HINT}`);
+  check('model tiers', true, `orch tier (${fs.existsSync(userConfigPath()) ? userConfigPath() : 'defaults'})`);
   console.log(`state: ${statePath()}`);
 }
 
@@ -1277,6 +1383,14 @@ usage:
                                   --any includes workers owned by other terminals
                                   stop workers, remove clean worktrees, close the orch tab
   orch models                     model per agent and tier, and where to configure them
+  orch tier                       effective table: agent, tier, model, effort and source (default, user, repo)
+  orch tier set <agent> <tier> <model> [--effort low|medium|high|xhigh] [--repo] [--no-check]
+                                  save a tier in ~/.herdr-orchestra/config.json (--repo: orch.config.json
+                                  at the repo root). model none = the agent default; codex model - keeps
+                                  the default model and sets only --effort. OpenCode ids are checked
+                                  against opencode models (--no-check skips)
+  orch tier unset <agent> <tier> [--repo]
+                                  remove the entry from that config file
   orch doctor                     check hc, herdr-app, agents and approval settings
 `;
 
@@ -1293,6 +1407,7 @@ switch (cmd) {
   case 'review': cmdReview(argv); break;
   case 'merge': cmdMerge(argv); break;
   case 'models': cmdModels(); break;
+  case 'tier': cmdTier(argv); break;
   case 'doctor': cmdDoctor(); break;
   case 'version': case '--version': console.log(VERSION); break;
   case undefined: case 'help': case '--help': case '-h': process.stdout.write(HELP); break;

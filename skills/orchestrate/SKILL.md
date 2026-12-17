@@ -32,6 +32,7 @@ If `HC_TERMINAL_ID` is empty you are not inside Herdr: say so and stop.
 | `orch review collect <id> [--json]` | group findings and write the review report |
 | `orch merge <name> [--check "<cmd>"]` | merge its branch with `--no-ff`, abort on conflict, then run the check |
 | `orch models` | the model behind each agent and tier, and where to configure it |
+| `orch tier [set\|unset ...]` | show or change the model per agent and tier |
 | `orch cleanup <name...>\|--all [--force]` | stop workers, remove clean worktrees (branches kept), close the orch tab |
 
 Long tasks: write them to a file and pass `--task-file <file>`.
@@ -50,7 +51,7 @@ Without `--model` each agent uses its own default. Which models actually work de
 
 ### Pick the model size per task (`--tier`)
 
-Judge each piece and pass `--tier small|medium|large`; orch maps it to a model per agent (`orch models` shows the mapping). An explicit `--model` wins.
+Judge each piece and pass `--tier small|medium|large`; orch maps it to a model per agent (`orch tier` shows the mapping and its source; `orch tier set <agent> <tier> <model>` changes it; set OpenCode tiers first or `--tier` uses its default model). An explicit `--model` wins.
 
 | Tier | Use for | Examples |
 |---|---|---|
