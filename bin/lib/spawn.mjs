@@ -10,14 +10,14 @@ import { chooseTab } from './herdr.mjs';
 
 // ---------- commands ----------
 
+function orchCommand() { return `node "${path.resolve(process.argv[1])}"`; }
+
 function reportLines(name, cwd, orchestrator, review) {
-  const orchCommand = `node "${path.resolve(process.argv[1])}"`;
-  const reportCommand = `${orchCommand} report`;
   // Different streams may launch workers with the same name.
   const body = path.join(reportsDir(cwd), `${name}-${process.pid}-body.md`);
   return [
     '- When done, run once from your working folder:',
-    `  ${reportCommand} ${name} DONE "<one-line summary>" --to ${orchestrator}`,
+    `  ${orchCommand()} report ${name} DONE "<one-line summary>" --to ${orchestrator}`,
     '- Use STUCK with a reason if blocked. Keep single quotes out of the message.',
     review ? '- Report only the finding count in DONE. Keep the findings in your JSON file.'
       : `- For long results, write a file at "${body}" (create the reports folder if needed) and append --body-file "${body}" to the command.`,
@@ -39,18 +39,16 @@ export function footer(name, cwd, orchestrator, review) {
 // A sub-orchestrator owns one work stream: it runs its own workers inside its worktree and
 // merges them into its branch. One level only: it may not start sub-orchestrators.
 function orchestratorFooter(name, cwd, branch, orchestrator) {
-  const orchCommand = `node "${path.resolve(process.argv[1])}"`;
-  const reportCommand = `${orchCommand} report`;
   return [
     '',
     '---',
     `[orchestra] You are sub-orchestrator ${name}, started by terminal ${orchestrator}. You own the work stream above.`,
     `- Work only inside ${cwd} (your worktree, branch ${branch}) except for the report files below.`,
-    `- Use the orchestrate skill and the orch CLI from that folder: ${orchCommand} doctor, spawn, wait, diff, merge, cleanup.`,
+    `- Use the orchestrate skill and the orch CLI from that folder: ${orchCommand()} doctor, spawn, wait, diff, merge, cleanup.`,
     '- Follow its default flow: split your stream by file ownership into 2-4 workers (--worktree, --tier by size),',
     '  use orch review with two agents that did not build the code, then merge each worker into your branch with orch merge --check.',
     '- Do not merge into main, do not run git push, do not spawn --orchestrator workers (one level only).',
-    `- You cannot ask the user. For a decision you cannot make, run ${reportCommand} ${name} QUESTION "<question>" --to ${orchestrator} and wait for the answer.`,
+    `- You cannot ask the user. For a decision you cannot make, run ${orchCommand()} report ${name} QUESTION "<question>" --to ${orchestrator} and wait for the answer.`,
     `- When the stream is done, commit everything on ${branch} and run orch cleanup --all. Report workers, merges, checks and open issues.`,
     ...reportLines(name, cwd, orchestrator),
   ].join('\n');
@@ -87,14 +85,11 @@ function claudeReportRule(dir) {
 const CLAUDE_ORCHESTRATOR = ['Bash', 'PowerShell', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Skill'];
 
 function agentArgv(agent, model, effort, extra, task, readOnlyReports, role = 'worker') {
-  const orchCommand = `node "${path.resolve(process.argv[1])}"`;
-  const reportCommand = `${orchCommand} report`;
-  const CLAUDE_REPORT = shellRules(['hc send', reportCommand]);
   const { prefix, batch } = resolveProgram(agent);
   if (batch) task = sanitizeForBatch(task);
   switch (agent) {
     case 'claude': {
-      const allowed = role === 'orchestrator' ? CLAUDE_ORCHESTRATOR : [...CLAUDE_REPORT];
+      const allowed = role === 'orchestrator' ? CLAUDE_ORCHESTRATOR : shellRules(['hc send', `${orchCommand()} report`]);
       if (readOnlyReports) allowed.push(...CLAUDE_READONLY, claudeReportRule(readOnlyReports));
       return [...prefix, ...(model ? ['--model', model] : []),
         ...(readOnlyReports ? ['--tools', 'Read,Grep,Glob,Edit,Write,Bash,PowerShell'] : []),
