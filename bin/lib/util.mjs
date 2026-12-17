@@ -1,0 +1,85 @@
+// Small utilities: process helpers, argument parsing.
+
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export function die(msg, code = 1) {
+  process.stderr.write(`orch: ${msg}\n`);
+  process.exit(code);
+}
+
+export function sleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+export function run(cmd, args, opts = {}) {
+  const r = spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true, ...opts });
+  if (r.error) {
+    if (opts.allowFail) return { ok: false, out: '', err: String(r.error.message) };
+    die(`cannot run ${cmd}: ${r.error.message}`);
+  }
+  const res = { ok: r.status === 0, code: r.status, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
+  if (!res.ok && !opts.allowFail) die(`${cmd} ${args.join(' ')} failed: ${res.err || res.out}`);
+  return res;
+}
+
+export function runJson(cmd, args, opts = {}) {
+  const r = run(cmd, args, opts);
+  if (!r.ok) return null;
+  try { return JSON.parse(r.out); } catch { return null; }
+}
+
+export function passthrough(cmd, args) {
+  const r = spawnSync(cmd, args, { stdio: 'inherit', windowsHide: true });
+  if (r.error) die(`cannot run ${cmd}: ${r.error.message}`);
+  process.exit(r.status ?? 1);
+}
+
+export function findOnPath(name) {
+  const exts = process.platform === 'win32'
+    ? (process.env.PATHEXT || '.EXE;.CMD;.BAT;.PS1').split(';').concat([''])
+    : [''];
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    if (!dir) continue;
+    for (const ext of exts) {
+      const p = path.join(dir, name + ext.toLowerCase());
+      const P = path.join(dir, name + ext);
+      if (fs.existsSync(p)) return p;
+      if (fs.existsSync(P)) return P;
+    }
+  }
+  return null;
+}
+
+export function parseArgs(argv, spec) {
+  // spec: { flags: ['worktree'], opts: ['model'], multi: ['agent-arg'] }
+  // spec.stopAfter: once that many positionals are read, the next positional and everything
+  // after it are positional too (so task words like --verbose are not taken as options)
+  const out = { _: [] };
+  for (const m of spec.multi || []) out[m] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (spec.stopAfter !== undefined && out._.length > spec.stopAfter) { out._.push(...argv.slice(i)); break; }
+    if (a === '--') { out._.push(...argv.slice(i + 1)); break; }
+    if (a.startsWith('--')) {
+      const key = a.slice(2);
+      if ((spec.flags || []).includes(key)) { out[key] = true; continue; }
+      if ((spec.opts || []).includes(key) || (spec.multi || []).includes(key)) {
+        const v = argv[++i];
+        if (v === undefined) die(`--${key} needs a value`);
+        if ((spec.multi || []).includes(key)) out[key].push(v); else out[key] = v;
+        continue;
+      }
+      die(`unknown option ${a}`);
+    }
+    out._.push(a);
+  }
+  return out;
+}
+
+export function me() {
+  const id = process.env.HC_TERMINAL_ID;
+  if (!id) die('HC_TERMINAL_ID is not set: run orch inside a Herdr terminal');
+  return id;
+}
