@@ -20,7 +20,7 @@ If `HC_TERMINAL_ID` is empty you are not inside Herdr: say so and stop.
 
 | Command | What it does |
 |---|---|
-| `orch spawn <agent> <name> [--tier S\|M\|L] [--model M] [--worktree] [--readonly] [--tab auto\|here\|new] [--hidden] <task>` | start a visible worker with its first task and the report protocol appended |
+| `orch spawn <agent> <name> [--tier S\|M\|L] [--model M] [--worktree] [--readonly] [--orchestrator] [--tab auto\|here\|new] [--hidden] <task>` | start a visible worker with its first task and the report protocol appended |
 | `orch status` | workers, terminals, hc status, branches |
 | `orch send <name> <text>` | message a worker (adds the Enter Codex sometimes needs) |
 | `orch read <name> [--lines N]` | its screen and history |
@@ -86,7 +86,23 @@ Pick the shape that fits the task. Workers never talk to each other or start the
 | Pipeline | later steps need earlier results (design, then build, then docs) | run in sequence; pass results as files under `.orchestra/` and name them in the next task |
 | Builder + reviewer | almost always for code | review by a different agent or model than the builder; a model misses its own mistakes |
 | Best-of-N | unclear design or a hard bug, worth double cost | same task to two workers with different names and agents; diff both, merge one, clean up the other |
-| Nested orchestrators | avoid | hard to trace and costly; split the work yourself instead |
+| Sub-orchestrators | only for large work with 2-3 big streams that share no files (for example backend, frontend, infra) | `orch spawn <agent> <name> --orchestrator --tier large`, see below |
+
+### Large work: sub-orchestrators
+
+For work too big for one orchestrator's context, hand each stream to a sub-orchestrator:
+
+```sh
+orch spawn claude backend --orchestrator --tier large --task-file .orchestra/stream-backend.md
+orch spawn codex frontend --orchestrator --tier large --task-file .orchestra/stream-frontend.md
+```
+
+- `--orchestrator` gives it its own worktree and branch (`orch/<name>`) and its own Herdr tab. It runs its own workers from its worktree, has them reviewed, and merges them into its branch. Its workers branch from its stream, not from main.
+- One level only: a sub-orchestrator cannot start another. Use 2-3 streams at most, with no shared files and the contracts between streams written into each stream task.
+- Claude sub-orchestrators get full tool access (they run orch, git and tests unattended). Codex and OpenCode use their own approval settings.
+- It cannot ask the user: it sends `[name] QUESTION: ...` to you. Answer with `orch send <name> "..."`, or ask the user first.
+- Its `DONE` report means the stream is merged on its branch; review the stream with `orch diff <name>` and merge it into main with `orch merge <name> --check "<tests>"` like any worker.
+- `orch cleanup <name>` stops the sub-orchestrator and its workers, and removes their worktrees.
 
 ## 1. Plan before launching
 

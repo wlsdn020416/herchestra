@@ -178,6 +178,7 @@ orch cleanup --all
 | `--tier small\|medium\|large` | Model by task size (`--model` wins) |
 | `--model <id>` | Pick a model directly |
 | `--readonly` | For reviews and research: no file changes; Claude gets read tools pre-approved |
+| `--orchestrator` | Sub-orchestrator for a large work stream: runs its own workers in its own worktree and tab, merges them into its branch (one level only) |
 | `--branch <b>` | Branch name |
 | `--tab auto\|here\|new\|<id>` | Pane placement (default: this tab if it has fewer than 3 panes, else the `orch` tab) |
 | `--hidden` | No pane, run in the background |

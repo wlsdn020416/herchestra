@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `orch spawn --orchestrator`: a sub-orchestrator for a large work stream, with its own worktree, branch and Herdr tab. It runs and merges its own workers (one level only), asks questions through `hc send`, and `orch cleanup` removes it together with its workers. `orch status` marks it as `(orch)`.
+
 ## 0.4.2 (2026-12-17)
 
 - `orchestrate` skill: a default flow (plan, parallel build in worktrees, review by a different AI, fix confirmed bugs, merge one by one, clean up), a guide to orchestration structures (fan-out, pipeline, builder + reviewer, best-of-N; avoid nested orchestrators) and planning rules (2-4 workers, split by file ownership, fix contracts first, explicit done checks).

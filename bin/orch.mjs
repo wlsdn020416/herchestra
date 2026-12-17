@@ -242,20 +242,22 @@ function locate(l, terminal) {
   return null;
 }
 
-function chooseTab(tabOpt, cwd, state, l = layout()) {
+// tabName: the overflow tab to reuse or create. forceNew: always make a new tab with that name
+// (a sub-orchestrator gets its own tab).
+function chooseTab(tabOpt, cwd, state, l = layout(), { tabName = ORCH_TAB, forceNew = false } = {}) {
   const here = locate(l, me());
   const space = here ? here.space : (l.spaces || []).find(s => s.active) || (l.spaces || [])[0];
   if (!space) throw new Error('no Herdr space found');
   if (tabOpt && tabOpt !== 'auto' && tabOpt !== 'here' && tabOpt !== 'new') {
     return { space: space.id, tab: tabOpt };
   }
-  if (here && (tabOpt === 'here' || (tabOpt !== 'new' && (here.tab.terminals || []).length < MAX_PANES_HERE))) {
+  if (!forceNew && here && (tabOpt === 'here' || (tabOpt !== 'new' && (here.tab.terminals || []).length < MAX_PANES_HERE))) {
     return { space: space.id, tab: here.tab.id };
   }
-  // reuse or create the orch tab in this space
-  const existing = (space.tabs || []).find(t => t.name === ORCH_TAB);
+  // reuse or create the overflow tab in this space
+  const existing = forceNew ? null : (space.tabs || []).find(t => t.name === tabName);
   if (existing) return { space: space.id, tab: existing.id };
-  const made = runJson('herdr-app', ['do', 'tab.new', '--name', ORCH_TAB, '--space', space.id, '--folder', cwd, '--focus', 'false']);
+  const made = runJson('herdr-app', ['do', 'tab.new', '--name', tabName, '--space', space.id, '--folder', cwd, '--focus', 'false']);
   if (!made || !made.tab) throw new Error('could not create the orch tab');
   state.tabs[made.tab] = { space: space.id, rootTerminal: made.terminal, createdBy: 'orch' };
   return { space: space.id, tab: made.tab };
@@ -275,6 +277,28 @@ function footer(name, cwd, orchestrator) {
     `  hc send ${orchestrator} '[${name}] DONE: <one-line summary>'`,
     `  (or '[${name}] STUCK: <reason>'). Keep single quotes out of the message.`,
     `- Put long results in ${report} and mention that path in the message.`,
+  ].join('\n');
+}
+
+// A sub-orchestrator owns one work stream: it runs its own workers inside its worktree and
+// merges them into its branch. One level only: it may not start sub-orchestrators.
+function orchestratorFooter(name, cwd, branch, orchestrator) {
+  const orch = `node "${path.resolve(process.argv[1])}"`;
+  const report = path.join(cwd, '.orchestra', `${name}.md`);
+  return [
+    '',
+    '---',
+    `[orchestra] You are sub-orchestrator ${name}, started by terminal ${orchestrator}. You own the work stream above.`,
+    `- Work only inside ${cwd} (your worktree, branch ${branch}). Do not change files outside it.`,
+    `- Use the orchestrate skill and the orch CLI from that folder: ${orch} doctor, spawn, wait, diff, merge, cleanup.`,
+    '- Follow its default flow: split your stream by file ownership into 2-4 workers (--worktree, --tier by size),',
+    '  have a different AI review the code (--readonly), then merge each worker into your branch with orch merge --check.',
+    '- Do not merge into main, do not run git push, do not spawn --orchestrator workers (one level only).',
+    `- You cannot ask the user. For a decision you cannot make, run: hc send ${orchestrator} '[${name}] QUESTION: <question>' and wait for the answer.`,
+    `- When the stream is done: commit everything on ${branch}, run orch cleanup --all, then run exactly one shell command:`,
+    `  hc send ${orchestrator} '[${name}] DONE: <one-line summary>'`,
+    `  (or '[${name}] STUCK: <reason>'). Keep single quotes out of the message.`,
+    `- Put the stream report (workers, merges, checks, open issues) in ${report} and mention that path in the message.`,
   ].join('\n');
 }
 
@@ -323,12 +347,17 @@ const CLAUDE_READONLY = ['Read', 'Grep', 'Glob',
   ...shellRules(['git log', 'git diff', 'git show', 'git status', 'git ls-files']),
   'Write(.orchestra/**)', 'Edit(.orchestra/**)'];
 
-function agentArgv(agent, model, effort, extra, task, readonly = false) {
+// A sub-orchestrator runs orch, git, tests and merges unattended: it gets the tools a
+// full-access Codex or OpenCode worker has.
+const CLAUDE_ORCHESTRATOR = ['Bash', 'PowerShell', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Skill'];
+
+function agentArgv(agent, model, effort, extra, task, readonly = false, role = 'worker') {
   const { prefix, batch } = resolveProgram(agent);
   if (batch) task = sanitizeForBatch(task);
   switch (agent) {
     case 'claude': return [...prefix, ...(model ? ['--model', model] : []),
-      '--allowedTools', [...CLAUDE_REPORT, ...(readonly ? CLAUDE_READONLY : [])].join(','), ...extra, task];
+      '--allowedTools', (role === 'orchestrator' ? CLAUDE_ORCHESTRATOR
+        : [...CLAUDE_REPORT, ...(readonly ? CLAUDE_READONLY : [])]).join(','), ...extra, task];
     case 'codex': return [...prefix, '--no-daemon', ...(model ? ['-m', model] : []),
       ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), ...extra, task];
     case 'opencode': return [...prefix, ...(model ? ['-m', model] : []), ...extra, '--prompt', task];
@@ -374,7 +403,7 @@ function codexTrusted(repo) {
 
 function cmdSpawn(argv) {
   const a = parseArgs(argv, {
-    flags: ['worktree', 'hidden', 'no-footer', 'allow-push', 'readonly'],
+    flags: ['worktree', 'hidden', 'no-footer', 'allow-push', 'readonly', 'orchestrator'],
     opts: ['model', 'tier', 'cwd', 'tab', 'task-file', 'branch'],
     multi: ['agent-arg'],
     stopAfter: 2,
@@ -398,6 +427,14 @@ function cmdSpawn(argv) {
   }
   let cwd = path.resolve(a.cwd || process.cwd());
   const baseCwd = cwd; // the orch tab's shell starts here, never inside a worktree
+  // set when this checkout belongs to a sub-orchestrator (written by its parent)
+  const parentInfo = readJsonFile(path.join(stateRoot(cwd), '.orchestra', 'parent.json'));
+  const role = a.orchestrator ? 'orchestrator' : 'worker';
+  if (a.orchestrator) {
+    if (parentInfo) die('this is a sub-orchestrator\'s worktree: sub-orchestrators cannot start sub-orchestrators (one level only)');
+    if (a.readonly) die('--orchestrator and --readonly do not go together');
+    a.worktree = true; // a work stream always gets its own branch
+  }
   let plan = null;
   if (a.worktree) {
     const root = run('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { allowFail: true });
@@ -442,7 +479,9 @@ function cmdSpawn(argv) {
     const l = runJson('herdr-app', ['ls'], { allowFail: true });
     if (!l) fail('herdr-app ls failed: is the Herdr window open? (or use --hidden)');
     const tabs = {};
-    try { place = chooseTab(a.tab || 'auto', baseCwd, { tabs }, l); }
+    const tabOpts = a.orchestrator ? { tabName: name, forceNew: !a.tab || a.tab === 'auto' || a.tab === 'new' }
+      : parentInfo ? { tabName: `orch-${parentInfo.name}` } : {};
+    try { place = chooseTab(a.tab || 'auto', baseCwd, { tabs }, l, tabOpts); }
     catch (e) { fail(String(e.message || e)); }
     const id = Object.keys(tabs)[0];
     if (id) createdTab = { tab: id, info: tabs[id] };
@@ -458,9 +497,18 @@ function cmdSpawn(argv) {
       try { wt.pushBlocked = blockPush(wt.repo, wt.path); }
       catch (e) { fail(`could not install the push guard: ${e.message}`); }
     }
+    if (a.orchestrator) {
+      try {
+        fs.mkdirSync(path.join(wt.path, '.orchestra'), { recursive: true });
+        fs.writeFileSync(path.join(wt.path, '.orchestra', 'parent.json'),
+          JSON.stringify({ name, parentTerminal: orchestrator, parentRepo: wt.repo, branch: wt.branch }, null, 2) + '\n');
+      } catch (e) { fail(`could not mark the sub-orchestrator worktree: ${e.message}`); }
+    }
   }
 
-  if (!a['no-footer']) task += '\n' + footer(name, cwd, orchestrator);
+  if (!a['no-footer']) {
+    task += '\n' + (a.orchestrator ? orchestratorFooter(name, cwd, wt.branch, orchestrator) : footer(name, cwd, orchestrator));
+  }
   if (a.readonly) task += `\n- Read-only task: do not modify files, except writing your results under ${path.join(cwd, '.orchestra')}.`;
 
   // Codex stops at a "Trust this folder?" dialog for repositories it has not trusted yet.
@@ -476,7 +524,7 @@ function cmdSpawn(argv) {
 
   const args = ['run', '--bg', '--json', '--name', name, '--cwd', cwd];
   if (place) args.push('--label', `herdr.space=${place.space}`, '--label', `herdr.tab=${place.tab}`);
-  args.push(...agentArgv(agent, model, effort, a['agent-arg'], task, !!a.readonly));
+  args.push(...agentArgv(agent, model, effort, a['agent-arg'], task, !!a.readonly, role));
 
   const raw = run('hc', args, { allowFail: true });
   let res = null;
@@ -484,7 +532,7 @@ function cmdSpawn(argv) {
   if (!raw.ok || !res || !res.address) fail(`hc run failed; nothing was started: ${raw.err || raw.out}`);
 
   const record = {
-    agent, model, tier: a.tier || null, effort, readonly: !!a.readonly, terminal: res.address, cwd,
+    agent, role, model, tier: a.tier || null, effort, readonly: !!a.readonly, terminal: res.address, cwd,
     worktree: wt, tab: place ? place.tab : null, started: new Date().toISOString(),
   };
   updateState(s => {
@@ -510,7 +558,7 @@ function cmdStatus(argv) {
   const rows = Object.entries(state.workers).map(([name, w]) => {
     const t = live[w.terminal];
     const st = !t ? 'gone' : t.state === 'finished' ? `finished(${t.exit_code ?? '?'})` : (t.status || 'running(no status)');
-    return { name, agent: w.agent, tier: w.tier || '-', model: w.model || (w.effort ? `effort=${w.effort}` : '-'), terminal: w.terminal, status: st, branch: w.worktree ? w.worktree.branch : '-', cwd: w.cwd };
+    return { name, agent: w.role === 'orchestrator' ? `${w.agent} (orch)` : w.agent, role: w.role || 'worker', tier: w.tier || '-', model: w.model || (w.effort ? `effort=${w.effort}` : '-'), terminal: w.terminal, status: st, branch: w.worktree ? w.worktree.branch : '-', cwd: w.cwd };
   });
   if (a.json) { console.log(JSON.stringify(rows, null, 2)); return; }
   if (!rows.length) { console.log(`no workers (${statePath()})`); return; }
@@ -567,6 +615,16 @@ function cmdCleanup(argv) {
     if (t && t.state === 'live') run('hc', ['kill', w.terminal], { allowFail: true });
     if (t) run('hc', ['rm', w.terminal], { allowFail: true });
     let note = w.terminal ? 'terminal removed' : 'reservation removed';
+    // a sub-orchestrator's own workers live in its worktree's state: clean them up first
+    const subState = w.role === 'orchestrator' && w.worktree
+      ? readJsonFile(path.join(w.worktree.path, '.orchestra', 'state.json')) : null;
+    if (subState && Object.keys(subState.workers || {}).length) {
+      const sub = spawnSync(process.execPath, [path.resolve(process.argv[1]), 'cleanup', '--all', ...(a.force ? ['--force'] : [])],
+        { cwd: w.worktree.path, encoding: 'utf8', windowsHide: true });
+      const lines = `${sub.stdout || ''}${sub.stderr || ''}`.trim();
+      if (lines) console.log(lines.split(/\r?\n/).map(s => `  ${name}/${s}`).join('\n'));
+      note += '; its workers cleaned up';
+    }
     if (w.worktree && !a['keep-worktree'] && fs.existsSync(w.worktree.path)) {
       const dirty = run('git', ['-C', w.worktree.path, 'status', '--porcelain'], { allowFail: true });
       if (dirty.ok && dirty.out && !a.force) {
@@ -597,7 +655,7 @@ function cmdCleanup(argv) {
     if (!others.length) {
       run('herdr-app', ['do', 'tab.close', '--id', tabId, '--confirmed', 'true'], { allowFail: true });
       closed.push(tabId);
-      console.log(`closed tab ${ORCH_TAB}`);
+      console.log(`closed tab ${tab.name || tabId}`);
     }
   }
   if (closed.length || gone.length) updateState(s => { for (const id of [...closed, ...gone]) delete s.tabs[id]; });
@@ -704,6 +762,8 @@ usage:
       --tab auto|here|new|<tab-id>
                          where the pane goes (auto: here if < ${MAX_PANES_HERE} panes, else tab "${ORCH_TAB}")
       --hidden           no pane (background worker)
+      --orchestrator     start a sub-orchestrator for a large work stream: own worktree, own tab,
+                         may run its own workers and merge them into its branch (one level only)
       --readonly         review/research task: tells the worker not to modify files; for
                          Claude also pre-approves reading, git inspection and .orchestra/ writes
       --task-file <f>    read the task from a file

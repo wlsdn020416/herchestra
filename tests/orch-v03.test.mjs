@@ -286,3 +286,52 @@ test('cleanup removes the registered worktree and keeps its branch', (t) => {
   assert.doesNotMatch(gitOutput(main, 'worktree', 'list', '--porcelain'), /^branch refs\/heads\/orch\/w1$/m);
   assert.equal(gitOutput(main, 'rev-parse', 'refs/heads/orch/w1'), head);
 });
+
+function orchestratorFixture(t) {
+  const main = fixture(t, { useGit: true });
+  gitOutput(main, 'init', '-b', 'main');
+  gitOutput(main, 'config', 'user.name', 't');
+  gitOutput(main, 'config', 'user.email', 't@t');
+  commit(main, 'Initial commit', '--allow-empty');
+  const spawned = JSON.parse(succeed(run([cli, 'spawn', 'claude', 'lead', '--orchestrator', '--hidden', 'stream task'], main)));
+  const args = JSON.parse(readFileSync(main.hcLog, 'utf8'));
+  const sub = { ...main, cwd: path.join(main.root, 'repo-wt-lead') };
+  return { main, sub, spawned, args };
+}
+
+test('--orchestrator spawns a sub-orchestrator in its own worktree with orchestration tools', (t) => {
+  const { sub, spawned, args } = orchestratorFixture(t);
+  assert.equal(spawned.role, 'orchestrator');
+  assert.equal(spawned.worktree.branch, 'orch/lead');
+  assert.equal(gitOutput(sub, 'branch', '--show-current'), 'orch/lead');
+  const parent = JSON.parse(readFileSync(path.join(sub.cwd, '.orchestra', 'parent.json'), 'utf8'));
+  assert.equal(parent.name, 'lead');
+  assert.equal(parent.parentTerminal, 't-test');
+  const tools = args[args.indexOf('--allowedTools') + 1].split(',');
+  for (const tool of ['Bash', 'PowerShell', 'Edit', 'Skill']) assert.ok(tools.includes(tool), `missing ${tool}`);
+  const task = args.at(-1);
+  assert.match(task, /You are sub-orchestrator lead/);
+  assert.match(task, /one level only/);
+});
+
+test('a sub-orchestrator cannot start another sub-orchestrator, and its workers branch from its stream', (t) => {
+  const { sub } = orchestratorFixture(t);
+  const nested = run([cli, 'spawn', 'claude', 'deep', '--orchestrator', '--hidden', 'x'], sub);
+  assert.equal(nested.status, 1);
+  assert.match(nested.stderr, /one level only/);
+  const w = JSON.parse(succeed(run([cli, 'spawn', 'opencode', 'w2', '--worktree', '--hidden', 'task'], sub)));
+  assert.equal(w.role, 'worker');
+  assert.equal(w.worktree.base, 'orch/lead');
+  assert.equal(w.worktree.path, path.join(sub.root, 'repo-wt-lead-wt-w2'));
+});
+
+test('status marks sub-orchestrators and cleanup removes their workers first', (t) => {
+  const { main, sub } = orchestratorFixture(t);
+  succeed(run([cli, 'spawn', 'opencode', 'w2', '--worktree', '--hidden', 'task'], sub));
+  assert.match(succeed(run([cli, 'status'], main)), /claude \(orch\)/);
+  const out = succeed(run([cli, 'cleanup', 'lead'], main));
+  assert.match(out, /lead\/w2: .*worktree removed/);
+  assert.match(out, /its workers cleaned up/);
+  assert.equal(existsSync(path.join(sub.root, 'repo-wt-lead-wt-w2')), false);
+  assert.equal(existsSync(sub.cwd), false);
+});
