@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Read-only Claude reviewers may run `gh pr list`. The allowlist still excludes `git fetch` (#16).
+- `orch merge --check` reports the check's elapsed time in seconds on success or failure (#16).
+- `node scripts/verify.mjs --body <file>` fills the PR body's verification section with the summary, evidence path, total time and the template's HEAD SHA, mergeBase, patchHash and OS / Node fields when no checks fail (#18).
+- `--body` validates the verification section before running checks and preserves other code blocks and quoted paths when updating it (#20).
+
 ## 0.8.0 (2026-12-18)
 
 - Documented commit, PR and squash merge conventions in `CONTRIBUTING.md` and added a PR template (#1).
