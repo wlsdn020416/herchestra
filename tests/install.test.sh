@@ -16,6 +16,9 @@ check_backup() {
 check_install() {
   home=$scratch/$1-$2
   mkdir "$home"
+  # Simulate an older install with a stale module in bin/lib.
+  mkdir -p "$home/.herdr-orchestra/bin/lib"
+  echo 'stale' > "$home/.herdr-orchestra/bin/lib/stale-from-previous-install.mjs"
   codex=$home/.codex/config.toml
   opencode=$home/.config/opencode/opencode.jsonc
   if [ "$1" = existing ]; then
@@ -48,6 +51,14 @@ EOF
   diff -r "$repo/skills" "$home/.codex/skills"
   diff -r "$repo/skills" "$home/.config/opencode/skills"
   diff -r "$repo/bin" "$home/.herdr-orchestra/bin"
+  test ! -e "$home/.herdr-orchestra/bin/lib/stale-from-previous-install.mjs"
+  if [ -d "$repo/bin/lib" ]; then
+    test -d "$home/.herdr-orchestra/bin/lib"
+    for module in "$repo"/bin/lib/*.mjs; do
+      [ -e "$module" ] || continue
+      test -f "$home/.herdr-orchestra/bin/lib/$(basename "$module")"
+    done
+  fi
 
   if [ "$2" = full-access ]; then
     # Require exactly one of each key, both before the first TOML table.
