@@ -50,7 +50,7 @@ step 'orch helper'
 ORCH_BIN="$TARGET_HOME/.herdr-orchestra/bin"
 mkdir -p "$ORCH_BIN"
 # Recreate lib/ so modules removed in a newer release do not linger.
-rm -rf "$ORCH_BIN/lib"
+rm -rf "${ORCH_BIN:?}/lib"
 cp -R "$REPO"/bin/. "$ORCH_BIN/"
 chmod +x "$ORCH_BIN/orch" "$ORCH_BIN/orch.mjs"
 note "$ORCH_BIN (run: node \"$ORCH_BIN/orch.mjs\" help, or add $ORCH_BIN to PATH)"
