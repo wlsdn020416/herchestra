@@ -78,7 +78,7 @@ const shellRules = (cmds, suffix = ':*') => cmds.flatMap(c => [`Bash(${c}${suffi
 const CLAUDE_READONLY = ['Read', 'Grep', 'Glob',
   ...shellRules(['npm pack --dry-run --ignore-scripts'], ''),
   ...shellRules(['git log', 'git diff', 'git show', 'git status', 'git ls-files',
-    'gh pr view', 'gh pr diff', 'gh pr checks', 'gh pr comment']),
+    'gh pr list', 'gh pr view', 'gh pr diff', 'gh pr checks', 'gh pr comment']),
   // A trailing space + wildcard after another wildcard requires an argument.
   ...shellRules(['gh pr review * --comment', 'gh pr review * --comment *'], '')];
 
@@ -87,6 +87,16 @@ const CLAUDE_READONLY_DENY = shellRules(['git * --output *', 'git *--output=*',
   // Wildcards can span flags. Never grant another review action alongside --comment.
   'gh pr review* --approve*', 'gh pr review* -a*', 'gh pr review* --request-changes*', 'gh pr review* -r*',
   'gh pr comment* --delete-last*', 'gh pr comment* --edit-last*'], '');
+
+// Explicit refspecs can rewrite local branches, as can configured ones even on bare git fetch.
+function canFetch(cwd) {
+  const config = run('git', ['config', '--null', '--get-regexp', '^remote[.].*[.]fetch$'], { cwd, allowFail: true });
+  if (!config.ok) return config.code === 1 && !config.err; // No matching settings.
+  return config.out.split('\0').every(entry => {
+    const spec = entry.slice(entry.indexOf('\n') + 1);
+    return !spec.includes(':') || /^[^:]*:refs\/remotes\//.test(spec);
+  });
+}
 
 function claudeReportRule(dir) {
   // Claude anchors / at the project and // at the filesystem root (//c/... on Windows).
@@ -98,13 +108,14 @@ function claudeReportRule(dir) {
 // full-access Codex or OpenCode worker has.
 const CLAUDE_ORCHESTRATOR = ['Bash', 'PowerShell', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Skill'];
 
-function agentArgv(agent, model, effort, extra, task, readOnlyReports, role = 'worker') {
+function agentArgv(agent, model, effort, extra, task, readOnlyReports, role = 'worker', allowFetch = false) {
   const { prefix, batch } = resolveProgram(agent);
   if (batch) task = sanitizeForBatch(task);
   switch (agent) {
     case 'claude': {
       const allowed = role === 'orchestrator' ? CLAUDE_ORCHESTRATOR : shellRules(['hc send', `${orchCommand()} report`]);
       if (readOnlyReports) allowed.push(...CLAUDE_READONLY, claudeReportRule(readOnlyReports));
+      if (allowFetch) allowed.push(...shellRules(['git fetch'], ''));
       return [...prefix, ...(model ? ['--model', model] : []),
         ...(readOnlyReports ? ['--tools', 'Read,Grep,Glob,Edit,Write,Bash,PowerShell'] : []),
         '--allowedTools', allowed.join(','),
@@ -360,9 +371,10 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
     task += '\n' + (a.orchestrator ? orchestratorFooter(name, cwd, wt.branch, orchestrator) : footer(name, cwd, orchestrator, review, a.worktree));
   }
   if (readonly) task += `\n- Read-only task: write only under ${reports}. This overrides any other output location above.`;
+  const allowFetch = readonly === 'enforced' && canFetch(cwd);
   if (readonly === 'enforced' && agent === 'claude') {
     task += '\n- Search and read with Read, Grep and Glob. Create and update files with the Write/Edit tools only, never the shell (including heredocs and redirection).';
-    task += '\n- Run only these pre-approved shell commands, one at a time without pipes: git log/diff/show/status/ls-files, npm pack --dry-run --ignore-scripts, gh pr view/diff/checks/comment, gh pr review <n> --comment and the reporting commands.';
+    task += `\n- Run only these pre-approved shell commands, one at a time without pipes: git log/diff/show/status/ls-files,${allowFetch ? ' git fetch (no arguments),' : ''} npm pack --dry-run --ignore-scripts, gh pr list/view/diff/checks/comment, gh pr review <n> --comment and the reporting commands.`;
   }
 
   // Codex stops at a "Trust this folder?" dialog for repositories it has not trusted yet.
@@ -380,7 +392,7 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
 
   const args = ['run', '--bg', '--json', '--name', name, '--cwd', cwd];
   if (place.tab !== null) args.push('--label', `herdr.space=${place.space}`, '--label', `herdr.tab=${place.tab}`);
-  args.push(...agentArgv(agent, model, effort, a['agent-arg'] || [], task, readonly && reports, role));
+  args.push(...agentArgv(agent, model, effort, a['agent-arg'] || [], task, readonly && reports, role, allowFetch));
 
   const record = {
     owner: orchestrator,
