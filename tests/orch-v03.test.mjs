@@ -39,6 +39,11 @@ if (name === 'hc' || name === 'herdr-app') {
   // Node resolves its script argument before the Windows preload runs.
   if (windows) args[0] = path.relative(process.cwd(), args[0]);
   fs.writeFileSync(path.join(process.env.ORCH_TEST_LOG_DIR, name + '-argv.json'), JSON.stringify(args));
+  if (name === 'herdr-app' && process.env.ORCH_TEST_LAYOUT) {
+    if (args[0] === 'ls') fs.writeSync(1, process.env.ORCH_TEST_LAYOUT);
+    else if (args[1] === 'tab.new') fs.writeSync(1, '{"tab":"fresh","terminal":"root"}');
+    process.exit(0);
+  }
   const failure = process.env.ORCH_TEST_LAUNCH;
   if (args[0] === 'run' && failure) {
     const root = process.env.ORCH_TEST_LOG_DIR;
@@ -1058,6 +1063,28 @@ test('doctor hints when all OpenCode tiers are unset and stops when one is set',
   succeed(tierRun(fx, 'set', 'opencode', 'medium', 'a/b', '--no-check'));
   assert.doesNotMatch(run([cli, 'doctor'], fx).stdout, hint);
 });
+
+for (const [option, cols, expected] of [
+  ['auto', 159, 'fresh'], ['auto', 160, 'current'], ['auto', null, 'fresh'],
+  ['here', 54, 'current'], ['pinned', 54, 'pinned'], ['new', 200, 'fresh'], ['new', 180, 'available'],
+]) {
+  test(`spawn --tab ${option} with ${cols} columns selects ${expected}`, (t) => {
+    const fx = fixture(t);
+    fx.env.ORCH_TEST_LAYOUT = JSON.stringify({ spaces: [{ id: 'space', tabs: [
+      { id: 'current', active: true, terminals: [{ terminal: 't-test' }, { terminal: 'latest' }] },
+      { id: 'busy', active: false, name: 'orch', terminals: [{ terminal: 'shell' }, { terminal: 'worker' }] },
+      ...(expected === 'available' ? [{ id: 'available', name: 'orch', terminals: [{ terminal: 'idle' }] }] : []),
+    ] }] });
+    fx.env.ORCH_TEST_REPLIES = JSON.stringify({ get: { cols } });
+    succeed(run([cli, 'spawn', 'opencode', 'demo', '--tab', option, 'task'], fx));
+    const calls = readFileSync(path.join(fx.root, 'calls'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+    if (option === 'auto') assert.deepEqual(calls[0], ['get', 'latest', '--json']);
+    assert.ok(calls.at(-1).includes('herdr.tab=' + expected));
+    const state = JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json')));
+    assert.equal(state.workers.demo.tab, expected);
+    if (expected === 'fresh') assert.equal(state.tabs.fresh.rootTerminal, 'root');
+  });
+}
 
 test('spawn opencode --tier warns when the tier has no model', (t) => {
   const fx = fixture(t);
