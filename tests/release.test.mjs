@@ -8,6 +8,21 @@ import { fileURLToPath } from 'node:url';
 const workflow = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8')
   .replaceAll('\r\n', '\n');
 
+test('CI runs on main pushes, pull requests and release workflow calls', () => {
+  const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8')
+    .replaceAll('\r\n', '\n');
+  // Ignore comments and event ordering, but reject extra triggers and PR filters.
+  const triggers = ci.replace(/[ \t]*#.*$/gm, '').replace(/[ \t]+$/gm, '').replace(/^\n/gm, '')
+    .match(/^on:\n((?: .*(?:\n|$))+)/m);
+  assert.ok(triggers, 'Expected a CI on: block');
+  const events = triggers[1].trimEnd().split(/\n(?=  \S)/).sort();
+  assert.equal(events.length, 3);
+  assert.equal(events[0].trim(), 'pull_request:');
+  assert.match(events[1], /^  push:\n    branches:\s*\[\s*(['"]?)main\1\s*\]$/);
+  assert.equal(events[2].trim(), 'workflow_call:');
+  assert.match(workflow, /^  checks:\n    uses: \.\/\.github\/workflows\/ci\.yml$/m);
+});
+
 test('release checks a stable matching tag and emits only its changelog section', t => {
   const cwd = mkdtempSync(fileURLToPath(new URL('./.release-', import.meta.url)));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
