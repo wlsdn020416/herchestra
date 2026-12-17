@@ -139,7 +139,7 @@ gh pr comment <번호> --body-file .orchestra/reports/reply-body.md
 로컬에서 모두 통과해야 합니다.
 
 ```sh
-node --check bin/orch.mjs
+node --check bin/orch.mjs     # bin/lib/*.mjs도 하나씩 검사
 node --test
 sh tests/install.test.sh
 claude plugin validate .     # Claude Code가 설치된 경우

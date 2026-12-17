@@ -12,7 +12,7 @@
 
 <!-- 실제로 실행한 것만 체크하고, 결과를 적으세요 -->
 
-- [ ] `node --check bin/orch.mjs`
+- [ ] `node --check bin/orch.mjs` 및 `bin/lib/*.mjs` 전체
 - [ ] `node --test`
 - [ ] `sh tests/install.test.sh`
 - [ ] `claude plugin validate .`
