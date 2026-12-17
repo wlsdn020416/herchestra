@@ -58,6 +58,14 @@ Claude (오케스트레이터)
 
 ## 빠른 시작
 
+**한 줄 설치** (스킬 + Claude 플러그인 + `orch`):
+
+```sh
+git clone https://github.com/wlsdn020416/herdr-orchestra && cd herdr-orchestra && ./install.sh
+```
+
+Windows PowerShell에서는 `git clone https://github.com/wlsdn020416/herdr-orchestra; cd herdr-orchestra; .\install.ps1`. 아래는 옵션별 자세한 설치입니다.
+
 **필요한 것:** Herdr 데스크톱 앱(herdr-core `hc` 포함, 이전 `herdr` TUI와는 다른 프로그램), Node 18+, 그리고 쓸 에이전트(Claude Code / Codex / OpenCode 중 원하는 것)
 
 <details open>

@@ -58,6 +58,14 @@ Claude (orchestrator)
 
 ## Quick start
 
+**One-line install** (skills + Claude plugin + `orch`):
+
+```sh
+git clone https://github.com/wlsdn020416/herdr-orchestra && cd herdr-orchestra && ./install.sh
+```
+
+On Windows PowerShell: `git clone https://github.com/wlsdn020416/herdr-orchestra; cd herdr-orchestra; .\install.ps1`. Details and options below.
+
 **Requirements:** the Herdr desktop app (with herdr-core's `hc`; a different program from the older `herdr` TUI), Node 18+, and the agents you want (Claude Code / Codex / OpenCode)
 
 <details open>
