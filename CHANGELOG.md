@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (2026-12-18)
 
 - Split `orch` into a CLI entry point and dependency-free modules under `bin/lib/` (#2).
 - Defined review tiers and when reviewers can reuse verification results (#3).
@@ -9,9 +9,12 @@
 - Allowed limited GitHub PR commands for read-only Claude reviewers, clarified worktree paths, avoided narrow panes and added warnings when the selected OpenCode model cannot be confirmed (#6).
 - Added the `herchestra` npm package (#7) with the `herchestra install` installer and global `orch` command.
 - Added SemVer release instructions and a tag workflow that runs CI, optionally publishes to npm with provenance and creates GitHub Releases from these notes.
-- `orch spawn` starts the worker hidden with a warning instead of failing when the Herdr window is too narrow for a visible pane; read-only Claude workers are told to write files with the Write tool and may run `npm pack --dry-run --ignore-scripts`; worker footers locate `orch.mjs` from the module itself.
+- `orch spawn` starts the worker hidden with a warning instead of failing when the Herdr window is too narrow for a visible pane; read-only Claude workers are told to write files with the Write tool and may run `npm pack --dry-run --ignore-scripts`; worker footers locate `orch.mjs` from the module itself (#8).
 - `orch diff --brief` and `orch status --brief` (both with `--json`) print one line per file or worker, respectively. `orch diff <name>` keeps the default `--stat` summary. Use `--full` for the whole patch or `-- <path>...` for selected paths.
 - `orch send` now checks Codex status with `hc get <terminal> --json` before retrying Enter.
+- Updated the Korean manual to cover worker launch warnings, npm installation and brief output (#9).
+- Removed duplicate CI runs on branch pushes and added an installation test for the npm tarball (#10).
+- Clarified how authors group replies to findings, who reviews fixes and who runs final verification (#11).
 
 ## 0.7.0 (2026-12-17)
 

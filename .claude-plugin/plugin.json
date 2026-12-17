@@ -1,6 +1,6 @@
 {
   "name": "herdr-orchestra",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Drive the Herdr desktop app (herdr-app + hc) and orchestrate Claude Code, Codex and OpenCode workers.",
   "author": { "name": "wlsdn020416" },
   "license": "MIT",
