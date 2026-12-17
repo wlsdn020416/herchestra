@@ -254,9 +254,7 @@ test('a bin shim keeps the real orch.mjs path quoted in the footer and both repo
 });
 
 test('Claude --readonly limits built-ins and only permits report edits', (t) => {
-  const fx = fixture(t, { useGit: true });
-  gitOutput(fx, 'init');
-  gitOutput(fx, 'remote', 'add', 'origin', 'example');
+  const fx = fixture(t);
   const argv = spawnArgv(fx, 'claude', '--readonly', '--require-enforced', '--agent-arg', '--verbose');
   assert.equal(argv[0], 'claude');
   assert.equal(argv[argv.indexOf('--tools') + 1], 'Read,Grep,Glob,Edit,Write,Bash,PowerShell');
@@ -271,7 +269,6 @@ test('Claude --readonly limits built-ins and only permits report edits', (t) => 
   for (const shell of ['Bash', 'PowerShell']) {
     assert.ok(!tools.includes(`${shell}(npm pack --dry-run)`));
     assert.deepEqual(tools.filter(rule => rule.startsWith(shell + '(npm')), [`${shell}(npm pack --dry-run --ignore-scripts)`]);
-    assert.deepEqual(tools.filter(rule => rule.startsWith(shell + '(git fetch')), [`${shell}(git fetch)`]);
     // Exact set excludes generic gh, pr or review access, merge, approve, edit and api.
     assert.deepEqual(tools.filter(rule => rule.startsWith(shell + '(gh')), [
       'gh pr list:*', 'gh pr view:*', 'gh pr diff:*', 'gh pr checks:*', 'gh pr comment:*',
@@ -294,16 +291,14 @@ test('Claude --readonly limits built-ins and only permits report edits', (t) => 
   const task = JSON.parse(readFileSync(fx.hcLog, 'utf8')).at(-1);
   assert.ok(task.includes('write only under ' + reports));
   assert.match(task, /Write\/Edit tools only, never the shell/);
-  assert.match(task, /git fetch \(no arguments\).*gh pr list/);
-  assert.match(task, /Run only these pre-approved shell commands.*npm pack --dry-run --ignore-scripts/);
+  assert.match(task, /Run only these pre-approved shell commands.*npm pack --dry-run --ignore-scripts.*gh pr list/);
   assert.equal(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo.readonly, 'enforced');
 });
 
-test('Claude --readonly skips git fetch when a configured refspec targets local branches', t => {
+test('Claude --readonly does not pre-approve git fetch with a default remote', t => {
   const fx = fixture(t, { useGit: true });
   gitOutput(fx, 'init');
   gitOutput(fx, 'remote', 'add', 'origin', 'example');
-  gitOutput(fx, 'config', '--add', 'remote.origin.fetch', '+refs/heads/main:refs/heads/local');
   const argv = spawnArgv(fx, 'claude', '--readonly');
   assert.doesNotMatch(argv[argv.indexOf('--allowedTools') + 1], /git fetch/);
   assert.doesNotMatch(JSON.parse(readFileSync(fx.hcLog, 'utf8')).at(-1), /git fetch/);

@@ -162,7 +162,8 @@ orch review list
 ```
 리뷰어는 고정된 패치를 검토하고 다른 리뷰어의 파일을 열지 않는다. 각자 지정된 JSON 파일에만 지적을 쓴다.
 Claude 읽기 전용 리뷰어는 `$ROOT/.orchestra/reports/` 아래에서만 Write 도구로 파일을 만들고 Write 또는 Edit로 수정한다. 셸로 파일을 쓰지 않는다.
-사전 허용된 인자 없는 `git fetch`(가져올 대상이 원격 추적 참조로만 설정된 경우), `gh pr list`, `gh pr view`, `gh pr diff`, `gh pr checks`, `gh pr comment`(새 댓글), `gh pr review <n> --comment`, `npm pack --dry-run --ignore-scripts`는 파이프 없이 하나씩 실행한다. `gh pr review`의 `--approve`, `--request-changes`와 `gh pr comment`의 `--edit-last`, `--delete-last`는 허용되지 않는다.
+PR 변경 사항은 `gh pr diff <번호>`로 확인한다. SHA와 환경이 모두 일치할 때만 검증 증거를 재사용한다.
+사전 허용된 `gh pr list`, `gh pr view`, `gh pr diff`, `gh pr checks`, `gh pr comment`(새 댓글), `gh pr review <n> --comment`, `npm pack --dry-run --ignore-scripts`는 파이프 없이 하나씩 실행한다. `gh pr review`의 `--approve`, `--request-changes`와 `gh pr comment`의 `--edit-last`, `--delete-last`는 허용되지 않는다.
 
 모두 보고할 때까지 판정을 공개하지 않는다. 두 결과 파일을 확인한 뒤 `orch review collect "$RID"`를 실행한다.
 `no result`는 미완료로 처리한다. `.orchestra/reviews/$RID/report.md`에서 공통 지적과 개별 지적을 확인한다. 3줄 이내 묶음은 탐색에만 쓴다.
