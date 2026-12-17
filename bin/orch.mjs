@@ -7,8 +7,20 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const AGENTS = ['claude', 'codex', 'opencode'];
+const TIERS = ['small', 'medium', 'large'];
+
+// Model tiers. A tier entry is a model string, or { model, effort }.
+// effort is passed to Codex as model_reasoning_effort. null = the agent's own default.
+// Override in ~/.herdr-orchestra/config.json (user) or orch.config.json at the repo root.
+const DEFAULT_CONFIG = {
+  tiers: {
+    claude: { small: 'haiku', medium: 'sonnet', large: 'opus' },
+    codex: { small: { effort: 'low' }, medium: { effort: 'medium' }, large: { effort: 'high' } },
+    opencode: { small: null, medium: null, large: null },
+  },
+};
 const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const ORCH_TAB = 'orch';
 const MAX_PANES_HERE = 3;
@@ -127,6 +139,37 @@ function saveState(s) {
   }
 }
 
+// ---------- config and model tiers ----------
+
+function userConfigPath() { return path.join(os.homedir(), '.herdr-orchestra', 'config.json'); }
+function repoConfigPath() { return path.join(stateRoot(), 'orch.config.json'); }
+
+function readJsonFile(p) {
+  try { return JSON.parse(fs.readFileSync(p, 'utf8')); }
+  catch (e) { if (e.code !== 'ENOENT') die(`cannot parse ${p}: ${e.message}`); return null; }
+}
+
+function loadConfig() {
+  const cfg = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+  for (const p of [userConfigPath(), repoConfigPath()]) {
+    const c = readJsonFile(p);
+    if (!c || !c.tiers) continue;
+    for (const [agent, tiers] of Object.entries(c.tiers)) {
+      cfg.tiers[agent] = { ...(cfg.tiers[agent] || {}), ...tiers };
+    }
+  }
+  return cfg;
+}
+
+// returns { model, effort } for an agent and tier (fields may be null)
+function resolveTier(agent, tier) {
+  if (!TIERS.includes(tier)) die(`--tier must be one of ${TIERS.join(', ')}`);
+  const entry = (loadConfig().tiers[agent] || {})[tier];
+  if (entry == null) return { model: null, effort: null };
+  if (typeof entry === 'string') return { model: entry, effort: null };
+  return { model: entry.model || null, effort: entry.effort || null };
+}
+
 function worker(state, name) {
   const w = state.workers[name];
   if (!w) die(`no worker named ${name} in ${statePath()}`);
@@ -203,21 +246,35 @@ function resolveProgram(name) {
   return { program: name, batch: true };
 }
 
-function agentArgv(agent, model, extra, task) {
+function agentArgv(agent, model, effort, extra, task) {
   const { program, batch } = resolveProgram(agent);
   if (batch) task = task.split(/\r?\n/).map(s => s.trim()).filter(Boolean).join(' | ');
   switch (agent) {
-    case 'claude': return [program, ...(model ? ['--model', model] : []), ...extra, task];
-    case 'codex': return [program, '--no-daemon', ...(model ? ['-m', model] : []), ...extra, task];
+    // Claude asks before running shell commands: pre-allow only the report command
+    case 'claude': return [program, ...(model ? ['--model', model] : []), '--allowedTools', 'Bash(hc send:*)', ...extra, task];
+    case 'codex': return [program, '--no-daemon', ...(model ? ['-m', model] : []),
+      ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), ...extra, task];
     case 'opencode': return [program, ...(model ? ['-m', model] : []), ...extra, '--prompt', task];
     default: die(`unknown agent ${agent} (use ${AGENTS.join(', ')})`);
   }
 }
 
+// Block `git push` from a worker worktree with a pre-push hook that only that worktree uses.
+// Needs extensions.worktreeConfig (per-worktree config). `git push --no-verify` still bypasses it.
+function blockPush(repo, wtPath) {
+  const hooks = path.join(stateRoot(repo), '.orchestra', 'hooks');
+  fs.mkdirSync(hooks, { recursive: true });
+  const hook = path.join(hooks, 'pre-push');
+  fs.writeFileSync(hook, '#!/bin/sh\necho "orch: git push is blocked in worker worktrees (spawn with --allow-push to permit)" >&2\nexit 1\n');
+  try { fs.chmodSync(hook, 0o755); } catch { /* windows */ }
+  run('git', ['-C', repo, 'config', 'extensions.worktreeConfig', 'true'], { allowFail: true });
+  run('git', ['-C', wtPath, 'config', '--worktree', 'core.hooksPath', hooks.replace(/\\/g, '/')], { allowFail: true });
+}
+
 function cmdSpawn(argv) {
   const a = parseArgs(argv, {
-    flags: ['worktree', 'hidden', 'no-footer'],
-    opts: ['model', 'cwd', 'tab', 'task-file', 'branch'],
+    flags: ['worktree', 'hidden', 'no-footer', 'allow-push'],
+    opts: ['model', 'tier', 'cwd', 'tab', 'task-file', 'branch'],
     multi: ['agent-arg'],
   });
   const [agent, name, ...rest] = a._;
@@ -242,9 +299,20 @@ function cmdSpawn(argv) {
     const branch = a.branch || `orch/${name}`;
     const wtPath = path.join(path.dirname(repo), `${path.basename(repo)}-wt-${name}`);
     if (fs.existsSync(wtPath)) die(`worktree path already exists: ${wtPath}`);
+    const base = run('git', ['-C', repo, 'rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true }).out || 'HEAD';
     run('git', ['-C', repo, 'worktree', 'add', wtPath, '-b', branch]);
-    wt = { path: wtPath, branch, repo };
+    wt = { path: wtPath, branch, repo, base, pushBlocked: !a['allow-push'] };
     cwd = wtPath;
+    if (!a['allow-push']) blockPush(repo, wtPath);
+  }
+
+  // model: explicit --model wins over --tier
+  let model = a.model || null;
+  let effort = null;
+  if (a.tier) {
+    const t = resolveTier(agent, a.tier);
+    if (!model) model = t.model;
+    effort = t.effort;
   }
 
   if (!a['no-footer']) task += '\n' + footer(name, cwd, orchestrator);
@@ -267,7 +335,7 @@ function cmdSpawn(argv) {
     place = chooseTab(a.tab || 'auto', baseCwd, state);
     args.push('--label', `herdr.space=${place.space}`, '--label', `herdr.tab=${place.tab}`);
   }
-  args.push(...agentArgv(agent, a.model, a['agent-arg'], task));
+  args.push(...agentArgv(agent, model, effort, a['agent-arg'], task));
 
   const raw = run('hc', args, { allowFail: true });
   let res = null;
@@ -282,12 +350,12 @@ function cmdSpawn(argv) {
   }
 
   state.workers[name] = {
-    agent, model: a.model || null, terminal: res.address, cwd,
+    agent, model, tier: a.tier || null, effort, terminal: res.address, cwd,
     worktree: wt, tab: place ? place.tab : null,
     started: new Date().toISOString(),
   };
   saveState(state);
-  console.log(JSON.stringify({ name, agent, model: a.model || null, terminal: res.address, cwd, worktree: wt, tab: place && place.tab, ...(warning ? { warning } : {}) }, null, 2));
+  console.log(JSON.stringify({ name, agent, tier: a.tier || null, model, effort, terminal: res.address, cwd, worktree: wt, tab: place && place.tab, ...(warning ? { warning } : {}) }, null, 2));
 }
 
 function liveStatus() {
@@ -390,6 +458,61 @@ function cmdCleanup(argv) {
 
 function readText(p) { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } }
 
+function cmdDiff(argv) {
+  const a = parseArgs(argv, { flags: ['full'] });
+  const [name] = a._;
+  if (!name) die('usage: orch diff <name> [--full]');
+  const w = worker(loadState(), name);
+  if (!w.worktree) die(`${name} has no worktree`);
+  const range = `${w.worktree.base || 'main'}...${w.worktree.branch}`;
+  console.log(run('git', ['-C', w.worktree.repo, 'log', '--oneline', range.replace('...', '..')], { allowFail: true }).out || '(no commits yet)');
+  const uncommitted = run('git', ['-C', w.worktree.path, 'status', '--porcelain'], { allowFail: true }).out;
+  if (uncommitted) console.log(`uncommitted in worktree:\n${uncommitted}`);
+  passthrough('git', ['-C', w.worktree.repo, 'diff', a.full ? range : '--stat', ...(a.full ? [] : [range])]);
+}
+
+function cmdMerge(argv) {
+  const a = parseArgs(argv, { opts: ['check', 'message'] });
+  const [name] = a._;
+  if (!name) die('usage: orch merge <name> [--check "<command>"] [--message <m>]');
+  const w = worker(loadState(), name);
+  if (!w.worktree) die(`${name} has no worktree`);
+  const repo = w.worktree.repo;
+  const dirtyWt = run('git', ['-C', w.worktree.path, 'status', '--porcelain'], { allowFail: true }).out;
+  if (dirtyWt) die(`${name} has uncommitted changes in ${w.worktree.path}: ask the worker to commit, or commit them yourself`);
+  const dirty = run('git', ['-C', repo, 'status', '--porcelain', '--untracked-files=no'], { allowFail: true }).out;
+  if (dirty) die(`the main checkout has uncommitted changes: commit or stash them first`);
+  const cur = run('git', ['-C', repo, 'rev-parse', '--abbrev-ref', 'HEAD']).out;
+  const base = w.worktree.base || 'main';
+  if (cur !== base) die(`main checkout is on ${cur}, but ${name} branched from ${base}: switch first`);
+  const msg = a.message || `Merge ${w.worktree.branch}`;
+  const m = run('git', ['-C', repo, 'merge', '--no-ff', '-m', msg, w.worktree.branch], { allowFail: true });
+  if (!m.ok) {
+    run('git', ['-C', repo, 'merge', '--abort'], { allowFail: true });
+    die(`merge of ${w.worktree.branch} failed and was aborted:\n${m.out}\n${m.err}`);
+  }
+  console.log(`merged ${w.worktree.branch} into ${cur}`);
+  if (a.check) {
+    const shell = process.platform === 'win32' ? ['powershell', ['-NoProfile', '-Command', a.check]] : ['sh', ['-c', a.check]];
+    const r = spawnSync(shell[0], shell[1], { cwd: repo, stdio: 'inherit', windowsHide: true });
+    if (r.status !== 0) die(`check failed after merge (exit ${r.status}). Undo with: git -C "${repo}" reset --hard HEAD~1`);
+    console.log('check passed');
+  }
+}
+
+function cmdModels() {
+  const cfg = loadConfig();
+  console.log(`config: ${userConfigPath()} (user), ${repoConfigPath()} (repo); repo wins`);
+  for (const ag of AGENTS) {
+    const parts = TIERS.map(t => {
+      const e = (cfg.tiers[ag] || {})[t];
+      const v = e == null ? 'default' : typeof e === 'string' ? e : [e.model, e.effort && `effort=${e.effort}`].filter(Boolean).join(' ');
+      return `${t}=${v}`;
+    });
+    console.log(`${ag.padEnd(9)} ${parts.join('  ')}`);
+  }
+}
+
 function cmdDoctor() {
   const check = (label, ok, detail) => console.log(`${ok ? 'ok  ' : 'warn'}  ${label}${detail ? ': ' + detail : ''}`);
   check('node', true, process.version);
@@ -418,8 +541,11 @@ const HELP = `orch ${VERSION}: orchestrate coding agents in the Herdr desktop ap
 usage:
   orch spawn <agent> <name> [options] <task...>
       agent: claude | codex | opencode
+      --tier small|medium|large
+                         pick the model by task size (see orch models); --model wins
       --model <m>        model for that agent (opencode: provider/model)
       --worktree         new git worktree + branch orch/<name> beside the repo
+                         (git push is blocked there unless --allow-push)
       --branch <b>       branch name for --worktree
       --cwd <dir>        working folder (default: current)
       --tab auto|here|new|<tab-id>
@@ -433,8 +559,12 @@ usage:
   orch read <name> [--lines N]    screen and history of a worker
   orch wait [any|all] [--timeout S]
                                   wait for children (OpenCode reports only via messages)
+  orch diff <name> [--full]       commits and changes on a worker's branch
+  orch merge <name> [--check "<cmd>"]
+                                  merge a worker's branch (--no-ff), abort on conflict, run a check
   orch cleanup <name...>|--all [--force] [--keep-worktree]
                                   stop workers, remove clean worktrees, close the orch tab
+  orch models                     model per agent and tier, and where to configure them
   orch doctor                     check hc, herdr-app, agents and approval settings
 `;
 
@@ -446,6 +576,9 @@ switch (cmd) {
   case 'read': cmdRead(argv); break;
   case 'wait': cmdWait(argv); break;
   case 'cleanup': cmdCleanup(argv); break;
+  case 'diff': cmdDiff(argv); break;
+  case 'merge': cmdMerge(argv); break;
+  case 'models': cmdModels(); break;
   case 'doctor': cmdDoctor(); break;
   case 'version': case '--version': console.log(VERSION); break;
   case undefined: case 'help': case '--help': case '-h': process.stdout.write(HELP); break;
