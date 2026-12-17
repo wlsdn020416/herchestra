@@ -156,12 +156,15 @@ gh pr comment <번호> --body-file .orchestra/reports/reply-body.md
 
 ## 릴리스
 
-릴리스도 PR로 합니다. 태그는 병합된 `main` 커밋에 붙입니다.
+릴리스도 PR로 합니다. 태그는 병합된 `main` 커밋에 붙입니다. SemVer에 따라 버그 수정은 패치, 새 명령이나 옵션 추가는 마이너, 기존 CLI나 스킬과 호환되지 않는 변경은 메이저 버전을 올립니다. 여러 변경이 있으면 가장 큰 단위를 적용합니다.
 
 1. `main`에서 `chore/release-X.Y.Z` 브랜치를 만듭니다.
-2. `.claude-plugin/plugin.json`의 `version`과 `bin/lib/constants.mjs`의 `VERSION`을 올리고 `CHANGELOG.md`에 절을 추가합니다.
-3. `chore: X.Y.Z 릴리스` 제목으로 PR을 열고, 위 병합 조건대로 스쿼시 머지합니다.
+2. `package.json`과 `.claude-plugin/plugin.json`의 `version`, `bin/lib/constants.mjs`의 `VERSION`을 모두 `X.Y.Z`로 맞춥니다. `CHANGELOG.md`의 Unreleased 내용을 `## X.Y.Z (YYYY-MM-DD)` 절로 옮깁니다.
+3. 커밋 후 아래 필수 검사를 실행하고 `npm pack --dry-run`으로 배포 파일을 확인합니다. `chore: X.Y.Z 릴리스` 제목으로 PR을 열고, 위 병합 조건대로 스쿼시 머지합니다.
 4. `git switch main && git pull`로 병합된 커밋을 받은 뒤 `git tag vX.Y.Z && git push origin vX.Y.Z`로 태그만 push합니다.
+5. Release 워크플로 결과를 확인합니다. CI 통과 후 태그가 `main`에 포함된 커밋을 가리키고 `package.json`의 정식 버전과 일치하는지 확인합니다. `NPM_TOKEN`이 있으면 출처 증명과 함께 npm에 먼저 배포한 뒤 변경 기록으로 GitHub Release를 만듭니다. 토큰이 없으면 GitHub Release만 만듭니다.
+
+npm 패키지 이름은 `herchestra`입니다. npm의 `herdr-orchestra`는 이 프로젝트와 무관한 다른 패키지이므로 쓰지 마세요.
 
 ## 병합 전 확인
 
@@ -171,10 +174,11 @@ gh pr comment <번호> --body-file .orchestra/reports/reply-body.md
 
 ```sh
 node --check bin/orch.mjs     # bin/lib/*.mjs도 하나씩 검사
+node --check install.mjs
 node --test
 sh tests/install.test.sh
 claude plugin validate .     # Claude Code가 설치된 경우
 ```
 
 `node scripts/verify.mjs`: 위 검사를 한 번에 돌리고 증거를 남깁니다.
-CI(`.github/workflows/ci.yml`)는 PR마다 ubuntu와 windows, Node 20과 24에서 `node --check`와 `node --test`를 돌립니다. `sh tests/install.test.sh`와 shellcheck는 ubuntu에서만 돌립니다. `claude plugin validate .`는 CI가 돌리지 않으므로 로컬에서 확인합니다.
+CI(`.github/workflows/ci.yml`)는 PR마다 ubuntu와 windows, Node 18, 20, 24에서 `node --check`와 `node --test`를 돌립니다. `sh tests/install.test.sh`와 shellcheck는 ubuntu에서만 돌립니다. `claude plugin validate .`는 CI가 돌리지 않으므로 로컬에서 확인합니다.

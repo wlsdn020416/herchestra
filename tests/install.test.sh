@@ -98,6 +98,40 @@ EOF
   fi
 }
 
+check_marketplace() (
+  set -e
+  source_dir="$scratch/package with spaces"
+  mkdir -p "$source_dir" "$scratch/tools"
+  cp -R "$repo/install.sh" "$repo/bin" "$repo/skills" "$repo/opencode-plugin" "$source_dir/"
+  # Keep the real claude out of PATH, even on a developer machine.
+  for tool in sh dirname basename date mkdir cp rm rmdir chmod grep cat diff; do
+    ln -s "$(command -v "$tool")" "$scratch/tools/$tool"
+  done
+  export HOME="$scratch/plugin-home" PATH="$scratch/tools"
+  export TARGET_HOME="$HOME"
+  sh "$source_dir/install.sh" > "$scratch/manual"
+  grep -F 'claude plugin marketplace add "wlsdn020416/herdr-orchestra"' "$scratch/manual"
+  cat > "$scratch/tools/claude" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$@" >> "$HOME/calls"
+EOF
+  chmod +x "$scratch/tools/claude"
+  sh "$source_dir/install.sh" --skip-plugin
+  TARGET_HOME="$scratch/other" sh "$source_dir/install.sh"
+  test ! -e "$HOME/calls"
+  for source in npm clone worktree; do
+    case "$source" in
+      npm) expected=wlsdn020416/herdr-orchestra ;;
+      clone) mkdir "$source_dir/.git"; expected=$source_dir ;;
+      worktree) rmdir "$source_dir/.git"; : > "$source_dir/.git"; expected=$source_dir ;;
+    esac
+    : > "$HOME/calls"
+    sh "$source_dir/install.sh"
+    printf '%s\n' plugin marketplace add "$expected" plugin install herdr-orchestra@herdr-orchestra > "$scratch/expected"
+    diff "$scratch/expected" "$HOME/calls"
+  done
+)
+
 passed=0
 failed=0
 for fixture in empty existing; do
@@ -118,5 +152,15 @@ for fixture in empty existing; do
     fi
   done
 done
+set +e
+check_marketplace > "$scratch/marketplace.log" 2>&1
+status=$?
+set -e
+if [ "$status" -ne 0 ]; then
+  cat "$scratch/marketplace.log" >&2
+  exit "$status"
+fi
+printf 'PASS Claude Code marketplace (npm, clone, worktree and skipped installs)\n'
+passed=$((passed + 1))
 printf '%s passed, %s failed\n' "$passed" "$failed"
 test "$failed" -eq 0

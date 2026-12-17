@@ -22,7 +22,8 @@ function fixture(t) {
   for (const file of ['orch.mjs', 'lib/b.mjs', 'lib/a.mjs', 'lib/ignore.txt']) {
     writeFileSync(path.join(cwd, 'bin', file), 'original\n');
   }
-  git('add', 'bin');
+  writeFileSync(path.join(cwd, 'install.mjs'), 'installer\n');
+  git('add', 'bin', 'install.mjs');
   git('commit', '-qm', 'base');
   git('checkout', '-qb', 'worker');
   const tracked = path.join(cwd, 'bin/orch.mjs');
@@ -62,6 +63,7 @@ test('verification pins the patch and writes reproducible command and log eviden
     ['node', '--check', 'bin/orch.mjs'],
     ['node', '--check', 'bin/lib/a.mjs'],
     ['node', '--check', 'bin/lib/b.mjs'],
+    ['node', '--check', 'install.mjs'],
     ['node', '--test'],
     ['sh', 'tests/install.test.sh'],
     ['shellcheck', '--exclude=SC2016', 'install.sh'],
