@@ -77,11 +77,14 @@ function findOnPath(name) {
 
 function parseArgs(argv, spec) {
   // spec: { flags: ['worktree'], opts: ['model'], multi: ['agent-arg'] }
+  // spec.stopAfter: once that many positionals are read, the next positional and everything
+  // after it are positional too (so task words like --verbose are not taken as options)
   const out = { _: [] };
   for (const m of spec.multi || []) out[m] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--') { out._.push(...argv.slice(i + 1)); break; }
+    if (spec.stopAfter !== undefined && out._.length > spec.stopAfter) { out._.push(...argv.slice(i)); break; }
     if (a.startsWith('--')) {
       const key = a.slice(2);
       if ((spec.flags || []).includes(key)) { out[key] = true; continue; }
@@ -115,15 +118,63 @@ function statePath() {
   return path.join(stateRoot(), '.orchestra', 'state.json');
 }
 
+function stripBom(s) { return s.replace(/^\uFEFF/, ''); }
+
 function loadState() {
-  try { return JSON.parse(fs.readFileSync(statePath(), 'utf8')); }
-  catch { return { version: 1, workers: {}, tabs: {} }; }
+  let text;
+  try { text = fs.readFileSync(statePath(), 'utf8'); }
+  catch (e) { if (e.code === 'ENOENT') return { version: 1, workers: {}, tabs: {} }; throw e; }
+  try {
+    const s = JSON.parse(stripBom(text));
+    s.workers = s.workers || {}; s.tabs = s.tabs || {};
+    return s;
+  } catch (e) {
+    die(`cannot parse ${statePath()} (${e.message}); fix or remove it`);
+  }
+}
+
+// Parallel `orch spawn` calls are common: serialize read-modify-write with a lock file.
+function withStateLock(fn) {
+  const lock = statePath() + '.lock';
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  const deadline = Date.now() + 15000;
+  let fd = null;
+  while (fd === null) {
+    try { fd = fs.openSync(lock, 'wx'); }
+    catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      try { if (Date.now() - fs.statSync(lock).mtimeMs > 60000) fs.unlinkSync(lock); } catch { /* gone */ }
+      if (Date.now() > deadline) die(`state is locked by another orch (${lock}); remove it if no orch is running`);
+      sleep(100);
+    }
+  }
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    try { fs.closeSync(fd); } catch { /* ok */ }
+    try { fs.unlinkSync(lock); } catch { /* ok */ }
+  };
+  process.once('exit', release); // die() inside fn exits the process
+  try { return fn(); } finally { release(); }
+}
+
+// read the latest state, apply mutate(state), write it back atomically
+function updateState(mutate) {
+  return withStateLock(() => {
+    const s = loadState();
+    const r = mutate(s);
+    saveState(s);
+    return r;
+  });
 }
 
 function saveState(s) {
   const p = statePath();
   fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, JSON.stringify(s, null, 2) + '\n');
+  const tmp = `${p}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(s, null, 2) + '\n');
+  fs.renameSync(tmp, p);
   // keep .orchestra out of git without touching tracked files
   const root = stateRoot();
   const gitDir = run('git', ['-C', root, 'rev-parse', '--git-common-dir'], { allowFail: true });
@@ -145,7 +196,7 @@ function userConfigPath() { return path.join(os.homedir(), '.herdr-orchestra', '
 function repoConfigPath() { return path.join(stateRoot(), 'orch.config.json'); }
 
 function readJsonFile(p) {
-  try { return JSON.parse(fs.readFileSync(p, 'utf8')); }
+  try { return JSON.parse(stripBom(fs.readFileSync(p, 'utf8'))); }
   catch (e) { if (e.code !== 'ENOENT') die(`cannot parse ${p}: ${e.message}`); return null; }
 }
 
@@ -194,7 +245,7 @@ function chooseTab(tabOpt, cwd, state) {
   const l = layout();
   const here = locate(l, me());
   const space = here ? here.space : (l.spaces || []).find(s => s.active) || (l.spaces || [])[0];
-  if (!space) die('no Herdr space found');
+  if (!space) throw new Error('no Herdr space found');
   if (tabOpt && tabOpt !== 'auto' && tabOpt !== 'here' && tabOpt !== 'new') {
     return { space: space.id, tab: tabOpt };
   }
@@ -205,7 +256,7 @@ function chooseTab(tabOpt, cwd, state) {
   const existing = (space.tabs || []).find(t => t.name === ORCH_TAB);
   if (existing) return { space: space.id, tab: existing.id };
   const made = runJson('herdr-app', ['do', 'tab.new', '--name', ORCH_TAB, '--space', space.id, '--folder', cwd, '--focus', 'false']);
-  if (!made || !made.tab) die('could not create the orch tab');
+  if (!made || !made.tab) throw new Error('could not create the orch tab');
   state.tabs[made.tab] = { space: space.id, rootTerminal: made.terminal, createdBy: 'orch' };
   return { space: space.id, tab: made.tab };
 }
@@ -227,23 +278,39 @@ function footer(name, cwd, orchestrator) {
   ].join('\n');
 }
 
-// On Windows, npm installs agents as .cmd batch shims, and a batch file cannot take an
-// argument with a line break. Resolve the shim to the .exe it calls; if that fails,
-// the caller flattens the task to one line.
+// On Windows, npm installs agents as .cmd batch shims. A batch file cannot take an argument
+// with a line break, and cmd.exe mangles quotes, %, &, | and friends. Resolve the shim to what
+// it runs: a native .exe, or node + a .js entry point. Only if both fail, fall back to the shim
+// with a flattened, sanitized task.
 function resolveProgram(name) {
-  if (process.platform !== 'win32') return { program: name, batch: false };
+  if (process.platform !== 'win32') return { prefix: [name], batch: false };
   const found = findOnPath(name);
-  if (!found || !/\.(cmd|bat)$/i.test(found)) return { program: name, batch: false };
+  if (!found || !/\.(cmd|bat)$/i.test(found)) return { prefix: [name], batch: false };
   try {
     const dir = path.dirname(found);
     const text = fs.readFileSync(found, 'utf8');
-    const m = text.match(/"(%~?dp0%?[^"]*?\.exe)"/i);
-    if (m) {
-      const exe = path.normalize(m[1].replace(/%~?dp0%?/i, dir + path.sep));
-      if (fs.existsSync(exe)) return { program: exe, batch: false };
+    const abs = p => path.normalize(p.replace(/%~?dp0%?\\?/i, dir + path.sep));
+    const quoted = [...text.matchAll(/"(%~?dp0%?[^"]*?)"/gi)].map(m => m[1]);
+    // a native executable; skip node.exe, which npm shims reference as the interpreter
+    for (const q of quoted) {
+      if (/\.exe$/i.test(q) && !/(^|[\\/])node\.exe$/i.test(q) && fs.existsSync(abs(q))) {
+        return { prefix: [abs(q)], batch: false };
+      }
+    }
+    // a node script shim: run node with the script directly
+    for (const q of quoted) {
+      if (/\.[cm]?js$/i.test(q) && fs.existsSync(abs(q))) {
+        const localNode = path.join(dir, 'node.exe');
+        return { prefix: [fs.existsSync(localNode) ? localNode : process.execPath, abs(q)], batch: false };
+      }
     }
   } catch { /* fall through */ }
-  return { program: name, batch: true };
+  return { prefix: [name], batch: true };
+}
+
+function sanitizeForBatch(task) {
+  return task.split(/\r?\n/).map(s => s.trim()).filter(Boolean).join(' / ')
+    .replace(/["%^&|<>]/g, ' ').slice(0, 7000);
 }
 
 // Claude asks before shell commands. Always pre-allow the report command; --readonly also
@@ -257,28 +324,52 @@ const CLAUDE_READONLY = ['Read', 'Grep', 'Glob',
   'Write(.orchestra/**)', 'Edit(.orchestra/**)'];
 
 function agentArgv(agent, model, effort, extra, task, readonly = false) {
-  const { program, batch } = resolveProgram(agent);
-  if (batch) task = task.split(/\r?\n/).map(s => s.trim()).filter(Boolean).join(' | ');
+  const { prefix, batch } = resolveProgram(agent);
+  if (batch) task = sanitizeForBatch(task);
   switch (agent) {
-    case 'claude': return [program, ...(model ? ['--model', model] : []),
+    case 'claude': return [...prefix, ...(model ? ['--model', model] : []),
       '--allowedTools', [...CLAUDE_REPORT, ...(readonly ? CLAUDE_READONLY : [])].join(','), ...extra, task];
-    case 'codex': return [program, '--no-daemon', ...(model ? ['-m', model] : []),
+    case 'codex': return [...prefix, '--no-daemon', ...(model ? ['-m', model] : []),
       ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), ...extra, task];
-    case 'opencode': return [program, ...(model ? ['-m', model] : []), ...extra, '--prompt', task];
+    case 'opencode': return [...prefix, ...(model ? ['-m', model] : []), ...extra, '--prompt', task];
     default: die(`unknown agent ${agent} (use ${AGENTS.join(', ')})`);
   }
 }
 
-// Block `git push` from a worker worktree with a pre-push hook that only that worktree uses.
-// Needs extensions.worktreeConfig (per-worktree config). `git push --no-verify` still bypasses it.
+// Block `git push` from a worker worktree with a pre-push hook that only that worktree uses
+// (per-worktree core.hooksPath, needs extensions.worktreeConfig). The other hook names are
+// wrappers that run the project's own hooks (husky, lefthook, .git/hooks), so lint and
+// commit-msg checks still run. `git push --no-verify` can still bypass the guard.
+// Returns true when the guard is really in place.
+const CHAINED_HOOKS = ['applypatch-msg', 'pre-applypatch', 'post-applypatch', 'pre-commit', 'pre-merge-commit',
+  'prepare-commit-msg', 'commit-msg', 'post-commit', 'pre-rebase', 'post-checkout', 'post-merge',
+  'post-rewrite', 'reference-transaction', 'push-to-checkout'];
+
 function blockPush(repo, wtPath) {
   const hooks = path.join(stateRoot(repo), '.orchestra', 'hooks');
   fs.mkdirSync(hooks, { recursive: true });
-  const hook = path.join(hooks, 'pre-push');
-  fs.writeFileSync(hook, '#!/bin/sh\necho "orch: git push is blocked in worker worktrees (spawn with --allow-push to permit)" >&2\nexit 1\n');
-  try { fs.chmodSync(hook, 0o755); } catch { /* windows */ }
+  const configured = run('git', ['-C', repo, 'config', '--get', 'core.hooksPath'], { allowFail: true }).out;
+  const common = run('git', ['-C', repo, 'rev-parse', '--git-common-dir'], { allowFail: true }).out;
+  const original = (configured || path.resolve(repo, common || '.git', 'hooks')).replace(/\\/g, '/');
+  const write = (n, body) => {
+    const p = path.join(hooks, n);
+    fs.writeFileSync(p, body);
+    try { fs.chmodSync(p, 0o755); } catch { /* windows */ }
+  };
+  write('pre-push', '#!/bin/sh\necho "orch: git push is blocked in worker worktrees (spawn with --allow-push to permit)" >&2\nexit 1\n');
+  for (const n of CHAINED_HOOKS) {
+    write(n, `#!/bin/sh\n# orch: run the project's own ${n} hook\nh="${original}/${n}"\nif [ -x "$h" ]; then exec "$h" "$@"; fi\nexit 0\n`);
+  }
   run('git', ['-C', repo, 'config', 'extensions.worktreeConfig', 'true'], { allowFail: true });
   run('git', ['-C', wtPath, 'config', '--worktree', 'core.hooksPath', hooks.replace(/\\/g, '/')], { allowFail: true });
+  const got = run('git', ['-C', wtPath, 'config', '--get', 'core.hooksPath'], { allowFail: true }).out;
+  return got.replace(/\\/g, '/') === hooks.replace(/\\/g, '/');
+}
+
+function codexTrusted(repo) {
+  const cfg = (readText(path.join(os.homedir(), '.codex', 'config.toml')) || '').toLowerCase().replace(/\\\\/g, '\\');
+  const variants = [repo, repo.replace(/\//g, '\\'), repo.replace(/\\/g, '/')].map(p => p.toLowerCase());
+  return variants.some(p => cfg.includes(`'${p}'`) || cfg.includes(`"${p}"`));
 }
 
 function cmdSpawn(argv) {
@@ -286,6 +377,7 @@ function cmdSpawn(argv) {
     flags: ['worktree', 'hidden', 'no-footer', 'allow-push', 'readonly'],
     opts: ['model', 'tier', 'cwd', 'tab', 'task-file', 'branch'],
     multi: ['agent-arg'],
+    stopAfter: 2,
   });
   const [agent, name, ...rest] = a._;
   if (!agent || !name) die('usage: orch spawn <agent> <name> [options] <task...>');
@@ -293,15 +385,20 @@ function cmdSpawn(argv) {
   if (!NAME_RE.test(name)) die('name must be 1-32 of a-z 0-9 - _ and start with a letter or digit');
   const orchestrator = me();
 
-  let task = a['task-file'] ? fs.readFileSync(a['task-file'], 'utf8') : rest.join(' ');
+  let task = a['task-file'] ? stripBom(fs.readFileSync(a['task-file'], 'utf8')) : rest.join(' ');
   if (!task.trim()) die('give a task: orch spawn <agent> <name> <task...> or --task-file <file>');
 
-  const state = loadState();
-  if (state.workers[name]) die(`worker ${name} already exists; pick another name or run orch cleanup ${name}`);
-
+  // everything that can fail cheaply happens before anything is created
+  let model = a.model || null; // explicit --model wins over --tier
+  let effort = null;
+  if (a.tier) {
+    const t = resolveTier(agent, a.tier);
+    if (!model) model = t.model;
+    effort = t.effort;
+  }
   let cwd = path.resolve(a.cwd || process.cwd());
   const baseCwd = cwd; // the orch tab's shell starts here, never inside a worktree
-  let wt = null;
+  let plan = null;
   if (a.worktree) {
     const root = run('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { allowFail: true });
     if (!root.ok) die(`--worktree needs a git repository: ${cwd}`);
@@ -309,66 +406,86 @@ function cmdSpawn(argv) {
     const branch = a.branch || `orch/${name}`;
     const wtPath = path.join(path.dirname(repo), `${path.basename(repo)}-wt-${name}`);
     if (fs.existsSync(wtPath)) die(`worktree path already exists: ${wtPath}`);
+    if (run('git', ['-C', repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { allowFail: true }).ok) {
+      die(`branch ${branch} already exists (kept from an earlier worker?): delete it if merged (git branch -d ${branch}), or pass --branch <other>`);
+    }
     const base = run('git', ['-C', repo, 'rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true }).out || 'HEAD';
-    run('git', ['-C', repo, 'worktree', 'add', wtPath, '-b', branch]);
-    wt = { path: wtPath, branch, repo, base, pushBlocked: !a['allow-push'] };
-    cwd = wtPath;
-    if (!a['allow-push']) blockPush(repo, wtPath);
+    plan = { path: wtPath, branch, repo, base };
   }
 
-  // model: explicit --model wins over --tier
-  let model = a.model || null;
-  let effort = null;
-  if (a.tier) {
-    const t = resolveTier(agent, a.tier);
-    if (!model) model = t.model;
-    effort = t.effort;
+  // reserve the name under the state lock (parallel spawns)
+  const taken = updateState(s => {
+    if (s.workers[name]) return true;
+    s.workers[name] = { agent, reserved: true, started: new Date().toISOString() };
+    return false;
+  });
+  if (taken) die(`worker ${name} already exists; pick another name or run orch cleanup ${name}`);
+
+  let wt = null;
+  let createdTab = null;
+  const fail = (msg) => {
+    if (wt) {
+      run('git', ['-C', wt.repo, 'worktree', 'remove', '--force', wt.path], { allowFail: true });
+      run('git', ['-C', wt.repo, 'branch', '-D', wt.branch], { allowFail: true });
+    }
+    updateState(s => {
+      delete s.workers[name];
+      if (createdTab) s.tabs[createdTab.tab] = createdTab.info;
+    });
+    die(msg);
+  };
+
+  let place = null;
+  if (!a.hidden) {
+    const l = runJson('herdr-app', ['ls'], { allowFail: true });
+    if (!l) fail('herdr-app ls failed: is the Herdr window open? (or use --hidden)');
+    const tabs = {};
+    try { place = chooseTab(a.tab || 'auto', baseCwd, { tabs }); }
+    catch (e) { fail(String(e.message || e)); }
+    const id = Object.keys(tabs)[0];
+    if (id) createdTab = { tab: id, info: tabs[id] };
+  }
+
+  if (plan) {
+    const r = run('git', ['-C', plan.repo, 'worktree', 'add', plan.path, '-b', plan.branch], { allowFail: true });
+    if (!r.ok) fail(`git worktree add failed: ${r.err || r.out}`);
+    wt = { ...plan, pushBlocked: false };
+    cwd = wt.path;
+    if (!a['allow-push']) wt.pushBlocked = blockPush(wt.repo, wt.path);
   }
 
   if (!a['no-footer']) task += '\n' + footer(name, cwd, orchestrator);
+  if (a.readonly) task += `\n- Read-only task: do not modify files, except writing your results under ${path.join(cwd, '.orchestra')}.`;
 
   // Codex stops at a "Trust this folder?" dialog for repositories it has not trusted yet.
   // Do not answer it for the user: warn so the orchestrator can ask.
-  let warning = null;
-  if (agent === 'codex') {
-    const repo = (wt ? wt.repo : stateRoot(cwd)).toLowerCase().replace(/\//g, '\\');
-    const cfg = (readText(path.join(os.homedir(), '.codex', 'config.toml')) || '').toLowerCase().replace(/\\\\/g, '\\');
-    const norm = process.platform === 'win32' ? repo : repo.replace(/\\/g, '/');
-    if (!cfg.includes(norm)) {
-      warning = `codex has not trusted ${wt ? wt.repo : stateRoot(cwd)}: it will stop at a trust dialog. Ask the user, then answer in its pane (orch read ${name}).`;
-    }
+  const warnings = [];
+  const trustRoot = wt ? wt.repo : stateRoot(cwd);
+  if (agent === 'codex' && !codexTrusted(trustRoot)) {
+    warnings.push(`codex has not trusted ${trustRoot}: it will stop at a trust dialog. Ask the user, then answer in its pane (orch read ${name}).`);
+  }
+  if (wt && !a['allow-push'] && !wt.pushBlocked) {
+    warnings.push('could not install the push guard (needs git 2.20+ with extensions.worktreeConfig): pushes are NOT blocked in this worktree');
   }
 
   const args = ['run', '--bg', '--json', '--name', name, '--cwd', cwd];
-  let place = null;
-  if (!a.hidden) {
-    place = chooseTab(a.tab || 'auto', baseCwd, state);
-    args.push('--label', `herdr.space=${place.space}`, '--label', `herdr.tab=${place.tab}`);
-  }
-  if (a.readonly) {
-    task += `\n- Read-only task: do not modify files, except writing your results under ${path.join(cwd, '.orchestra')}.`;
-  }
+  if (place) args.push('--label', `herdr.space=${place.space}`, '--label', `herdr.tab=${place.tab}`);
   args.push(...agentArgv(agent, model, effort, a['agent-arg'], task, !!a.readonly));
 
   const raw = run('hc', args, { allowFail: true });
   let res = null;
   try { res = JSON.parse(raw.out); } catch { /* handled below */ }
-  if (!raw.ok || !res || !res.address) {
-    if (wt) {
-      run('git', ['-C', wt.repo, 'worktree', 'remove', '--force', wt.path], { allowFail: true });
-      run('git', ['-C', wt.repo, 'branch', '-D', wt.branch], { allowFail: true });
-    }
-    saveState(state);
-    die(`hc run failed; nothing was started: ${raw.err || raw.out}`);
-  }
+  if (!raw.ok || !res || !res.address) fail(`hc run failed; nothing was started: ${raw.err || raw.out}`);
 
-  state.workers[name] = {
-    agent, model, tier: a.tier || null, effort, terminal: res.address, cwd,
-    worktree: wt, tab: place ? place.tab : null,
-    started: new Date().toISOString(),
+  const record = {
+    agent, model, tier: a.tier || null, effort, readonly: !!a.readonly, terminal: res.address, cwd,
+    worktree: wt, tab: place ? place.tab : null, started: new Date().toISOString(),
   };
-  saveState(state);
-  console.log(JSON.stringify({ name, agent, tier: a.tier || null, model, effort, terminal: res.address, cwd, worktree: wt, tab: place && place.tab, ...(warning ? { warning } : {}) }, null, 2));
+  updateState(s => {
+    s.workers[name] = record;
+    if (createdTab) s.tabs[createdTab.tab] = createdTab.info;
+  });
+  console.log(JSON.stringify({ name, ...record, ...(warnings.length ? { warning: warnings.join(' | ') } : {}) }, null, 2));
 }
 
 function liveStatus() {
@@ -432,13 +549,16 @@ function cmdCleanup(argv) {
   const state = loadState();
   const names = a.all ? Object.keys(state.workers) : a._;
   if (!names.length) die('usage: orch cleanup <name...> | --all [--force] [--keep-worktree]');
+  const unknown = names.filter(n => !state.workers[n]);
+  if (unknown.length) die(`no worker named ${unknown.join(', ')} in ${statePath()}; nothing was changed`);
   const live = liveStatus();
+  const removed = [];
   for (const name of names) {
-    const w = worker(state, name);
-    const t = live[w.terminal];
+    const w = state.workers[name];
+    const t = w.terminal ? live[w.terminal] : null;
     if (t && t.state === 'live') run('hc', ['kill', w.terminal], { allowFail: true });
     if (t) run('hc', ['rm', w.terminal], { allowFail: true });
-    let note = 'terminal removed';
+    let note = w.terminal ? 'terminal removed' : 'reservation removed';
     if (w.worktree && !a['keep-worktree'] && fs.existsSync(w.worktree.path)) {
       const dirty = run('git', ['-C', w.worktree.path, 'status', '--porcelain'], { allowFail: true });
       if (dirty.ok && dirty.out && !a.force) {
@@ -448,25 +568,31 @@ function cmdCleanup(argv) {
         note += r.ok ? `; worktree removed (branch ${w.worktree.branch} kept)` : `; worktree not removed: ${r.err}`;
       }
     }
-    delete state.workers[name];
+    removed.push(name);
     console.log(`${name}: ${note}`);
   }
+  // save before touching the window, so a missing window cannot lose the cleanup
+  const after = updateState(s => { for (const n of removed) delete s.workers[n]; return s; });
+
   // close orch tabs that orch created and that now hold only their root shell
-  const used = new Set(Object.values(state.workers).map(w => w.tab));
-  const l = layout();
-  for (const [tabId, info] of Object.entries(state.tabs || {})) {
+  const used = new Set(Object.values(after.workers).map(w => w.tab));
+  const l = runJson('herdr-app', ['ls'], { allowFail: true });
+  if (!l) { console.log('Herdr window not reachable: orch tabs left open'); return; }
+  const closed = [];
+  const gone = [];
+  for (const [tabId, info] of Object.entries(after.tabs || {})) {
     if (used.has(tabId)) continue;
     let tab = null;
     for (const sp of l.spaces || []) for (const tb of sp.tabs || []) if (tb.id === tabId) tab = tb;
-    if (!tab) { delete state.tabs[tabId]; continue; }
+    if (!tab) { gone.push(tabId); continue; }
     const others = (tab.terminals || []).filter(t => t.terminal !== info.rootTerminal);
     if (!others.length) {
       run('herdr-app', ['do', 'tab.close', '--id', tabId, '--confirmed', 'true'], { allowFail: true });
-      delete state.tabs[tabId];
+      closed.push(tabId);
       console.log(`closed tab ${ORCH_TAB}`);
     }
   }
-  saveState(state);
+  if (closed.length || gone.length) updateState(s => { for (const id of [...closed, ...gone]) delete s.tabs[id]; });
 }
 
 function readText(p) { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } }
@@ -498,6 +624,9 @@ function cmdMerge(argv) {
   const cur = run('git', ['-C', repo, 'rev-parse', '--abbrev-ref', 'HEAD']).out;
   const base = w.worktree.base || 'main';
   if (cur !== base) die(`main checkout is on ${cur}, but ${name} branched from ${base}: switch first`);
+  const ahead = run('git', ['-C', repo, 'rev-list', '--count', `${cur}..${w.worktree.branch}`], { allowFail: true }).out;
+  if (ahead === '0') die(`${w.worktree.branch} has no commits that ${cur} lacks: nothing to merge`);
+  const before = run('git', ['-C', repo, 'rev-parse', 'HEAD']).out;
   const msg = a.message || `Merge ${w.worktree.branch}`;
   const m = run('git', ['-C', repo, 'merge', '--no-ff', '-m', msg, w.worktree.branch], { allowFail: true });
   if (!m.ok) {
@@ -508,7 +637,7 @@ function cmdMerge(argv) {
   if (a.check) {
     const shell = process.platform === 'win32' ? ['powershell', ['-NoProfile', '-Command', a.check]] : ['sh', ['-c', a.check]];
     const r = spawnSync(shell[0], shell[1], { cwd: repo, stdio: 'inherit', windowsHide: true });
-    if (r.status !== 0) die(`check failed after merge (exit ${r.status}). Undo with: git -C "${repo}" reset --hard HEAD~1`);
+    if (r.status !== 0) die(`check failed after merge (exit ${r.status}). Undo with: git -C "${repo}" reset --hard ${before}`);
     console.log('check passed');
   }
 }
