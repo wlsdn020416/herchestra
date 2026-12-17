@@ -9,13 +9,15 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { AGENTS, NAME_RE, OPENCODE_HINT, ORCH_TAB, TIERS, VERSION } from './lib/constants.mjs';
-import { die, findOnPath, me, parseArgs, passthrough, readText, run, runJson, sleep } from './lib/util.mjs';
+import { die, findOnPath, me, parseArgs, passthrough, readText, resolveProgram, run, runJson, sleep } from './lib/util.mjs';
 import { loadState, reportsDir, statePath, stateRoot, stripBom, updateState, withStateLock } from './lib/state.mjs';
 import {
   loadConfig, opencodeTiersUnset, readJsonFile, readJsonSafe, repoConfigPath, resolveTier,
   resolveTierEntry, tierEntry, tierSource, userConfigPath, worker,
 } from './lib/config.mjs';
 import { chooseTab } from './lib/herdr.mjs';
+import { cmdTier, cmdModels } from './lib/tier.mjs';
+import { cmdDoctor } from './lib/doctor.mjs';
 
 // ---------- commands ----------
 
@@ -68,42 +70,6 @@ function orchestratorFooter(name, cwd, branch, orchestrator) {
 // with a line break, and cmd.exe mangles quotes, %, &, | and friends. Resolve the shim to what
 // it runs: a native .exe, or node + a .js entry point. Only if both fail, fall back to the shim
 // with a flattened, sanitized task.
-function resolveProgram(name) {
-  if (process.platform !== 'win32') return { prefix: [name], batch: false };
-  const found = findOnPath(name);
-  if (!found || !/\.(cmd|bat)$/i.test(found)) return { prefix: [name], batch: false };
-  try {
-    const dir = path.dirname(found);
-    const text = fs.readFileSync(found, 'utf8');
-    const abs = p => path.normalize(p.replace(/%~?dp0%?\\?/i, dir + path.sep));
-    const quoted = [...text.matchAll(/"(%~?dp0%?[^"]*?)"/gi)].map(m => m[1]);
-    // a native executable; skip node.exe, which npm shims reference as the interpreter
-    for (const q of quoted) {
-      if (/\.exe$/i.test(q) && path.basename(abs(q)).toLowerCase() !== 'node.exe' && fs.existsSync(abs(q))) {
-        return { prefix: [abs(q)], batch: false };
-      }
-    }
-    // a node script shim: run node with the script directly
-    for (const q of quoted) {
-      if (/\.[cm]?js$/i.test(q) && fs.existsSync(abs(q))) {
-        const localNode = path.join(dir, 'node.exe');
-        return { prefix: [fs.existsSync(localNode) ? localNode : process.execPath, abs(q)], batch: false };
-      }
-    }
-    // an extensionless script with a node shebang (some npm packages ship their bin like this)
-    for (const q of quoted) {
-      const f = abs(q);
-      if (/\.[a-z0-9]+$/i.test(path.basename(f)) || !fs.existsSync(f) || !fs.statSync(f).isFile()) continue;
-      const head = fs.readFileSync(f, 'utf8').slice(0, 200).split(/\r?\n/)[0];
-      if (/^#!.*\bnode\b/.test(head)) {
-        const localNode = path.join(dir, 'node.exe');
-        return { prefix: [fs.existsSync(localNode) ? localNode : process.execPath, f], batch: false };
-      }
-    }
-  } catch { /* fall through */ }
-  return { prefix: [name], batch: true };
-}
-
 function sanitizeForBatch(task) {
   return task.split(/\r?\n/).map(s => s.trim()).filter(Boolean).join(' / ')
     .replace(/["%^&|<>]/g, ' ').slice(0, 7000);
@@ -1084,153 +1050,6 @@ function cmdReview(argv) {
     return collectReview(dir, meta, a.json);
   }
   startReview(argv, root, reviews);
-}
-
-function cmdModels() {
-  const cfg = loadConfig();
-  console.log(`config: ${userConfigPath()} (user), ${repoConfigPath()} (repo); repo wins`);
-  for (const ag of AGENTS) {
-    const parts = TIERS.map(t => {
-      const e = (cfg.tiers[ag] || {})[t];
-      const v = e == null ? 'default' : typeof e === 'string' ? e : [e.model, e.effort && `effort=${e.effort}`].filter(Boolean).join(' ');
-      return `${t}=${v}`;
-    });
-    console.log(`${ag.padEnd(9)} ${parts.join('  ')}`);
-  }
-}
-
-function tierValue(e) {
-  const { model, effort } = resolveTierEntry(e);
-  return [model || 'default', effort && `effort=${effort}`].filter(Boolean).join(' ');
-}
-
-// exclusive temp file that keeps the mode of the file it replaces; rename over the target
-function writeJsonAtomic(p, obj) {
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  let mode = 0o666;
-  try { mode = fs.statSync(p).mode & 0o777; } catch { /* new file */ }
-  const tmp = `${p}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-  const fd = fs.openSync(tmp, 'wx', mode);
-  try {
-    fs.writeFileSync(fd, JSON.stringify(obj, null, 2) + '\n');
-  } catch (e) {
-    fs.closeSync(fd);
-    try { fs.unlinkSync(tmp); } catch { /* ok */ }
-    throw e;
-  }
-  fs.closeSync(fd);
-  try { fs.chmodSync(tmp, mode); } catch { /* ok */ }
-  fs.renameSync(tmp, p);
-}
-
-const isPlainObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
-
-// check an OpenCode model id against `opencode models`; returns a warning string when it cannot check
-function checkOpencodeModel(model) {
-  const { prefix, batch } = resolveProgram('opencode');
-  if (batch || !findOnPath('opencode')) return 'could not run opencode models: model id not checked';
-  const r = run(prefix[0], [...prefix.slice(1), 'models'], { allowFail: true, timeout: 20000 });
-  if (!r.ok) return 'could not run opencode models: model id not checked';
-  const ids = r.out.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-  if (!ids.includes(model)) {
-    die(`unknown OpenCode model ${model}: run opencode models to list the ids (or pass --no-check)`);
-  }
-  return null;
-}
-
-function cmdTier(argv) {
-  const a = parseArgs(argv, { flags: ['repo', 'no-check'], opts: ['effort'] });
-  const [sub, agent, tier, model, ...extra] = a._;
-  if (!sub) {
-    const unrelated = a.effort !== undefined || a.repo || a['no-check'];
-    if (unrelated) die('usage: orch tier | orch tier set <agent> <tier> <model> [...] | orch tier unset <agent> <tier> [--repo]');
-    console.log(`config: ${userConfigPath()} (user), ${repoConfigPath()} (repo); repo wins`);
-    const cfg = loadConfig();
-    for (const ag of AGENTS) for (const t of TIERS) {
-      console.log(`${ag.padEnd(9)} ${t.padEnd(7)} ${tierValue((cfg.tiers[ag] || {})[t]).padEnd(28)} (${tierSource(ag, t)})`);
-    }
-    return;
-  }
-  if (sub !== 'set' && sub !== 'unset') die(`unknown tier command ${sub}; use: orch tier, orch tier set, orch tier unset`);
-  if (!AGENTS.includes(agent)) die(`unknown agent ${agent || ''} (use ${AGENTS.join(', ')})`);
-  if (!TIERS.includes(tier)) die(`tier must be one of ${TIERS.join(', ')}`);
-  const file = a.repo ? repoConfigPath() : userConfigPath();
-  const other = a.repo ? userConfigPath() : repoConfigPath();
-  let warning = null;
-  let entry;
-  if (sub === 'unset') {
-    if (model !== undefined || a.effort !== undefined || a['no-check']) die('usage: orch tier unset <agent> <tier> [--repo]');
-  } else {
-    if (!model || extra.length) die('usage: orch tier set <agent> <tier> <model> [--effort low|medium|high|xhigh] [--repo] [--no-check]');
-    if (a.effort !== undefined) {
-      if (!['low', 'medium', 'high', 'xhigh'].includes(a.effort)) die('--effort must be one of low, medium, high, xhigh');
-      if (agent !== 'codex') die('--effort only applies to codex');
-    }
-    if (model === 'none') {
-      if (a.effort !== undefined) die('model none cannot be combined with --effort');
-      entry = null;
-    } else if (model === '-') {
-      if (agent !== 'codex') die('model - (keep the default model) only applies to codex');
-      if (!a.effort) die('model - needs --effort');
-      entry = { effort: a.effort };
-    } else {
-      // validate before taking the lock: opencode models can be slow
-      if (agent === 'opencode' && !a['no-check']) warning = checkOpencodeModel(model);
-      entry = a.effort ? { model, effort: a.effort } : model;
-    }
-  }
-  // one lock for both scopes: read, change and rename happen under it
-  const changed = withStateLock(() => {
-    readJsonFile(other); // a broken file in the other scope stops us before anything is written
-    const cfgFile = readJsonFile(file) ?? {};
-    if (!isPlainObject(cfgFile)) die(`${file} must contain a JSON object`);
-    if (cfgFile.tiers !== undefined && !isPlainObject(cfgFile.tiers)) die(`${file}: "tiers" must be an object`);
-    if (cfgFile.tiers?.[agent] !== undefined && !isPlainObject(cfgFile.tiers[agent])) die(`${file}: "tiers.${agent}" must be an object`);
-    if (sub === 'unset') {
-      if (!cfgFile.tiers?.[agent] || !Object.hasOwn(cfgFile.tiers[agent], tier)) return false;
-      delete cfgFile.tiers[agent][tier];
-      if (!Object.keys(cfgFile.tiers[agent]).length) delete cfgFile.tiers[agent];
-    } else {
-      cfgFile.tiers = cfgFile.tiers || {};
-      cfgFile.tiers[agent] = cfgFile.tiers[agent] || {};
-      cfgFile.tiers[agent][tier] = entry;
-    }
-    writeJsonAtomic(file, cfgFile);
-    return true;
-  }, path.join(path.dirname(userConfigPath()), 'config.lock'));
-  if (warning) process.stderr.write(`orch: warning: ${warning}\n`);
-  if (!changed) { console.log(`nothing to unset: ${agent} ${tier} is not set in ${file}`); return; }
-  const now = tierValue(tierEntry(agent, tier));
-  console.log(`${sub} ${agent} ${tier} in ${file}; effective: ${now} (${tierSource(agent, tier)})`);
-}
-
-function cmdDoctor() {
-  const check = (label, ok, detail) => console.log(`${ok ? 'ok  ' : 'warn'}  ${label}${detail ? ': ' + detail : ''}`);
-  check('node', true, process.version);
-  check('inside Herdr (HC_TERMINAL_ID)', !!process.env.HC_TERMINAL_ID, process.env.HC_TERMINAL_ID || 'not set');
-  const hcv = run('hc', ['--version'], { allowFail: true });
-  check('hc', hcv.ok, hcv.ok ? hcv.out : 'not found');
-  const st = run('herdr-app', ['status'], { allowFail: true });
-  check('herdr-app window', st.ok, st.ok ? 'reachable' : 'not reachable');
-  for (const ag of AGENTS) {
-    const p = findOnPath(ag);
-    check(`agent ${ag}`, !!p, p || 'not on PATH');
-  }
-  const codexCfg = readText(path.join(os.homedir(), '.codex', 'config.toml')) || '';
-  const ap = (codexCfg.match(/^\s*approval_policy\s*=\s*"([^"]+)"/m) || [])[1] || 'default';
-  const sb = (codexCfg.match(/^\s*sandbox_mode\s*=\s*"([^"]+)"/m) || [])[1] || 'default';
-  check('codex approvals', true, `approval_policy=${ap}, sandbox_mode=${sb}`);
-  const oc = readText(path.join(os.homedir(), '.config', 'opencode', 'opencode.jsonc'))
-    || readText(path.join(os.homedir(), '.config', 'opencode', 'opencode.json')) || '';
-  const perm = (oc.match(/"permission"\s*:\s*"([a-z]+)"/) || [])[1] || (oc.includes('"permission"') ? 'custom' : 'default');
-  check('opencode permission', true, perm);
-  const ocPlugin = ['plugin', 'plugins'].map(d => path.join(os.homedir(), '.config', 'opencode', d, 'orch-status.js')).find(p => fs.existsSync(p));
-  check('opencode status plugin', !!ocPlugin, ocPlugin || 'not installed: hc cannot tell when OpenCode finishes (run the install script)');
-  const cfgErr = [userConfigPath(), repoConfigPath()].map(p => readJsonSafe(p).error).find(Boolean);
-  if (cfgErr) check('tier config', false, cfgErr);
-  else if (opencodeTiersUnset()) console.log(`hint  ${OPENCODE_HINT}`);
-  check('model tiers', true, `orch tier (${fs.existsSync(userConfigPath()) ? userConfigPath() : 'defaults'})`);
-  console.log(`state: ${statePath()}`);
 }
 
 const HELP = `orch ${VERSION}: orchestrate coding agents in the Herdr desktop app
