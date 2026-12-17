@@ -92,7 +92,11 @@ if (name === 'hc' || name === 'herdr-app') {
   ]);
   assert.match(prompt, /^task\n\n---\n/);
   assert.ok(prompt.includes('[orchestra] You are worker demo, started by terminal t-test.'));
-  assert.ok(prompt.includes(path.join(cwd, '.orchestra', 'demo.md')));
+  assert.ok(prompt.includes(`node "${cli}" report demo DONE "<one-line summary>" --to t-test`));
+  assert.ok(prompt.includes(`--body-file "${path.join(cwd, '.orchestra', 'reports', 'demo-')}`));
+  assert.match(prompt, /demo-\d+-body\.md"/);
+  assert.match(prompt, /Only if .*fails.*hc send t-test/);
+  assert.match(prompt, /Keep single quotes out/);
   assert.equal(JSON.parse(result.stdout).terminal, 't-worker');
   assert.throws(() => readFileSync(path.join(cwd, 'herdr-app-argv.json')), { code: 'ENOENT' });
 });

@@ -113,6 +113,13 @@ function stateRoot(cwd = process.cwd()) {
   return r.ok && r.out ? path.resolve(r.out) : path.resolve(cwd);
 }
 
+// Worktrees have separate state, but all streams share the main checkout's reports.
+function reportsDir(cwd = process.cwd()) {
+  const r = run('git', ['-C', cwd, 'rev-parse', '--git-common-dir'], { allowFail: true });
+  const root = r.ok && r.out ? path.dirname(path.resolve(cwd, r.out)) : path.resolve(cwd);
+  return path.join(root, '.orchestra', 'reports');
+}
+
 function statePath() {
   return path.join(stateRoot(), '.orchestra', 'state.json');
 }
@@ -265,41 +272,48 @@ function chooseTab(tabOpt, cwd, state, l = layout(), { tabName = ORCH_TAB, force
 
 // ---------- commands ----------
 
+const orchCommand = `node "${path.resolve(process.argv[1])}"`;
+const reportCommand = `${orchCommand} report`;
+
+function reportLines(name, cwd, orchestrator, review) {
+  // Different streams may launch workers with the same name.
+  const body = path.join(reportsDir(cwd), `${name}-${process.pid}-body.md`);
+  return [
+    '- When done, run once from your working folder:',
+    `  ${reportCommand} ${name} DONE "<one-line summary>" --to ${orchestrator}`,
+    '- Use STUCK with a reason if blocked. Keep single quotes out of the message.',
+    review ? '- Report only the finding count in DONE. Keep the findings in your JSON file.'
+      : `- For long results, write a file at "${body}" (create the reports folder if needed) and append --body-file "${body}" to the command.`,
+    `- Only if the command fails, send the same outcome and summary directly: hc send ${orchestrator} '[${name}] DONE: <one-line summary>'`,
+  ];
+}
+
 function footer(name, cwd, orchestrator, review) {
-  const report = path.join(cwd, '.orchestra', `${name}.md`);
   return [
     '',
     '---',
     `[orchestra] You are worker ${name}, started by terminal ${orchestrator}.`,
-    `- Work only inside ${cwd}. Do not change files outside it.`,
+    `- Work only inside ${cwd} except for the report files below.`,
     '- Do not run git push, do not commit on main, do not start other agents or subagents.',
-    '- When you are done or stuck, run exactly one shell command:',
-    `  hc send ${orchestrator} '[${name}] DONE: <one-line summary>'`,
-    `  (or '[${name}] STUCK: <reason>'). Keep single quotes out of the message.`,
-    review ? '- Report only the finding count in DONE. Keep the findings in your JSON file.'
-      : `- Put long results in ${report} and mention that path in the message.`,
+    ...reportLines(name, cwd, orchestrator, review),
   ].join('\n');
 }
 
 // A sub-orchestrator owns one work stream: it runs its own workers inside its worktree and
 // merges them into its branch. One level only: it may not start sub-orchestrators.
 function orchestratorFooter(name, cwd, branch, orchestrator) {
-  const orch = `node "${path.resolve(process.argv[1])}"`;
-  const report = path.join(cwd, '.orchestra', `${name}.md`);
   return [
     '',
     '---',
     `[orchestra] You are sub-orchestrator ${name}, started by terminal ${orchestrator}. You own the work stream above.`,
-    `- Work only inside ${cwd} (your worktree, branch ${branch}). Do not change files outside it.`,
-    `- Use the orchestrate skill and the orch CLI from that folder: ${orch} doctor, spawn, wait, diff, merge, cleanup.`,
+    `- Work only inside ${cwd} (your worktree, branch ${branch}) except for the report files below.`,
+    `- Use the orchestrate skill and the orch CLI from that folder: ${orchCommand} doctor, spawn, wait, diff, merge, cleanup.`,
     '- Follow its default flow: split your stream by file ownership into 2-4 workers (--worktree, --tier by size),',
     '  use orch review with two agents that did not build the code, then merge each worker into your branch with orch merge --check.',
     '- Do not merge into main, do not run git push, do not spawn --orchestrator workers (one level only).',
-    `- You cannot ask the user. For a decision you cannot make, run: hc send ${orchestrator} '[${name}] QUESTION: <question>' and wait for the answer.`,
-    `- When the stream is done: commit everything on ${branch}, run orch cleanup --all, then run exactly one shell command:`,
-    `  hc send ${orchestrator} '[${name}] DONE: <one-line summary>'`,
-    `  (or '[${name}] STUCK: <reason>'). Keep single quotes out of the message.`,
-    `- Put the stream report (workers, merges, checks, open issues) in ${report} and mention that path in the message.`,
+    `- You cannot ask the user. For a decision you cannot make, run ${reportCommand} ${name} QUESTION "<question>" --to ${orchestrator} and wait for the answer.`,
+    `- When the stream is done, commit everything on ${branch} and run orch cleanup --all. Report workers, merges, checks and open issues.`,
+    ...reportLines(name, cwd, orchestrator),
   ].join('\n');
 }
 
@@ -343,7 +357,7 @@ function sanitizeForBatch(task) {
 // Claude Code on Windows runs shell commands through its PowerShell tool, elsewhere through Bash:
 // allow the same command prefixes for both.
 const shellRules = cmds => cmds.flatMap(c => [`Bash(${c}:*)`, `PowerShell(${c}:*)`]);
-const CLAUDE_REPORT = shellRules(['hc send']);
+const CLAUDE_REPORT = shellRules(['hc send', reportCommand]);
 const CLAUDE_READONLY = ['Read', 'Grep', 'Glob',
   ...shellRules(['git log', 'git diff', 'git show', 'git status', 'git ls-files']),
   'Edit(.orchestra/**)'];
@@ -572,18 +586,91 @@ function inScope(w, any, live = null) {
   return live ? !(live[w.owner] && live[w.owner].state === 'live') : false;
 }
 
+function reportAttempts(dir) {
+  const attempts = new Map();
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); }
+  catch (e) { if (e.code === 'ENOENT') return attempts; throw e; }
+  for (const entry of entries) {
+    const match = /^(.+)-([1-9]\d*)\.md$/.exec(entry.name);
+    if (!match || !entry.isFile()) continue;
+    const [, name, number] = match;
+    const n = Number(number);
+    if (Number.isSafeInteger(n) && n > (attempts.get(name) || 0)) attempts.set(name, n);
+  }
+  return attempts;
+}
+
+function cmdReport(argv) {
+  const a = parseArgs(argv, { opts: ['to', 'body-file'] });
+  const [name, outcome, ...words] = a._;
+  const summary = words.join(' ').trim().replace(/[\r\n]+/g, ' ');
+  if (!name || !NAME_RE.test(name) || !['DONE', 'STUCK', 'QUESTION'].includes(outcome) || !summary) {
+    die('usage: orch report <name> <DONE|STUCK|QUESTION> <summary...> [--to <terminal>] [--body-file <file>]');
+  }
+  const terminal = me();
+  const cwd = process.cwd();
+  const to = a.to ?? readJsonFile(path.join(stateRoot(), '.orchestra', 'parent.json'))?.parentTerminal;
+  if (!to) die('orch report needs --to <terminal> when no parent is recorded');
+  const head = run('git', ['rev-parse', 'HEAD'], { allowFail: true });
+  const dir = reportsDir(cwd);
+  let file;
+  try {
+    const body = a['body-file'] === undefined ? '' : fs.readFileSync(a['body-file'], 'utf8');
+    const text = [
+      `name: ${name}`, `outcome: ${outcome}`, `terminal: ${terminal}`, `cwd: ${cwd}`,
+      `head: ${head.ok ? head.out : '-'}`, `time: ${new Date().toISOString()}`, `summary: ${summary}`, '', body,
+    ].join('\n');
+    fs.mkdirSync(dir, { recursive: true });
+    // No state lock here: read-only workers can only write in the shared reports directory.
+    let n = reportAttempts(dir).get(name) || 0;
+    for (;;) {
+      if (!Number.isSafeInteger(++n)) die('report attempt number out of range');
+      file = path.join(dir, `${name}-${n}.md`);
+      try { fs.writeFileSync(file, text, { flag: 'wx' }); break; }
+      catch (e) { if (e.code !== 'EEXIST') throw e; }
+    }
+  } catch (e) { die(`cannot save report: ${e.message}`); }
+  console.log(file);
+  run('hc', ['send', to, `[${name}] ${outcome}: ${summary} (report: ${file})`]);
+}
+
+function latestReport(dir, name, attempt) {
+  if (!attempt) return null;
+  const file = path.join(dir, `${name}-${attempt}.md`);
+  // Status only needs the first two lines, even for a long report.
+  const header = Buffer.alloc(128);
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    fs.readSync(fd, header);
+  } catch { return null; }
+  finally { if (fd !== undefined) fs.closeSync(fd); }
+  const match = /^name: (.+)\r?\noutcome: (DONE|STUCK|QUESTION)\r?\n/.exec(header.toString());
+  return match && match[1] === name ? { path: file, outcome: match[2], attempt } : null;
+}
+
 function cmdStatus(argv) {
   const a = parseArgs(argv, { flags: ['json', 'any'] });
   const state = loadState();
   const live = liveStatus();
+  const reports = new Map();
   const rows = Object.entries(state.workers).filter(([, w]) => inScope(w, a.any, live)).map(([name, w]) => {
+    const root = w.worktree?.repo || w.cwd || process.cwd();
+    if (!reports.has(root)) {
+      const dir = reportsDir(root);
+      reports.set(root, { dir, attempts: reportAttempts(dir) });
+    }
+    const { dir, attempts } = reports.get(root);
+    const report = latestReport(dir, name, attempts.get(name));
     const t = live[w.terminal];
     const st = !t ? 'gone' : t.state === 'finished' ? `finished(${t.exit_code ?? '?'})` : (t.status || 'running(no status)');
-    return { name, owner: w.owner ?? null, agent: w.role === 'orchestrator' ? `${w.agent} (orch)` : w.agent, role: w.role || 'worker', tier: w.tier || '-', model: w.model || (w.effort ? `effort=${w.effort}` : '-'), terminal: w.terminal, status: st, branch: w.worktree ? w.worktree.branch : '-', cwd: w.cwd };
+    return { name, owner: w.owner ?? null, agent: w.role === 'orchestrator' ? `${w.agent} (orch)` : w.agent, role: w.role || 'worker', tier: w.tier || '-', model: w.model || (w.effort ? `effort=${w.effort}` : '-'), terminal: w.terminal, status: st, branch: w.worktree ? w.worktree.branch : '-', cwd: w.cwd, report };
   });
   if (a.json) { console.log(JSON.stringify(rows, null, 2)); return; }
   if (!rows.length) { console.log(`no workers (${statePath()})`); return; }
-  const cols = ['name', 'agent', 'tier', 'model', 'terminal', 'status', 'branch'];
+  for (const r of rows) r.report = r.report ? `${r.report.outcome}#${r.report.attempt}` : '-';
+  const cols = ['name', 'agent', 'tier', 'model', 'terminal', 'status', 'branch', 'report'];
   const width = c => Math.max(c.length, ...rows.map(r => String(r[c]).length));
   const line = r => cols.map(c => String(r[c]).padEnd(width(c))).join('  ');
   console.log(line(Object.fromEntries(cols.map(c => [c, c.toUpperCase()]))));
@@ -673,6 +760,17 @@ function cmdWait(argv) {
   console.log(JSON.stringify(last && !(last.children || []).length ? last : { ended: false, reason: 'timeout', children: [] }));
 }
 
+function preserveLegacyReport(name, worktree) {
+  const source = path.join(worktree.path, '.orchestra', `${name}.md`);
+  if (!fs.lstatSync(source, { throwIfNoEntry: false })?.isFile()) return;
+  const dir = reportsDir(worktree.repo);
+  fs.mkdirSync(dir, { recursive: true });
+  const dest = path.join(dir, `${name}-legacy.md`);
+  const tmp = `${dest}.${process.pid}.tmp`;
+  fs.copyFileSync(source, tmp, fs.constants.COPYFILE_EXCL);
+  fs.renameSync(tmp, dest);
+}
+
 function cmdCleanup(argv) {
   const a = parseArgs(argv, { flags: ['all', 'any', 'force', 'keep-worktree'] });
   const state = loadState();
@@ -703,6 +801,11 @@ function cmdCleanup(argv) {
         { cwd: w.worktree.path, encoding: 'utf8', windowsHide: true });
       const lines = `${sub.stdout || ''}${sub.stderr || ''}`.trim();
       if (lines) console.log(lines.split(/\r?\n/).map(s => `  ${name}/${s}`).join('\n'));
+      if (sub.status !== 0) {
+        console.error(`${name}: recursive cleanup failed (${sub.error?.message || sub.signal || sub.status}); record and worktree kept: ${w.worktree.path}`);
+        process.exitCode = 1;
+        continue;
+      }
       note += '; its workers cleaned up';
     }
     if (w.worktree && !a['keep-worktree'] && fs.existsSync(w.worktree.path)) {
@@ -710,6 +813,12 @@ function cmdCleanup(argv) {
       if (dirty.ok && dirty.out && !a.force) {
         note += `; worktree kept (uncommitted changes): ${w.worktree.path}`;
       } else {
+        try { preserveLegacyReport(name, w.worktree); }
+        catch (e) {
+          console.error(`${name}: cannot preserve legacy report (${e.message}); record and worktree kept: ${w.worktree.path}`);
+          process.exitCode = 1;
+          continue;
+        }
         const r = run('git', ['-C', w.worktree.repo, 'worktree', 'remove', ...(a.force ? ['--force'] : []), w.worktree.path], { allowFail: true });
         note += r.ok ? `; worktree removed (branch ${w.worktree.branch} kept)` : `; worktree not removed: ${r.err}`;
       }
@@ -1047,7 +1156,9 @@ usage:
       --task-file <f>    read the task from a file
       --agent-arg <a>    extra argument for the agent (repeatable)
       --no-footer        do not append the report protocol
-  orch status [--json] [--any]    workers of this terminal, legacy and orphaned ones (--any: all)
+  orch report <name> <DONE|STUCK|QUESTION> <summary...> [--to <terminal>] [--body-file <file>]
+                                  save a numbered report and notify the parent or --to terminal
+  orch status [--json] [--any]    workers and latest reports for this terminal, legacy and orphaned ones (--any: all)
   orch send <name> <text...>      message a worker (presses Enter again for Codex if needed)
   orch read <name> [--lines N]    screen and history of a worker
   orch wait [any|all] [--timeout S]
@@ -1072,6 +1183,7 @@ usage:
 const [cmd, ...argv] = process.argv.slice(2);
 switch (cmd) {
   case 'spawn': cmdSpawn(argv); break;
+  case 'report': cmdReport(argv); break;
   case 'status': cmdStatus(argv); break;
   case 'send': cmdSend(argv); break;
   case 'read': cmdRead(argv); break;

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { after, before, test } from 'node:test';
 
 const cli = fileURLToPath(new URL('../bin/orch.mjs', import.meta.url));
@@ -32,6 +33,8 @@ if (name === 'hc' || name === 'herdr-app') {
   if (windows) args[0] = path.relative(process.cwd(), args[0]);
   fs.writeFileSync(path.join(process.env.ORCH_TEST_LOG_DIR, name + '-argv.json'), JSON.stringify(args));
   if (args[0] === 'run' && args[4] === process.env.ORCH_TEST_FAIL_WORKER) process.exit(1);
+  if (args[0] === 'ls' && process.cwd() === process.env.ORCH_TEST_FAIL_LS_IN) process.exit(1);
+  if (args[0] === 'send' && process.env.ORCH_TEST_FAIL_SEND) process.exit(1);
   if (name === 'hc' && process.env.ORCH_TEST_REPLIES) {
     fs.appendFileSync(path.join(process.env.ORCH_TEST_LOG_DIR, 'calls'), JSON.stringify(args) + '\n');
     const scripted = JSON.parse(process.env.ORCH_TEST_REPLIES)[args[0]];
@@ -179,9 +182,10 @@ test('explicit Codex model overrides the small tier model and keeps low effort',
   ]);
 });
 
-test('Claude spawn allows the hc send Bash command', (t) => {
+test('Claude allows the exact report prefix and hc send fallback in both shells', (t) => {
   const fx = fixture(t);
-  assert.deepEqual(spawnArgv(fx, 'claude'), ['claude', '--allowedTools', 'Bash(hc send:*),PowerShell(hc send:*)', '--']);
+  const rules = `Bash(hc send:*),PowerShell(hc send:*),Bash(node "${cli}" report:*),PowerShell(node "${cli}" report:*)`;
+  assert.deepEqual(spawnArgv(fx, 'claude'), ['claude', '--allowedTools', rules, '--']);
 });
 
 test('Claude --readonly spawn pre-approves read-only tools and .orchestra writes', (t) => {
@@ -477,6 +481,101 @@ test('--orchestrator spawns a sub-orchestrator in its own worktree with orchestr
   const task = args.at(-1);
   assert.match(task, /You are sub-orchestrator lead/);
   assert.match(task, /one level only/);
+  assert.ok(task.includes(`node "${cli}" report lead DONE "<one-line summary>" --to t-test`));
+  assert.ok(task.includes(`node "${cli}" report lead QUESTION "<question>" --to t-test`));
+  assert.ok(task.includes(path.join(sub.root, 'repo', '.orchestra', 'reports', 'lead-')));
+});
+
+test('report shares attempts across worktrees, defaults to parent and exposes latest outcome in status', (t) => {
+  const { main, sub } = orchestratorFixture(t);
+  const dir = path.join(main.cwd, '.orchestra', 'reports');
+  const nested = path.join(sub.cwd, 'nested');
+  mkdirSync(nested);
+  const worker = { cwd: nested, env: { ...sub.env, HC_TERMINAL_ID: 't-worker' } };
+  const status = () => JSON.parse(succeed(run([cli, 'status', '--json'], main)))[0].report;
+  assert.equal(status(), null);
+  assert.match(succeed(run([cli, 'status'], main)), /REPORT\s+lead.*-$/);
+  const first = succeed(run([cli, 'report', 'lead', 'QUESTION', 'Which', 'branch?'], worker));
+  assert.equal(first, path.join(dir, 'lead-1.md'));
+  assert.deepEqual(JSON.parse(readFileSync(main.hcLog)), ['send', 't-test', `[lead] QUESTION: Which branch? (report: ${first})`]);
+  assert.equal(status().outcome, 'QUESTION');
+  const body = path.join(dir, 'lead-body.md');
+  writeFileSync(body, 'Checks passed.\nMore details.\n');
+  const second = succeed(run([cli, 'report', 'lead', 'DONE', 'All merged', '--to', 't-new', '--body-file', body], worker));
+  assert.equal(second, path.join(dir, 'lead-2.md'));
+  assert.deepEqual(JSON.parse(readFileSync(main.hcLog)), ['send', 't-new', `[lead] DONE: All merged (report: ${second})`]);
+  const text = readFileSync(second, 'utf8');
+  for (const field of ['name: lead', 'outcome: DONE', 'terminal: t-worker', `cwd: ${nested}`,
+    `head: ${gitOutput(sub, 'rev-parse', 'HEAD')}`, 'summary: All merged']) assert.ok(text.includes(field), field);
+  assert.match(text, /time: \d{4}-\d\d-\d\dT/);
+  assert.ok(text.endsWith(readFileSync(body, 'utf8')));
+  assert.ok(existsSync(first));
+  assert.equal(existsSync(path.join(sub.cwd, '.orchestra', 'state.json')), false);
+  assert.deepEqual(status(), { path: second, outcome: 'DONE', attempt: 2 });
+  assert.match(succeed(run([cli, 'status'], main)), /REPORT\s+lead.*DONE#2/);
+  succeed(run([cli, 'cleanup', 'lead'], main));
+  assert.equal(existsSync(sub.cwd), false);
+  assert.equal(readFileSync(second, 'utf8'), text);
+});
+
+test('concurrent reports for the same name get separate, numerically ordered attempts', async (t) => {
+  const fx = scriptedFixture(t, { job: { terminal: 't-worker', agent: 'claude' } }, {});
+  const dir = path.join(fx.cwd, '.orchestra', 'reports');
+  mkdirSync(dir);
+  writeFileSync(path.join(dir, 'job-9.md'), 'name: job\noutcome: DONE\n');
+  writeFileSync(path.join(dir, 'job-other-40.md'), 'unrelated');
+  const files = await Promise.all(['first', 'second'].map(async (summary, i) => {
+    const env = { ...fx.env, ORCH_TEST_LOG_DIR: i ? fx.home : fx.root };
+    const { stdout } = await promisify(execFile)(process.execPath,
+      [cli, 'report', 'job', 'DONE', summary, '--to', 't1'], { cwd: fx.cwd, env, windowsHide: true });
+    const file = stdout.trim();
+    assert.ok(readFileSync(file, 'utf8').includes(`summary: ${summary}\n`));
+    return path.basename(file);
+  }));
+  assert.deepEqual(files.sort(), ['job-10.md', 'job-11.md']);
+  assert.match(succeed(run([cli, 'status'], fx)), /DONE#11/);
+});
+
+test('report validates input before writing and preserves results if sending fails without git', (t) => {
+  const fx = fixture(t);
+  const dir = path.join(fx.cwd, '.orchestra', 'reports');
+  for (const args of [['job', 'DONE', 'ok'], ['../job', 'DONE', 'ok', '--to', 't1'],
+    ['job', 'INVALID', 'ok', '--to', 't1'], ['job', 'DONE', '--to', 't1'],
+    ['job', 'DONE', 'ok', '--to', 't1', '--body-file', 'missing']]) {
+    assert.equal(run([cli, 'report', ...args], fx).status, 1);
+  }
+  assert.equal(existsSync(dir), false);
+  assert.equal(existsSync(fx.hcLog), false);
+  fx.env.ORCH_TEST_FAIL_SEND = '1';
+  const failed = run([cli, 'report', 'job', 'STUCK', 'need input', '--to', 't1'], fx);
+  assert.equal(failed.status, 1);
+  assert.equal(failed.stdout.trim(), path.join(dir, 'job-1.md'));
+  assert.match(readFileSync(failed.stdout.trim(), 'utf8'), /outcome: STUCK[\s\S]*head: -[\s\S]*summary: need input/);
+});
+
+test('cleanup saves legacy reports from nested workers in the main checkout', (t) => {
+  const { main, sub } = orchestratorFixture(t);
+  const w = JSON.parse(succeed(run([cli, 'spawn', 'opencode', 'w2', '--worktree', '--hidden', 'task'], sub)));
+  const dir = path.join(w.cwd, '.orchestra');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'w2.md'), 'legacy result');
+  succeed(run([cli, 'cleanup', 'lead'], main));
+  assert.equal(existsSync(w.cwd), false);
+  assert.equal(readFileSync(path.join(main.cwd, '.orchestra', 'reports', 'w2-legacy.md'), 'utf8'), 'legacy result');
+});
+
+test('recursive cleanup failure keeps the stream record and worktree for retry', (t) => {
+  const { main, sub } = orchestratorFixture(t);
+  succeed(run([cli, 'spawn', 'opencode', 'w2', '--hidden', 'task'], sub));
+  main.env.ORCH_TEST_FAIL_LS_IN = sub.cwd;
+  const failed = run([cli, 'cleanup', 'lead', '--force'], main);
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /lead: recursive cleanup failed.*record and worktree kept/);
+  assert.ok(existsSync(path.join(sub.cwd, '.orchestra', 'state.json')));
+  assert.equal(JSON.parse(succeed(run([cli, 'status', '--json'], main)))[0].name, 'lead');
+  delete main.env.ORCH_TEST_FAIL_LS_IN;
+  succeed(run([cli, 'cleanup', 'lead'], main));
+  assert.equal(existsSync(sub.cwd), false);
 });
 
 test('a sub-orchestrator cannot start another sub-orchestrator, and its workers branch from its stream', (t) => {
