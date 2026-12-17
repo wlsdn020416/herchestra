@@ -20,7 +20,7 @@ If `HC_TERMINAL_ID` is empty you are not inside Herdr: say so and stop.
 
 | Command | What it does |
 |---|---|
-| `orch spawn <agent> <name> [--model M] [--worktree] [--tab auto\|here\|new] [--hidden] <task>` | start a visible worker with its first task and the report protocol appended |
+| `orch spawn <agent> <name> [--tier S\|M\|L] [--model M] [--worktree] [--readonly] [--tab auto\|here\|new] [--hidden] <task>` | start a visible worker with its first task and the report protocol appended |
 | `orch status` | workers, terminals, hc status, branches |
 | `orch send <name> <text>` | message a worker (adds the Enter Codex sometimes needs) |
 | `orch read <name> [--lines N]` | its screen and history |
@@ -61,11 +61,41 @@ Default to the smallest tier that can do the job; escalate (respawn with a large
              "codex": { "large": { "model": "gpt-6.2-sol", "effort": "high" } } } }
 ```
 
+## The default flow
+
+Use this unless the user asks for something else:
+
+```
+1. Plan        split by file ownership into 2-4 pieces; fix the contracts
+2. Build       one worker per piece, each --worktree, --tier by size, in parallel
+3. Review      a different AI than the builder, --readonly, results in .orchestra/review.md
+4. Fix         only confirmed bugs, by the same worker (orch send) or a new one
+5. Merge       orch merge <name> --check "<tests>", one branch at a time
+6. Clean up    orch cleanup --all
+```
+
+Small, single-file tasks can skip steps 3-4. Trivial tasks need no workers at all: do them yourself.
+
+### Structures
+
+Pick the shape that fits the task. Workers never talk to each other or start their own workers: everything goes through you, so the work stays traceable.
+
+| Structure | When | How with orch |
+|---|---|---|
+| Fan-out / fan-in (default) | independent pieces | one `--worktree` worker each, merge one by one |
+| Pipeline | later steps need earlier results (design, then build, then docs) | run in sequence; pass results as files under `.orchestra/` and name them in the next task |
+| Builder + reviewer | almost always for code | review by a different agent or model than the builder; a model misses its own mistakes |
+| Best-of-N | unclear design or a hard bug, worth double cost | same task to two workers with different names and agents; diff both, merge one, clean up the other |
+| Nested orchestrators | avoid | hard to trace and costly; split the work yourself instead |
+
 ## 1. Plan before launching
 
-- Split the work into independent pieces with no overlapping files. If two pieces must touch the same file, run them one after the other.
-- For each piece decide: agent, model (optional), name (`a-z0-9-_`, max 32), files it may change, what "done" means, and how to verify it.
-- Tell the user the plan in a few lines before launching more than one worker.
+- **2-4 workers.** More makes merging and verifying the bottleneck and fills your context.
+- **Split by file ownership**: give each piece folders or files that no other piece touches. If two pieces must touch the same file, run them one after the other.
+- **Fix the contracts first**: when pieces meet (a function one writes and another calls, a file path, a data format), write the exact names and shapes into both tasks.
+- For each piece decide: agent, tier (or model), name (`a-z0-9-_`, max 32), files it may change, what "done" means, and the check that proves it (for example "done when `npm test` passes, then commit").
+- Choose the reviewer now too: an agent or model that did not build the piece.
+- Tell the user the plan in a few lines (workers, agents, tiers, reviewer) before launching more than one worker.
 
 ## 2. Launch
 
@@ -87,19 +117,28 @@ orch spawn codex landing-ui --worktree --tier small "Restyle web/landing.html an
 
 - One `orch wait any` per tool call; never loop or sleep in a call. It returns on the next child's news or a message to you: end the tool call so the message reaches you, handle it, then wait again.
 - Reports look like `[name] DONE: ...` or `[name] STUCK: ...`. OpenCode reports arrive without a `<hc from=...>` tag.
+- Keep reports to one line and long results in `.orchestra/<name>.md`; read those files only when you need them, to save your context.
 - `orch wait all` sees OpenCode finish only when the orch-status plugin is installed (`orch doctor` checks it). Without it, count DONE reports instead.
 - Timeouts are check-ins. Before resending anything, `orch read <name>`.
 - A worker that is `blocked` or shows a dialog: read its screen and ask the user before answering.
 
-## 4. Verify, then merge
+## 4. Review and fix
 
 - Never trust a report alone. Read the diff (`orch diff <name> --full`) and run the check yourself.
 - For visual work, take a screenshot (`herdr-app shot`) or open the page and look at it.
-- Optional cross-check: spawn another agent or model as reviewer on the branch.
+- For code, spawn the reviewer chosen in the plan, from a different agent or model than the builder:
+  ```sh
+  orch spawn claude review --readonly --tier large "Review branch orch/api-auth (git diff main...orch/api-auth) for correctness bugs. Report only real bugs with a concrete failing scenario, ranked, in .orchestra/review.md."
+  ```
+- Check each finding yourself before acting on it; reviewers also report false positives.
+- Send confirmed fixes back to the builder (`orch send <name> "..."`), or spawn a new worker on the same branch's area after cleaning up the old one. Escalate the tier if the same worker failed twice.
+
+## 5. Merge
+
 - Merge branches one at a time with `orch merge <name> --check "<test command>"`: it needs a clean main checkout on the branch the worker started from, aborts on conflicts, and tells you how to undo if the check fails. Do not push unless the user asks.
 - On a conflict: merge the other branches first, then ask the conflicting worker (`orch send`) to rebase on the new main, or resolve it yourself.
 
-## 5. Clean up
+## 6. Clean up
 
 `orch cleanup --all` stops workers, removes worktrees without uncommitted changes, keeps the branches and closes the `orch` tab if it is empty. Delete merged branches yourself (`git branch -d orch/<name>`) when the user agrees. Never kill or close terminals, panes, tabs or worktrees you did not create.
 
