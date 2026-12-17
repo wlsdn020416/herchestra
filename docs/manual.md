@@ -138,14 +138,16 @@ orch review list
 모두 보고할 때까지 판정을 공개하지 않는다. 두 결과 파일을 확인한 뒤 `orch review collect "$RID"`를 실행한다.
 `no result`는 미완료로 처리한다. `.orchestra/reviews/$RID/report.md`에서 공통 지적과 개별 지적 순으로 재현한다. 줄이 가까워도 다른 문제면 따로 다룬다.
 
-수집 후 각 리뷰어에게 자기 결과를 PR 리뷰로 게시하도록 요청한다. PR 번호와 ROOT를 실제 값으로 전달한다.
-리뷰어는 각자 맡은 파일(a.md 또는 b.md)의 첫 줄에 `[reviewer/codex]`처럼 쓰고 지적은 `- high: 파일:줄 문제와 수정안` 형식으로 한 줄씩 쓴다.
-작성자는 reply.md에 지적별 수정 커밋이나 미수정 사유를 적어 한 댓글로 답한다.
+수집 후 각 리뷰어에게 자기 결과를 PR 리뷰로 게시하도록 요청한다(`orch send`). PR 번호와 ROOT를 실제 값으로 전달한다.
+리뷰어는 리뷰 본문을 `$ROOT/.orchestra/reports/` 아래에 직접 만든 파일로 쓴다. 첫 줄은 `[reviewer/<에이전트>-<모델>]`, 지적은 `- high: 파일:줄 문제와 수정안` 형식으로 한 줄씩 쓴다.
+작성자는 지적별 수정 커밋이나 미수정 사유를 한 파일에 적어 한 댓글로 답한다.
 ```sh
-gh pr review "$PR" --comment --body-file "$ROOT/.orchestra/reports/a.md"
-gh pr review "$PR" --comment --body-file "$ROOT/.orchestra/reports/b.md"
-gh pr comment "$PR" --body-file "$ROOT/.orchestra/reports/reply.md"
+# 리뷰어가 실행 (파일 이름은 리뷰어가 정한다)
+gh pr review "$PR" --comment --body-file "$ROOT/.orchestra/reports/<리뷰어가 만든 파일>.md"
+# 작성자가 실행
+gh pr comment "$PR" --body-file "$ROOT/.orchestra/reports/<답글 파일>.md"
 ```
+통합 결과를 한 번에 올리려면 오케스트레이터가 `report.md`를 그대로 올려도 된다: `gh pr comment "$PR" --body-file "$ROOT/.orchestra/reviews/$RID/report.md"`. 이때도 리뷰어별 판정은 각 리뷰어가 따로 남긴다.
 high는 반드시 고친다. medium은 고치거나 미수정 사유에 오케스트레이터의 동의를 받는다.
 수정 후 push하면 `SHA=$(git rev-parse HEAD)`로 갱신하고 증거를 다시 만든다. 새 리비전의 독립 리뷰에는 새 ID를 쓴다.
 high와 medium은 해당 리뷰어에게 변경 범위와 답변을 보내 다시 확인하게 한다. 리뷰어는 `확인함` 또는 남은 문제를 적는다. low만 남으면 재검토를 요청하지 않는다.
