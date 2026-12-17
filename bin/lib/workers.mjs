@@ -508,8 +508,10 @@ export function cmdMerge(argv) {
   console.log(`merged ${w.worktree.branch} into ${cur}`);
   if (a.check) {
     const shell = process.platform === 'win32' ? ['powershell', ['-NoProfile', '-Command', a.check]] : ['sh', ['-c', a.check]];
+    const start = performance.now();
     const r = spawnSync(shell[0], shell[1], { cwd: repo, stdio: 'inherit', windowsHide: true });
-    if (r.status !== 0) die(`check failed after merge (exit ${r.status}). Undo with: git -C "${repo}" reset --hard ${before}`);
-    console.log('check passed');
+    const seconds = ((performance.now() - start) / 1000).toFixed(1);
+    if (r.status !== 0) die(`check failed in ${seconds}s after merge (exit ${r.status}). Undo with: git -C "${repo}" reset --hard ${before}`);
+    console.log(`check passed in ${seconds}s`);
   }
 }
