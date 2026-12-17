@@ -130,7 +130,7 @@ gh pr comment <번호> --body-file .orchestra/reports/reply-body.md
 릴리스도 PR로 합니다. 태그는 병합된 `main` 커밋에 붙입니다.
 
 1. `main`에서 `chore/release-X.Y.Z` 브랜치를 만듭니다.
-2. `.claude-plugin/plugin.json`의 `version`과 `bin/orch.mjs`의 `VERSION`을 올리고 `CHANGELOG.md`에 절을 추가합니다.
+2. `.claude-plugin/plugin.json`의 `version`과 `bin/lib/constants.mjs`의 `VERSION`을 올리고 `CHANGELOG.md`에 절을 추가합니다.
 3. `chore: X.Y.Z 릴리스` 제목으로 PR을 열고, 위 병합 조건대로 스쿼시 머지합니다.
 4. `git switch main && git pull`로 병합된 커밋을 받은 뒤 `git tag vX.Y.Z && git push origin vX.Y.Z`로 태그만 push합니다.
 

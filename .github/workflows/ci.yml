@@ -19,7 +19,15 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - name: Check CLI syntax
-        run: node --check bin/orch.mjs
+        shell: bash
+        run: |
+          node --check bin/orch.mjs
+          if [ -d bin/lib ]; then
+            for f in bin/lib/*.mjs; do
+              [ -e "$f" ] || continue
+              node --check "$f"
+            done
+          fi
       - name: Run CLI tests
         run: node --test
       - name: Run POSIX installer tests
