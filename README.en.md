@@ -51,7 +51,7 @@ Claude (orchestrator)
 | **No fixed roles** | Any agent, any task | Any agent can take any task. Configure models per agent. |
 | **Model tiers** | `--tier small\|medium\|large` | The orchestrator sizes the task and picks a matching model. For Codex, the tier sets reasoning effort. |
 | **Parallel worktrees** | `--worktree` | Workers run in parallel on separate branches in separate folders. |
-| **Verified merges** | `orch merge --check` | `--no-ff` merge, automatic abort on conflict, a check right after the merge, and the exact undo command if it fails. |
+| **Post-merge checks** | `orch merge --check` | `--no-ff` merge, automatic abort on conflict, a check right after the merge, and the exact undo command if it fails. |
 | **Visible workers** | Herdr panes | Workers normally open in panes. In narrow windows they may start in the background. |
 | **Report protocol** | `orch report` | Workers save each attempt and send a one-line summary and file path via `hc send`. |
 | **Read-only reviewers** | `--readonly` | Claude uses tool permissions. Codex and OpenCode follow task instructions only. |
@@ -231,7 +231,7 @@ orch cleanup --all
 | `--worktree` | Isolate in `../<repo>-wt-<name>` on branch `orch/<name>` |
 | `--tier small\|medium\|large` | Model by task size (`--model` wins) |
 | `--model <id>` | Pick a model directly |
-| `--readonly` | Write only under the main checkout’s `.orchestra/reports/`. Spawn JSON and state show `readonly` as `"enforced"` for Claude, `"advisory"` for Codex and OpenCode, or `false` without this flag. |
+| `--readonly` | Write only under the main checkout’s `.orchestra/reports/`. Spawn JSON and state show `readonly` as `"enforced"` for Claude, `"advisory"` for Codex and OpenCode, or `false` without this flag. On Windows, the Codex sandbox blocks `hc send`. |
 | `--require-enforced` | Use with `--readonly` to reject advisory workers before creating a reservation, worktree or pane. |
 | `--orchestrator` | Sub-orchestrator for a large work stream: runs its own workers in its own worktree, merges them into its branch (one level only) |
 | `--branch <b>` | Branch to create with `--worktree` |
@@ -300,10 +300,10 @@ orch tier                                         # model per tier and its sourc
 orch tier set opencode large opencode-go/kimi-k3.1-pro
 orch tier set codex large - --effort xhigh        # keep the default model, set only effort
 orch tier set claude small haiku --repo           # write to the repo's orch.config.json
-orch tier unset opencode large                    # remove the user override
+orch tier unset opencode large                    # remove the user override by default or the repository override with --repo
 ```
 
-`orch tier set` checks OpenCode IDs against `opencode models` and warns if unavailable (`--no-check` skips validation). `orch doctor` flags an empty tier table. `orch spawn` uses OpenCode’s default for an unset tier without `--model` and warns if it cannot confirm a requested model on screen.
+`orch tier set` checks OpenCode IDs against `opencode models` unless you pass `--no-check`. If the lookup fails, it warns and continues. If the returned list omits the ID, it rejects the setting. `orch doctor` flags an empty tier table. `orch spawn` uses OpenCode’s default for an unset tier without `--model` and warns if it cannot confirm a requested model on screen.
 
 `orch models` also shows the current settings. `opencode models` lists what OpenCode can use (Claude, GPT, Gemini, DeepSeek, GLM and more). Which models you can actually use depends on your accounts and plans.
 

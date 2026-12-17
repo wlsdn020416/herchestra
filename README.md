@@ -231,7 +231,7 @@ orch cleanup --all
 | `--worktree` | `../<repo>-wt-<name>`에 `orch/<name>` 브랜치로 격리 |
 | `--tier small\|medium\|large` | 작업 크기별 모델 (`--model`이 우선) |
 | `--model <id>` | 모델 직접 지정 |
-| `--readonly` | 메인 저장소의 `.orchestra/reports/`에만 씁니다. 실행 JSON과 상태의 `readonly` 값은 Claude가 `"enforced"`, Codex와 OpenCode가 `"advisory"`, 옵션을 생략하면 `false`입니다. |
+| `--readonly` | 메인 저장소의 `.orchestra/reports/`에만 씁니다. 실행 JSON과 상태의 `readonly` 값은 Claude가 `"enforced"`, Codex와 OpenCode가 `"advisory"`, 옵션을 생략하면 `false`입니다. Windows에서 Codex 샌드박스는 `hc send`를 차단합니다. |
 | `--require-enforced` | `--readonly`와 함께 쓰면 읽기 전용이 권고에 그치는 작업자를 이름 예약, 워크트리 생성, 창 열기 전에 거부합니다. |
 | `--orchestrator` | 큰 작업 흐름을 맡는 하위 오케스트레이터. 자기 worktree에서 작업자를 띄우고 자기 브랜치로 병합 (한 단계까지만) |
 | `--branch <b>` | `--worktree`로 만들 브랜치 이름 |
@@ -300,10 +300,10 @@ orch tier                                         # 단계별 모델과 출처(d
 orch tier set opencode large opencode-go/kimi-k3.1-pro
 orch tier set codex large - --effort xhigh        # 모델은 기본값, effort만 지정
 orch tier set claude small haiku --repo           # 저장소의 orch.config.json에 저장
-orch tier unset opencode large                    # 사용자 설정에서 해당 항목 삭제
+orch tier unset opencode large                    # 기본은 사용자 설정에서 삭제, --repo를 붙이면 저장소 설정에서 삭제
 ```
 
-`orch tier set`은 OpenCode 모델 ID를 `opencode models`와 대조합니다(`--no-check`로 생략). 조회할 수 없으면 경고합니다. 모든 단계가 비어 있으면 `orch doctor`가 안내합니다. `orch spawn`은 선택한 단계에 모델이 없고 `--model`도 생략하면 OpenCode 기본 모델을 쓰고, 지정한 모델을 화면에서 확인하지 못하면 경고합니다.
+`orch tier set`은 OpenCode 모델 ID를 `opencode models`와 대조합니다(`--no-check`로 생략). 목록을 조회하지 못하면 경고만 합니다. 조회한 목록에 ID가 없으면 설정에 실패합니다. 모든 단계가 비어 있으면 `orch doctor`가 안내합니다. `orch spawn`은 선택한 단계에 모델이 없고 `--model`도 생략하면 OpenCode 기본 모델을 쓰고, 지정한 모델을 화면에서 확인하지 못하면 경고합니다.
 
 `orch models`로도 현재 설정을 확인합니다. OpenCode는 `opencode models`로 쓸 수 있는 모델(Claude, GPT, Gemini, DeepSeek, GLM 등)을 볼 수 있습니다. 실제로 쓸 수 있는 모델은 계정과 요금제에 따라 다릅니다.
 
