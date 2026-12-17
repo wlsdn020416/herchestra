@@ -18,7 +18,8 @@ function reportLines(name, cwd, orchestrator, review, worktree) {
   const reports = reportsDir(cwd);
   const body = path.join(reports, `${name}-${process.pid}-body.md`);
   return [
-    ...(worktree ? [`- Main checkout: "${path.resolve(reports, '../..')}". Read .orchestra/ files referenced by the task there.`] : []),
+    // statePath() uses the spawning process's checkout, even with --cwd.
+    ...(worktree ? [`- Orchestrator checkout: "${stateRoot()}". Read .orchestra/ files referenced by the task there.`] : []),
     '- When done, run once from your working folder:',
     `  ${orchCommand()} report ${name} DONE "<one-line summary>" --to ${orchestrator}`,
     '- Use STUCK with a reason if blocked. Keep single quotes out of the message.',
