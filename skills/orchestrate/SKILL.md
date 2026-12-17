@@ -25,6 +25,7 @@ If `HC_TERMINAL_ID` is empty you are not inside Herdr: say so and stop.
 | `orch status [--json]` | workers, terminals, hc status, branches, latest reports |
 | `orch send <name> <text>` | message a worker (adds the Enter Codex sometimes needs) |
 | `orch read <name> [--lines N]` | its screen and history |
+| `orch wait done [<name>...] [--timeout S] [--json]` | recommended for outstanding workers in scope |
 | `orch wait any\|all [--timeout S]` | wait for children (`hc wait --children`) |
 | `orch diff <name> [--full]` | commits and changes on the worker's branch |
 | `orch review <range> --agents a,b [--focus "text"]` | start independent read-only reviewers on a pinned diff |
@@ -136,7 +137,8 @@ orch spawn codex landing-ui --worktree --tier small "Restyle web/landing.html an
 
 ## 3. Wait without polling
 
-- One `orch wait any` per tool call; never loop or sleep in a call. It returns on the next child's news or a message to you: end the tool call so the message reaches you, handle it, then wait again.
+- Use one `orch wait done` per tool call by default. Messages still arrive in chat. Name workers explicitly to wait for fresh reports after a follow-up.
+- On exit 3, handle blocked, STUCK or QUESTION immediately. On exit 2 (timeout, default 540 s), check pending workers. Check `orch status` before waiting again. Exit 0 includes gone or finished terminals and `idle-no-report` after 60 s idle or done. Verify their work.
 - Expect `[name] DONE: ... (report: <path>)`, `STUCK`, or `QUESTION`. OpenCode reports arrive without a `<hc from=...>` tag.
 - Use the footer's `orch report` command. Keep summaries to one line. For long results, write a file in the main checkout's `.orchestra/reports/` and pass it with `--body-file`. Fall back to `hc send` only if the command fails.
 - After a context reset, run `orch status` and read the latest report files. Match the REPORT column (e.g. `DONE#2`) to `<name>-<n>.md` or get `report.path` from `orch status --json`. Verify the terminal and commit. All streams share the directory. After cleanup, read the highest numbered file per name directly.
@@ -151,7 +153,7 @@ orch spawn codex landing-ui --worktree --tier small "Restyle web/landing.html an
 - Run `orch review` for each committed branch. Use the actual base branch and the reviewers from the plan. For example, after OpenCode builds `orch/api-auth`, run these commands in separate calls.
   ```sh
   orch review main...orch/api-auth --agents claude,codex --id auth-review
-  orch wait all
+  orch wait done
   orch review collect auth-review
   ```
 - Keep verdicts private until all reviewers report. Check `orch review list` for missing files. Treat `no result` as incomplete.

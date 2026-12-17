@@ -848,7 +848,96 @@ function cmdRead(argv) {
   passthrough('hc', ['read', w.terminal, '--lines', a.lines || '60']);
 }
 
+function waitReports(targets) {
+  const dirs = new Map();
+  for (const target of targets) {
+    const { dir, name, w } = target;
+    if (!dirs.has(dir)) dirs.set(dir, reportAttempts(dir));
+    target.report = null;
+    for (let n = dirs.get(dir).get(name) || 0; n > target.baseline; n--) {
+      target.report = latestReport(dir, name, n, w);
+      if (target.report) break;
+    }
+  }
+}
+
+function waitDone(names, timeout, json) {
+  const deadline = Date.now() + timeout * 1000;
+  const poll = Number(process.env.ORCH_TEST_POLL_MS) || 3000;
+  const grace = Number(process.env.ORCH_TEST_IDLE_GRACE_MS ?? 60000);
+  const state = loadState();
+  const roots = new Map();
+  let targets = (names.length ? [...new Set(names)] : Object.keys(state.workers)).map(name => {
+    const w = worker(state, name);
+    const root = w.worktree?.repo || w.cwd || process.cwd();
+    if (!roots.has(root)) roots.set(root, reportsDir(root));
+    return { name, w, dir: roots.get(root), baseline: 0 };
+  });
+  waitReports(targets);
+  let live = liveStatus(true);
+  if (!names.length) {
+    targets = targets.filter(({ w, report }) => {
+      const t = live[w.terminal];
+      return inScope(w, false, live) && !report && t && !['finished', 'exited'].includes(t.state);
+    });
+  }
+  for (const target of targets) target.baseline = target.report?.attempt || 0;
+
+  let pending = targets;
+  for (;;) {
+    waitReports(pending);
+    const now = Date.now();
+    let action = false;
+    for (const target of pending) {
+      const { w, report } = target;
+      const t = live[w.terminal];
+      const status = t?.status?.state ?? t?.status;
+      const turn = t?.status?.turn ?? t?.turn;
+      let outcome = 'pending';
+      let detail = w.terminal || '-';
+      if (report) {
+        outcome = report.outcome;
+        detail = report.path;
+      } else if (!t) outcome = 'gone';
+      else if (['finished', 'exited'].includes(t.state)) {
+        outcome = t.state;
+        detail = `exit ${t.exit_code ?? '?'}`;
+      } else if (['blocked', 'finished', 'exited'].includes(status)) outcome = status;
+      else if (status === 'idle' || status === 'done') {
+        if (status !== target.status || turn !== target.turn) target.idleSince = now;
+        if (!['claude', 'codex', 'opencode'].includes(w.agent) || now - target.idleSince >= grace) {
+          outcome = 'idle-no-report';
+        }
+      }
+      target.status = status;
+      target.turn = turn;
+      target.result = { name: target.name, outcome, detail };
+      if (['blocked', 'STUCK', 'QUESTION'].includes(outcome)) action = true;
+    }
+    pending = pending.filter(target => target.result.outcome === 'pending');
+    const remaining = deadline - Date.now();
+    if (action || !pending.length || remaining <= 0) {
+      const rows = targets.map(target => target.result);
+      if (json) console.log(JSON.stringify(rows));
+      else {
+        for (const r of rows) console.log(`${r.name}  ${r.outcome}  ${r.detail}`);
+        if (pending.length) console.log('pending: ' + pending.map(target => target.name).join(', '));
+      }
+      process.exitCode = action ? 3 : pending.length ? 2 : 0;
+      return;
+    }
+    sleep(Math.min(poll, remaining));
+    live = liveStatus(true);
+  }
+}
+
 function cmdWait(argv) {
+  if (argv[0] === 'done') {
+    const a = parseArgs(argv.slice(1), { opts: ['timeout'], flags: ['json'] });
+    const timeout = Number(a.timeout ?? 540);
+    if (!(timeout > 0 && Number.isFinite(timeout))) die('--timeout must be a positive number of seconds');
+    return waitDone(a._, timeout, a.json);
+  }
   const a = parseArgs(argv, { opts: ['timeout'] });
   const mode = a._[0] || 'any';
   if (!['any', 'all'].includes(mode)) die('usage: orch wait [any|all] [--timeout S]');
@@ -1412,6 +1501,9 @@ usage:
   orch status [--json] [--any]    workers and latest reports for this terminal, legacy and orphaned ones (--any: all)
   orch send <name> <text...>      message a worker (presses Enter again for Codex if needed)
   orch read <name> [--lines N]    screen and history of a worker
+  orch wait done [<name>...] [--timeout S] [--json]
+                                  recommended: wait for new reports (default: outstanding workers, 540s)
+                                  messages still reach chat. Exit 2 on timeout, 3 for blocked/STUCK/QUESTION
   orch wait [any|all] [--timeout S]
                                   any: fresh news about your own workers or a message to you;
                                   all: until no child is working
