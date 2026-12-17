@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `orch report <name> <DONE|STUCK|QUESTION> <summary>`: workers save each result as a numbered file in the main checkout's `.orchestra/reports/` (shared by all worktrees and streams, kept by cleanup) and send its path through `hc send`. `orch status` shows the latest outcome per worker (`DONE#2`), matched to the worker's terminal and start time.
+- Enforced read-only Claude workers: `--readonly` limits Claude's built-in tools, lets it write only in the reports folder and denies `git ... --output`. The level (`enforced` or `advisory`) is recorded; `--require-enforced` refuses advisory agents. Codex and OpenCode stay advisory: the Windows Codex sandbox blocks `hc send`.
+- Launch recovery: when `hc run` fails ambiguously, orch adopts the worker's terminal only if this orchestrator started it in the planned folder, keeps a worktree with work in it as `launch-unknown`, and rolls back only when nothing was started or changed.
+- `orch wait any` returns only fresh news about your own workers or a message to you, no longer repeated status events from finished workers.
+- `orch cleanup` keeps a sub-orchestrator and its worktree when the cleanup of its workers fails.
 - `orch tier` shows the effective model table with where each value comes from; `orch tier set <agent> <tier> <model> [--effort ...] [--repo]` and `orch tier unset` edit the user or repo config. OpenCode ids are checked against `opencode models`. `orch doctor` and `orch spawn opencode --tier` now warn when OpenCode tiers are unset.
 
 ## 0.5.0 (2026-12-17)
