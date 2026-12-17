@@ -358,7 +358,9 @@ function agentArgv(agent, model, effort, extra, task, readonly = false, role = '
   switch (agent) {
     case 'claude': return [...prefix, ...(model ? ['--model', model] : []),
       '--allowedTools', (role === 'orchestrator' ? CLAUDE_ORCHESTRATOR
-        : [...CLAUDE_REPORT, ...(readonly ? CLAUDE_READONLY : [])]).join(','), ...extra, task];
+        : [...CLAUDE_REPORT, ...(readonly ? CLAUDE_READONLY : [])]).join(','), ...extra,
+      // --allowedTools takes several values: end the options so the task is read as the prompt
+      '--', task];
     case 'codex': return [...prefix, '--no-daemon', ...(model ? ['-m', model] : []),
       ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), ...extra, task];
     case 'opencode': return [...prefix, ...(model ? ['-m', model] : []), ...extra, '--prompt', task];

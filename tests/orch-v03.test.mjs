@@ -181,7 +181,7 @@ test('explicit Codex model overrides the small tier model and keeps low effort',
 
 test('Claude spawn allows the hc send Bash command', (t) => {
   const fx = fixture(t);
-  assert.deepEqual(spawnArgv(fx, 'claude'), ['claude', '--allowedTools', 'Bash(hc send:*),PowerShell(hc send:*)']);
+  assert.deepEqual(spawnArgv(fx, 'claude'), ['claude', '--allowedTools', 'Bash(hc send:*),PowerShell(hc send:*)', '--']);
 });
 
 test('Claude --readonly spawn pre-approves read-only tools and .orchestra writes', (t) => {
