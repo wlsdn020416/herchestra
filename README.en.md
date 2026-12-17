@@ -47,6 +47,7 @@ What the script does:
 | Claude Code | plugin `herdr-orchestra` | `claude plugin marketplace add` + `claude plugin install` |
 | Codex | `~/.codex/skills/` | copies the skill folders |
 | OpenCode | `~/.config/opencode/skills/` | copies the skill folders |
+| OpenCode status plugin | `~/.config/opencode/plugin/` | copies `opencode-plugin/orch-status.js` |
 | orch | `~/.herdr-orchestra/bin/` | copies files (PATH is not changed) |
 
 If you only use Claude Code, you can skip the clone:
@@ -72,15 +73,20 @@ node ~/.herdr-orchestra/bin/orch.mjs cleanup --all
 
 | Command | What it does |
 |---|---|
-| `spawn <agent> <name> [options] <task>` | Starts a visible worker and gives it the first task plus the report rules. Options: `--worktree`, `--model`, `--tab`, `--hidden`, `--task-file` |
+| `spawn <agent> <name> [options] <task>` | Starts a visible worker and gives it the first task plus the report rules. Options: `--worktree`, `--tier`, `--model`, `--branch`, `--tab`, `--hidden`, `--task-file`, `--allow-push` |
 | `status` | Workers, terminals, state, branches |
 | `send <name> <text>` | Sends a message (presses Enter again if Codex misses it) |
 | `read <name>` | Reads the worker's screen |
 | `wait any\|all` | Waits for news or reports from child workers |
+| `diff <name> [--full]` | Commits and changes on a worker's branch |
+| `merge <name> [--check "<cmd>"]` | Merges a worker's branch (`--no-ff`), aborts on conflict, then runs the check |
+| `models` | The model per agent and tier, and where to configure them |
 | `cleanup <name...>\|--all` | Stops workers, removes worktrees without changes (branches are kept), closes the orch tab |
 | `doctor` | Checks hc, the Herdr window, installed agents and approval settings |
 
 State is stored in `.orchestra/state.json` in the repository. The folder is excluded from git automatically (`.git/info/exclude`).
+
+In a worker worktree created with `--worktree`, `git push` is blocked by a `pre-push` hook used only by that worktree (needs git's `extensions.worktreeConfig`). Pass `--allow-push` to disable it; `git push --no-verify` can still bypass it.
 
 ## Slash commands
 
@@ -104,6 +110,19 @@ The agent (the tool doing the work) and the model are chosen separately.
 
 Which models you can actually use depends on your accounts and plans.
 
+### Model tiers by task size (`--tier`)
+
+Pick the model by task size with `orch spawn ... --tier small|medium|large`. An explicit `--model` wins over the tier. Run `orch models` to see the current mapping per agent and tier.
+
+Config files are `~/.herdr-orchestra/config.json` (user) and `orch.config.json` at the repository root (repo); the repo setting wins.
+
+```json
+{ "tiers": { "opencode": { "small": "opencode/deepseek-v4.1-flash", "medium": "opencode/claude-sonnet-5-5", "large": "opencode/claude-opus-5-5" },
+             "codex": { "large": { "model": "gpt-6.2-sol", "effort": "high" } } } }
+```
+
+Defaults: Claude uses haiku/sonnet/opus for small/medium/large, Codex uses reasoning effort low/medium/high, and OpenCode uses its own default until you configure it.
+
 ## Full access option (-FullAccess / --full-access)
 
 Existing config files are backed up as `*.bak-<timestamp>`, then:
@@ -126,12 +145,21 @@ Bump `version` in `plugin.json` so Claude Code recognizes the new version.
 ## Known behavior
 
 - Codex: the first task passed at launch is submitted immediately, but messages sent later with `hc send` sometimes need a separate Enter (`hc keys <t> enter`).
-- OpenCode: hc cannot see its task state. Have it report with `hc send` when done. Reports arrive without a sender tag, so have it prefix messages with `[name]`.
+- OpenCode: the install script copies `opencode-plugin/orch-status.js` to `~/.config/opencode/plugin/`. With the plugin, hc sees OpenCode as working/done/blocked, so `hc wait` and `orch wait all` work for OpenCode too. Restart OpenCode after installing.
 - Sending a command to a shell pane with `hc send` adds an `<hc>` tag and it will not run. Start programs with `hc run`.
 - On Windows, agents installed via npm (such as `opencode.cmd`) cannot take arguments containing newlines. `orch` finds the `.exe` the batch file runs and launches it directly.
 - In a repository Codex does not trust yet, it stops at a folder-trust prompt. `orch spawn` prints a warning in that case.
 
 Tested on: Windows 10, herdr-core (hc) 0.1.23, Codex 0.178, OpenCode 1.19.6, Node 26.
+
+## Tests
+
+```sh
+node --test tests/
+sh tests/install.test.sh
+```
+
+CI runs on GitHub Actions (ubuntu and windows).
 
 ## Sources
 
