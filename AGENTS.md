@@ -1,0 +1,70 @@
+# AGENTS.md
+
+Guide for coding agents (Codex, OpenCode, Claude Code and others) working on this repository.
+
+## What this is
+
+herdr-orchestra is a multi-agent orchestration plugin for the Herdr desktop app (`herdr-app` + herdr-core's `hc`). One agent (the orchestrator) starts Claude Code, Codex and OpenCode workers in Herdr panes, gives them tasks, waits for their `hc send` reports, then verifies and merges their work.
+
+It ships as:
+- a Claude Code plugin and marketplace (`.claude-plugin/`): skills plus slash commands;
+- skill folders copied to Codex and OpenCode by the install scripts;
+- the `orch` CLI (`bin/orch.mjs`): one dependency-free Node file;
+- an OpenCode plugin (`opencode-plugin/orch-status.js`) that reports status to hc.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `bin/orch.mjs` | The `orch` CLI. All logic lives here. `bin/orch` and `bin/orch.cmd` are thin shims. |
+| `skills/herdr-app/SKILL.md` | How to drive Herdr with `herdr-app` and `hc` |
+| `skills/orchestrate/SKILL.md` | The orchestration workflow, tier rubric and rules for workers |
+| `commands/*.md` | Claude Code slash commands (`/herdr-orchestra:orchestrate`, `:status`, `:cleanup`) |
+| `opencode-plugin/` | OpenCode status plugin and its README |
+| `install.ps1`, `install.sh` | Installers. Keep their behavior identical. |
+| `tests/` | `node:test` suites for orch and `install.test.sh` for the installers |
+| `.claude-plugin/plugin.json` | Plugin manifest; `version` must match `VERSION` in `bin/orch.mjs` |
+| `README.md` (Korean), `README.en.md` | User docs; keep both in sync |
+| `CHANGELOG.md` | One section per version, newest first |
+
+## Commands
+
+```sh
+node --check bin/orch.mjs          # syntax check
+node --test tests/                 # orch tests (fake hc / herdr-app stubs, no Herdr needed)
+sh tests/install.test.sh           # installer tests in a temporary home
+claude plugin validate .           # plugin manifest check (if Claude Code is installed)
+```
+
+Run all of them before you report work as done. CI (`.github/workflows/ci.yml`) runs them on ubuntu and windows with Node 20, plus shellcheck.
+
+## Rules for code
+
+- `bin/orch.mjs` has **no dependencies** and must run on Node 18+. Use only Node built-ins.
+- It must work on Windows, macOS and Linux. On Windows, npm agents are `.cmd` shims: keep `resolveProgram()` in mind when changing how agents start.
+- State changes go through `updateState()` (lock file + atomic write). Do not call `loadState()` then `saveState()` across slow operations.
+- In `cmdSpawn`, validate before creating anything, and route every failure after that through `fail()` so the worktree, branch and reservation are rolled back. `die()` exits the process; do not call it after resources exist.
+- Never answer agent approval or trust dialogs for the user in code or in skills: warn instead.
+- Keep `.orchestra/` out of git (it is added to `.git/info/exclude` at runtime).
+- Add or update tests in `tests/` for every behavior change.
+
+## Rules for docs and skills
+
+- Skills are read by other agents: short imperative sentences, exact commands, no marketing.
+- Roles are not fixed: any agent can do any task. Do not write "Codex is for design" or similar.
+- Change `README.md` and `README.en.md` together. No emoji in docs.
+- This is an unofficial project: keep the disclaimer and attribution sections.
+
+## Releasing
+
+1. Bump `version` in `.claude-plugin/plugin.json` and `VERSION` in `bin/orch.mjs`.
+2. Add a `CHANGELOG.md` section.
+3. Run the commands above.
+4. Commit, tag `vX.Y.Z`, push (pushing workflow files needs a token with the `workflow` scope).
+5. Users update with `claude plugin marketplace update herdr-orchestra` and `claude plugin update herdr-orchestra@herdr-orchestra`, then re-run the install script.
+
+## When you are an orch worker in this repo
+
+- Stay inside your worktree and the files your task names.
+- Commit on your branch when done; do not push and do not commit on `main`.
+- Report with exactly one `hc send <orchestrator> '[name] DONE: ...'` (or `STUCK`), as your task footer says.
