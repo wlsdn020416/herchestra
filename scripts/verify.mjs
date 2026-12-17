@@ -78,27 +78,34 @@ function parseBody(file) {
       const close = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}\\s*$`);
       const start = i + 1;
       while (++i < lines.length && !close.test(lines[i])) {}
-      if (i === lines.length) throw new Error('Unclosed code fence in PR body.');
-      if (heading >= 0 && i < end && !block && lines[start].startsWith('# Verification ')) {
+      if (i === lines.length) {
+        if (heading < 0) throw new Error('Cannot insert ## 검증 증거 inside an unclosed code fence.');
+        throw new Error('Unclosed code fence in PR verification section.');
+      }
+      if (heading >= 0 && !block && lines[start].startsWith('# Verification ')) {
         block = { start, length: i - start };
       }
       continue;
     }
-    if (i >= end) continue;
     if (heading < 0) {
       if (/^ {0,3}##[ \t]+검증(?: 증거)?(?:[ \t]+#+)?\s*$/.test(lines[i])) heading = i;
       continue;
     }
     if (/^ {0,3}#{1,2}(?:\s|$)/.test(lines[i])) {
       end = i;
-      continue;
+      break;
     }
     section.push(i);
   }
-  if (heading < 0) throw new Error('Missing PR body section: expected ## 검증 or ## 검증 증거.');
   while (end && !lines[end - 1].trim()) end--;
   const attribution = /^(?:🤖\s*)?Generated (?:with|by)\s/i.test(lines[end - 1]?.trim());
   if (attribution) end--;
+  if (heading < 0) {
+    const gap = end && lines[end - 1].trim() ? [''] : [];
+    lines.splice(end, 0, ...gap, '## 검증 증거', '', ...(attribution ? [''] : []));
+    heading = end + gap.length;
+    end = heading + 2;
+  }
   return { lines, eol, heading, section, block, end };
 }
 
@@ -118,6 +125,10 @@ function updateBody(file, evidence, markdown, jsonPath) {
   // Older bodies use a bare path as the entire evidence field.
   const prefix = jsonPath.slice(0, jsonPath.lastIndexOf('/') + 1);
   const hasLabel = section.some(i => lines[i].startsWith('- 증거 JSON 경로:'));
+  // Multiple bare paths may refer to workers or earlier revisions. Preserve them all.
+  const paths = hasLabel ? [] : section.filter(i =>
+    lines[i].startsWith(prefix) && /^[\da-f]{40}\.json$/i.test(lines[i].slice(prefix.length)));
+  const legacyPath = paths.length === 1 ? paths[0] : undefined;
   let lastField = -1;
   for (const i of section) {
     const label = lines[i].match(/^- ([^:]+):/)?.[1];
@@ -125,7 +136,7 @@ function updateBody(file, evidence, markdown, jsonPath) {
       lines[i] = `- ${label}: ${fields.get(label) ?? jsonPath}`;
       fields.delete(label);
       lastField = i;
-    } else if (!hasLabel && lines[i].startsWith(prefix) && /^[\da-f]{40}\.json$/i.test(lines[i].slice(prefix.length))) {
+    } else if (i === legacyPath) {
       lines[i] = jsonPath;
       fields.delete('증거 JSON 경로');
       lastField = i;
