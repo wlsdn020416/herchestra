@@ -73,7 +73,7 @@ node ~/.herdr-orchestra/bin/orch.mjs cleanup --all
 
 | Command | What it does |
 |---|---|
-| `spawn <agent> <name> [options] <task>` | Starts a visible worker and gives it the first task plus the report rules. Options: `--worktree`, `--tier`, `--model`, `--branch`, `--tab`, `--hidden`, `--task-file`, `--allow-push` |
+| `spawn <agent> <name> [options] <task>` | Starts a visible worker and gives it the first task plus the report rules. Options: `--worktree`, `--tier`, `--model`, `--branch`, `--tab`, `--hidden`, `--task-file`, `--allow-push`, `--readonly` |
 | `status` | Workers, terminals, state, branches |
 | `send <name> <text>` | Sends a message (presses Enter again if Codex misses it) |
 | `read <name>` | Reads the worker's screen |
@@ -86,7 +86,9 @@ node ~/.herdr-orchestra/bin/orch.mjs cleanup --all
 
 State is stored in `.orchestra/state.json` in the repository. The folder is excluded from git automatically (`.git/info/exclude`).
 
-In a worker worktree created with `--worktree`, `git push` is blocked by a `pre-push` hook used only by that worktree (needs git's `extensions.worktreeConfig`). Pass `--allow-push` to disable it; `git push --no-verify` can still bypass it.
+In a worker worktree created with `--worktree`, `git push` is blocked by a `pre-push` hook used only by that worktree (needs git's `extensions.worktreeConfig`). Pass `--allow-push` to disable it; `git push --no-verify` can still bypass it. The project's other hooks (husky, lefthook, `.git/hooks`) still run.
+
+Spawn review and research workers with `--readonly`: the task says not to modify files, and Claude workers get reading, searching, git inspection and `.orchestra/` writes pre-approved, so they do not stop at every command.
 
 ## Slash commands
 

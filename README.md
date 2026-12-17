@@ -70,7 +70,7 @@ node ~/.herdr-orchestra/bin/orch.mjs cleanup --all
 
 | 명령 | 하는 일 |
 |---|---|
-| `spawn <agent> <name> [옵션] <작업>` | 작업자를 화면에 띄우고 첫 작업 + 보고 규칙 전달. `--worktree`, `--tier`, `--model`, `--branch`, `--tab`, `--hidden`, `--task-file`, `--allow-push` |
+| `spawn <agent> <name> [옵션] <작업>` | 작업자를 화면에 띄우고 첫 작업 + 보고 규칙 전달. `--worktree`, `--tier`, `--model`, `--branch`, `--tab`, `--hidden`, `--task-file`, `--allow-push`, `--readonly` |
 | `status` | 작업자, 터미널, 상태, 브랜치 |
 | `send <name> <텍스트>` | 메시지 보내기 (Codex가 Enter를 놓치면 다시 누름) |
 | `read <name>` | 작업자 화면 읽기 |
@@ -83,7 +83,9 @@ node ~/.herdr-orchestra/bin/orch.mjs cleanup --all
 
 상태는 저장소의 `.orchestra/state.json`에 저장되고, 이 폴더는 git에서 자동으로 제외됩니다(`.git/info/exclude`).
 
-`--worktree`로 만든 작업자 worktree에서는 `git push`가 막힙니다. 그 worktree에만 적용되는 `pre-push` 훅으로 막으며(git의 `extensions.worktreeConfig` 사용), `--allow-push`를 주면 풀립니다. `git push --no-verify`로는 여전히 우회할 수 있습니다.
+`--worktree`로 만든 작업자 worktree에서는 `git push`가 막힙니다. 그 worktree에만 적용되는 `pre-push` 훅으로 막으며(git의 `extensions.worktreeConfig` 사용), `--allow-push`를 주면 풀립니다. `git push --no-verify`로는 여전히 우회할 수 있습니다. 프로젝트의 다른 훅(husky, lefthook, `.git/hooks`)은 그대로 실행됩니다.
+
+리뷰·조사 작업자는 `--readonly`로 띄우면 파일을 고치지 말라는 규칙이 붙고, Claude 작업자는 읽기·검색·git 조회·`.orchestra/` 쓰기를 미리 허용받아 명령마다 멈추지 않습니다.
 
 ## 슬래시 명령
 

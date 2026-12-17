@@ -187,6 +187,23 @@ test('Claude --readonly spawn pre-approves read-only tools and .orchestra writes
   assert.ok(!tools.some(tool => tool === 'Write' || tool === 'Bash'), 'no unrestricted Write or Bash');
 });
 
+test('a config file with a UTF-8 BOM still parses', (t) => {
+  const fx = fixture(t);
+  const userConfigDir = path.join(fx.home, '.herdr-orchestra');
+  mkdirSync(userConfigDir);
+  writeFileSync(path.join(userConfigDir, 'config.json'),
+    '\uFEFF' + JSON.stringify({ tiers: { claude: { small: 'bom-model' } } }));
+  assert.deepEqual(spawnArgv(fx, 'claude', '--tier', 'small').slice(0, 3), ['claude', '--model', 'bom-model']);
+});
+
+test('task words after the task starts are not parsed as options', (t) => {
+  const fx = fixture(t);
+  succeed(run([cli, 'spawn', 'claude', 'demo', '--hidden', '--no-footer', 'add', '--verbose', 'and', '--model', 'x'], fx));
+  const args = JSON.parse(readFileSync(fx.hcLog, 'utf8'));
+  assert.equal(args.at(-1), 'add --verbose and --model x');
+  assert.ok(!args.includes('--model'), 'task --model must not become an option');
+});
+
 test('spawn rejects an invalid tier before launching hc', (t) => {
   const fx = fixture(t);
   const result = run([cli, 'spawn', 'codex', 'demo', '--hidden', '--tier', 'invalid', 'task'], fx);

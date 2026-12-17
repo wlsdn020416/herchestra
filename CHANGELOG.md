@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0 (2026-12-17)
+
+A Claude Opus worker (`--tier large`, read-only) reviewed 0.3.0 and found 14 issues; Claude Code and an OpenCode worker fixed them in parallel worktrees.
+
+- `--readonly` workers for reviews and research; Claude workers get report, read and git-inspection tools pre-approved for both its Bash and PowerShell tools.
+- Windows: npm shims resolve to the native `.exe` or to node + script (never to `node.exe` alone); the batch fallback sanitizes the task.
+- Parallel `orch spawn` is safe: state updates take a lock file and are written atomically; a corrupt state file stops orch instead of being reset.
+- `orch spawn` validates everything before creating a worktree and rolls back on any failure; refuses a branch kept from an earlier worker with a clear hint; option parsing stops at the task text.
+- The push guard chains the project's own git hooks and reports when it could not be installed.
+- `orch merge` refuses an empty merge and prints an undo command with the exact pre-merge commit.
+- `orch cleanup` checks all names first and saves state before touching the window.
+- Config and task files with a UTF-8 BOM parse; the Codex trust check matches the whole path.
+- OpenCode plugin exports only its plugin; install.sh keeps symlinked configs and survives an already registered Claude plugin.
+
 ## 0.3.0 (2026-12-17)
 
 Built with the plugin itself: an orchestrating Claude Code session split the work across OpenCode, Codex and Claude workers in separate git worktrees, then reviewed and merged their branches with `orch merge`.
