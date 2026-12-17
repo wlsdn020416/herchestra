@@ -183,7 +183,7 @@ orch cleanup --all
 | `--readonly` | 리뷰·조사용. 파일 수정 금지, Claude는 읽기 도구 사전 허용 |
 | `--orchestrator` | 큰 작업 흐름을 맡는 하위 오케스트레이터. 자기 worktree·탭에서 작업자를 띄우고 자기 브랜치로 병합 (한 단계까지만) |
 | `--branch <b>` | 브랜치 이름 지정 |
-| `--tab auto\|here\|new\|<id>` | pane 위치 (기본: 현재 탭이 3개 미만이면 여기, 아니면 `orch` 탭) |
+| `--tab auto\|here\|new\|<id>` | pane 위치 (기본: 오케스트레이터 자신의 탭. 오케스트레이터 하나가 탭 하나를 쓰고 작업자는 그 탭에 모입니다. `new`는 `orch` 탭) |
 | `--hidden` | pane 없이 백그라운드 실행 |
 | `--task-file <f>` | 작업 지시를 파일에서 읽기 |
 | `--allow-push` | worktree의 push 차단 해제 |

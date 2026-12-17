@@ -4,6 +4,10 @@
 
 - `orch review` and `/herdr-orchestra:review` start independent reviews of a pinned Git diff. `orch review list` shows available results, and `orch review collect` groups findings by file and line with agreement first.
 - `orch spawn --orchestrator`: a sub-orchestrator for a large work stream, with its own worktree, branch and Herdr tab. It runs and merges its own workers (one level only), asks questions through `hc send`, and `orch cleanup` removes it together with its workers. `orch status` marks it as `(orch)`.
+- One orchestrator, one tab: workers now join the tab their orchestrator runs in (no more overflow into a shared `orch` tab after 3 panes; `--tab new` still does that).
+- Worker ownership: `orch status` and `orch cleanup --all` cover only the calling terminal's workers (plus legacy ones and those whose owner terminal is gone); `--any` covers all. Cleaning up another live orchestrator's worker needs `--any`.
+- `orch send` presses Enter for Codex only when the message is still visible on its screen and the worker is not blocked; otherwise it reports the delivery as uncertain.
+- Fixes: Claude workers end options with `--`, since the current Claude Code CLI read the task as another `--allowedTools` value; the read-only rule uses `Edit(.orchestra/**)` (Claude ignores `Write(...)` rules); docs and slash commands use `node "$HOME/.herdr-orchestra/bin/orch.mjs"`, which works in Windows PowerShell 5.1; tier names in the skill are `small|medium|large`.
 
 ## 0.4.2 (2026-12-17)
 

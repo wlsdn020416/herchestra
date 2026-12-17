@@ -23,7 +23,6 @@ const DEFAULT_CONFIG = {
 };
 const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const ORCH_TAB = 'orch';
-const MAX_PANES_HERE = 3;
 
 // ---------- small utilities ----------
 
@@ -251,7 +250,8 @@ function chooseTab(tabOpt, cwd, state, l = layout(), { tabName = ORCH_TAB, force
   if (tabOpt && tabOpt !== 'auto' && tabOpt !== 'here' && tabOpt !== 'new') {
     return { space: space.id, tab: tabOpt };
   }
-  if (!forceNew && here && (tabOpt === 'here' || (tabOpt !== 'new' && (here.tab.terminals || []).length < MAX_PANES_HERE))) {
+  // one orchestrator, one tab: its workers join the tab it runs in (auto and here)
+  if (!forceNew && here && tabOpt !== 'new') {
     return { space: space.id, tab: here.tab.id };
   }
   // reuse or create the overflow tab in this space
@@ -492,7 +492,7 @@ function spawnWorker({ a, agent, name, task, orchestrator, model, effort, cwd, p
     if (!l) fail('herdr-app ls failed: is the Herdr window open? (or use --hidden)');
     const tabs = {};
     const tabOpts = a.orchestrator ? { tabName: name, forceNew: !a.tab || a.tab === 'auto' || a.tab === 'new' }
-      : parentInfo ? { tabName: `orch-${parentInfo.name}` } : {};
+      : {};
     try { place = chooseTab(a.tab || 'auto', cwd, { tabs }, l, tabOpts); }
     catch (e) { fail(String(e.message || e)); }
     const id = Object.keys(tabs)[0];
@@ -1003,7 +1003,7 @@ usage:
       --branch <b>       branch name for --worktree
       --cwd <dir>        working folder (default: current)
       --tab auto|here|new|<tab-id>
-                         where the pane goes (auto: here if < ${MAX_PANES_HERE} panes, else tab "${ORCH_TAB}")
+                         where the pane goes (auto/here: the caller's tab; new: tab "${ORCH_TAB}")
       --hidden           no pane (background worker)
       --orchestrator     start a sub-orchestrator for a large work stream: own worktree, own tab,
                          may run its own workers and merge them into its branch (one level only)

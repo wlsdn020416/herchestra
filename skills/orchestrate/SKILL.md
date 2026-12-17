@@ -129,7 +129,7 @@ orch spawn codex landing-ui --worktree --tier small "Restyle web/landing.html an
 - Review and research workers: add `--readonly`. The task then says not to modify files (results go under `.orchestra/`), and Claude gets reading, searching, git inspection and `.orchestra/` writes pre-approved, so it does not stop at every command. No worktree is needed for them.
 - First run in a repository: Codex and Claude show a folder-trust dialog. orch warns for Codex. Ask the user before trusting.
 - Write the task as plain sentences: goal, exact scope (files/folders), done criteria and the check to run. orch appends the limits (no push, no commit on main, no new agents) and the report command with your terminal ID.
-- Panes go into your tab while it has fewer than 3 panes, otherwise into a tab named `orch`. `--hidden` for background-only workers.
+- One orchestrator, one tab: workers open as panes in the tab you run in. Keep that tab for this orchestration; a sub-orchestrator gets a tab of its own. `--tab new` puts a worker into a shared `orch` tab instead, `--hidden` runs it without a pane.
 - Read the spawn output. A `warning` means the worker will stop (for example Codex asking to trust a new folder): ask the user, then act in that pane.
 
 ## 3. Wait without polling
