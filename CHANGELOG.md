@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2 (2026-12-17)
+
+- `orchestrate` skill: a default flow (plan, parallel build in worktrees, review by a different AI, fix confirmed bugs, merge one by one, clean up), a guide to orchestration structures (fan-out, pipeline, builder + reviewer, best-of-N; avoid nested orchestrators) and planning rules (2-4 workers, split by file ownership, fix contracts first, explicit done checks).
+- `/herdr-orchestra:orchestrate` plans with that flow and names a reviewer.
+
 ## 0.4.1 (2026-12-17)
 
 Docs and CI only; `orch`, the skills and the plugin behave as in 0.4.0.
