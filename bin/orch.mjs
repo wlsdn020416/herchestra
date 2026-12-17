@@ -47,7 +47,8 @@ usage:
                                   any: fresh news about your own workers or a message to you;
                                   all: until no child is working
   orch diff <name> [--full | --brief [--json]] [-- <path>...]
-                                  full patch by default. --brief or --json: committed file counts and head SHA
+                                  --stat by default. --full or paths after -- show patches
+                                  --brief or --json: committed file counts and head SHA
   orch review <range> [--agents a,b] [--tier small|medium|large] [--id <id>] [--focus "<text>"] [--hidden]
                                   independent reviews of A...B or A..B (default: claude,codex;
                                   tier medium under ${REVIEW_LARGE_FROM} changed lines, else large)

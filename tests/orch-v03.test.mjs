@@ -267,7 +267,8 @@ test('Claude --readonly limits built-ins and only permits report edits', (t) => 
   assert.equal(argv[argv.indexOf('--disallowedTools') + 2], '--permission-mode');
   const tools = argv[argv.indexOf('--allowedTools') + 1].split(',');
   for (const shell of ['Bash', 'PowerShell']) {
-    assert.deepEqual(tools.filter(rule => rule.startsWith(shell + '(npm')), [`${shell}(npm pack --dry-run)`]);
+    assert.ok(!tools.includes(`${shell}(npm pack --dry-run)`));
+    assert.deepEqual(tools.filter(rule => rule.startsWith(shell + '(npm')), [`${shell}(npm pack --dry-run --ignore-scripts)`]);
     // Exact set excludes generic gh, pr or review access, merge, approve, edit and api.
     assert.deepEqual(tools.filter(rule => rule.startsWith(shell + '(gh')), [
       'gh pr view:*', 'gh pr diff:*', 'gh pr checks:*', 'gh pr comment:*',
@@ -290,7 +291,7 @@ test('Claude --readonly limits built-ins and only permits report edits', (t) => 
   const task = JSON.parse(readFileSync(fx.hcLog, 'utf8')).at(-1);
   assert.ok(task.includes('write only under ' + reports));
   assert.match(task, /Write\/Edit tools only, never the shell/);
-  assert.match(task, /Run only these pre-approved shell commands.*npm pack --dry-run/);
+  assert.match(task, /Run only these pre-approved shell commands.*npm pack --dry-run --ignore-scripts/);
   assert.equal(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo.readonly, 'enforced');
 });
 
@@ -744,7 +745,12 @@ test('brief diff counts committed paths and filters full patches after --', t =>
     total: { files: 1, added: 2, removed: 0 },
   });
   assert.equal(JSON.parse(diff('--json')).files[1].added, null);
-  assert.match(diff(), /untracked[\s\S]*diff --git/);
+  const summary = diff();
+  assert.match(summary, /untracked[\s\S]*--brief\s+\|\s+2/);
+  assert.doesNotMatch(summary, /diff --git/);
+  assert.equal(diff('--'), summary);
+  assert.match(diff('--full'), /untracked[\s\S]*diff --git[\s\S]*\+two/);
+  assert.notEqual(run([cli, 'diff', 'lead', 'other file'], main).status, 0);
   const patch = diff('--', '--brief');
   assert.equal(patch, diff('--full', '--', '--brief'));
   assert.match(patch, /\+two/);
@@ -1279,7 +1285,7 @@ for (const [cols, options] of [[44, []], [116, ['--tab', 'new']], [159, ['--tab'
     const fx = scriptedFixture(t, {}, { get: { cols, rows: 32 } });
     fx.env.ORCH_TEST_LAYOUT = singlePaneLayout;
     const result = JSON.parse(succeed(run([cli, 'spawn', 'opencode', 'demo', ...options, 'task'], fx)));
-    assert.equal(result.warning, `window ${cols} cols is too narrow; started hidden, view it with hc read / orch read`);
+    assert.equal(result.warning, `window ${cols} cols is too narrow; started hidden, view it with orch read demo`);
     assert.equal(result.tab, null);
     assert.equal(existsSync(path.join(fx.root, 'tabs')), false);
     const calls = fx.calls();
@@ -1310,7 +1316,7 @@ test('--tab here never falls back to hidden when the caller has no visible tab',
   fx.env.HC_TERMINAL_ID = 'background';
   const result = run([cli, 'spawn', 'opencode', 'demo', '--tab', 'here', 'task'], fx);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /window too narrow for two 80-column panes/);
+  assert.match(result.stderr, /cannot locate the current tab: use --hidden or specify a tab ID/);
   assert.deepEqual(fx.calls(), [['get', 't-test', '--json']]);
   assert.deepEqual(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers, {});
 });
