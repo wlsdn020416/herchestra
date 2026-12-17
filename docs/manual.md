@@ -10,6 +10,7 @@ Codex, OpenCode, Claude Code 중 가용한 도구를 고른다. 역할은 작업
 - 20분과 15분짜리 작업은 조율에 15분 이상 들면 혼자 구현한다.
 - 한 파일 수정, 불명확한 계약, 순서가 고정된 작업은 혼자 처리한다. 독립 리뷰 요건은 그대로 지킨다.
 - PR마다 총 경과 시간, 대기 시간, 재시도, 토큰 수, 두 번째 리뷰어만 찾은 결함을 기록한다. 비슷한 단독 작업과 비교한다. 토큰 수를 모르면 전달한 바이트를 따로 기록한다.
+- PR #11 병합 후 처음 열리는 세 PR은 작업자 검사·병합별 연결 검사·최종 검증의 실행 횟수와 소요 초를 단계별로 기록한다. 통합에서만 발견한 실패 건수도 PR의 작업 방식에 적는다.
 - PR #1의 절차 문서에서는 중복을 뺀 유효 지적이 10건이었다. PR #2의 코드 이동에서는 두 리뷰어가 같은 검사를 반복하고 low 2건을 찾았다. 검사는 공유하고 실패 가설은 나눈다.
 
 ## 2. 준비
@@ -67,7 +68,8 @@ mkdir -p "$ROOT/.orchestra/reports"
 
 ### 작업 지시와 대기
 
-여섯 칸을 채운다. 작업자는 자기 브랜치에 커밋하고 지시 끝에 붙은 명령으로 한 번 보고한다.
+여섯 칸을 채운다. 합격 예시에 반례의 기대 결과를 쓰고 검사 칸에 관련 테스트를 지정한다.
+작업자는 지정된 검사를 실행하고 자기 브랜치에 커밋한다. 지시 끝에 붙은 명령으로 결과를 한 번 보고한다. 작업자 단계의 전체 검증은 선택이다.
 `목표 | 허용 파일 | 제공·소비 심벌 | 금지 변경 | 합격 예시 | 검사`
 ```sh
 orch spawn codex resolver --worktree --tier medium '경로 해석 회귀 테스트 추가 후 커밋 | tests/resolve.test.mjs | util.mjs의 resolveProgram(name) 소비 | 구현 변경 금지 | Unix에서 foo는 prefix가 ["foo"], batch가 false | node --test tests/resolve.test.mjs'
@@ -86,25 +88,27 @@ orch diff tiers --brief
 orch diff resolver -- tests/resolve.test.mjs
 git -C "${ROOT}-wt-resolver" status --short
 git -C "${ROOT}-wt-tiers" status --short
-(cd "${ROOT}-wt-resolver" && node --test tests/resolve.test.mjs)
-(cd "${ROOT}-wt-tiers" && node --test tests/tier-models.test.mjs)
 ```
 허용 파일, 미커밋 변경, 계약, 반례를 대조한다. 필요하면 `orch diff tiers --full`로 패치를 확인한다.
 새 모듈은 export를 직접 호출한다. 진입점 연결 후에는 기존 CLI 예시도 실행한다.
-검토가 끝난 브랜치만 하나씩 합친다. 매번 결과를 보고 다음 명령을 실행한다.
+검토가 끝난 브랜치만 하나씩 합친다. 통합 담당자는 병합마다 연결 검사 결과를 확인한 뒤 다음 명령을 실행한다.
 ```sh
-orch merge resolver --check "node --test"
-orch merge tiers --check "node --test"
+orch merge resolver --check "node --test tests/resolve.test.mjs"
+orch merge tiers --check "node --test tests/resolve.test.mjs tests/tier-models.test.mjs"
 ```
 충돌하면 자동으로 병합이 중단된다. 담당자에게 최신 작업 브랜치 위에서 충돌을 풀도록 요청하고 다시 검증한다.
 `--check` 실패 시 병합 커밋은 이미 생겼다. 다음 병합을 멈추고 HEAD와 변경을 확인한 뒤 수정하거나 안내된 복구 절차를 따른다.
 
 ### 최종 증거와 PR
 
-깨끗한 통합 HEAD에서 `node scripts/verify.mjs --base main`을 실행한다. 실패하면 고치고 새 HEAD에서 다시 검사한다.
-`.orchestra/verify/<HEAD SHA>.md`의 요약과 같은 이름의 JSON 경로를 PR 본문에 적는다.
-리뷰어는 HEAD·공통 조상·패치 해시·OS·Node·검사 목록을 대조한다. 일치하면 의심한 사례만 재현한다.
-SHA나 환경이 달라지면 다시 검사한다. skipped는 사유를 적고 필수 검사 누락을 해소한다.
+- 통합 담당자인 오케스트레이터 한 명이 매 push 직전의 마지막 편집과 검증을 맡는다.
+- 마지막 변경을 커밋한다. 깨끗한 최종 통합 HEAD에서 `node scripts/verify.mjs --base main`을 실행한다.
+- `.orchestra/verify/<HEAD SHA>.md`의 요약과 같은 이름의 JSON 경로를 PR 본문에 적는다. 작업자 JSON으로 대체하지 않는다.
+- SHA나 환경이 바뀌면 전체 검사를 다시 실행하고 PR의 증거를 갱신한다. skipped는 사유를 적고 필수 검사 누락을 해소한다.
+- 검사나 CI가 실패하면 다음 push와 병합을 멈춘다. PR의 실패 인계 칸에 한 줄로 남긴다. 개설 전에는 `.orchestra/handoff.md`에 쓴다. 중단 사유를 모르면 `미상`으로 쓴다.
+  `담당자 | SHA | 첫 실패 검사 | 다음 행동 | 중단 사유`
+- 수정 후 새 HEAD에서 전체 검사를 통과한 뒤 push한다. 이전 SHA의 증거를 쓰지 않는다.
+- 리뷰어는 HEAD·공통 조상·패치 해시·OS·Node·검사 목록을 대조한다. 일치하면 의심한 사례만 재현한다.
 
 push와 PR 게시 권한을 확인한다. 아래 양식을 복사한 뒤 편집기로 열어 요약, 변경점, 실제 검사 결과와 미검증 항목을 채운다.
 ```sh
@@ -130,16 +134,17 @@ SHA=$(git rev-parse HEAD)
 - R0·R1은 리뷰 전에 PR 본문에 변경 유형(산문·설명, 오탈자, 위치·참조 정정, 테스트 추가, 공백 정리)과 한 명만 남길 경우 선택할 리뷰어를 적는다.
 - R0·R1 리뷰 후 PR 본문에 다른 리뷰어만 찾은 유효 high·medium 지적을 누락으로 기록하고 건수(없으면 0건), 예상 대기 시간 절감분과 반복한 검사를 적는다.
 - 오케스트레이터는 집계표에 R0·R1 PR 순서대로 권장 등급, 변경 유형, 남길 리뷰어, high·medium 누락 건수를 기록한다. 메모에는 예상 대기 시간 절감분과 반복한 검사를 적는다.
-- R0·R1 합계 5건을 기록한 뒤 전환 날짜를 남긴다. 누락이 나온 유형과 R2는 계속 두 명 이상을 둔다.
+- R0·R1 합계 5건을 기록한 뒤 전환 날짜를 남긴다. PR #6~#8은 모두 R2라 세지 않는다. 누락이 나온 유형과 R2는 계속 두 명 이상을 둔다.
 - 전환한 유형은 필수 검사와 CI 통과를 전제로 R0은 리뷰 생략, R1은 독립 리뷰 한 명을 적용한다. R0·R1 합산 매 다섯 번째는 두 명으로 감사한다. 전환 후에도 집계표에 순서대로 기록하고 감사 결과를 메모에 남긴다.
 - 전환 후 R1 한 명 자리에만 오케스트레이터를 셀 수 있다. 구현·수정·수동 충돌 해결에 참여하지 않고 작업자와 다른 모델이어야 한다.
   다른 리뷰를 읽기 전에 SHA, 깨질 계약, 구체적 실패 입력, 확인 방법·결과, 미검증 범위를 기록한다. 검사 실행만으로는 부족하다.
 
+첫 리뷰는 같은 검증 증거를 공유하고 독립적으로 진행한다. 한 명은 실환경 반례, 다른 한 명은 호환성과 실패 경로에 집중한다. 범위가 겹쳐도 된다.
 두 명 이상의 독립 리뷰는 `orch review`로 시작한다. 아래 예시는 구현에 참여하지 않은 새 세션 두 개를 쓴다.
 각 명령의 결과를 확인하고 다음 명령을 실행한다. 시작 출력의 `head`가 검증한 SHA와 같은지 확인한다.
 ```sh
 RID="pr-$PR-$(git rev-parse --short=8 HEAD)"
-orch review main...HEAD --agents codex,opencode --id "$RID" --focus "경로 해석과 테스트 격리 검토. 검증 증거는 $ROOT/.orchestra/verify/$SHA.json"
+orch review main...HEAD --agents codex,opencode --id "$RID" --focus "codex는 실환경 경로 해석 반례, opencode는 호환성과 실패 경로에 집중. 범위 중복 허용. 검증 증거는 $ROOT/.orchestra/verify/$SHA.json"
 orch wait done "$RID-codex" "$RID-opencode"
 orch review list
 ```
@@ -148,21 +153,34 @@ Claude 읽기 전용 리뷰어는 `$ROOT/.orchestra/reports/` 아래에서만 Wr
 사전 허용된 `gh pr view`, `gh pr diff`, `gh pr checks`, `gh pr comment`(새 댓글), `gh pr review <n> --comment`, `npm pack --dry-run --ignore-scripts`는 파이프 없이 하나씩 실행한다. `gh pr review`의 `--approve`, `--request-changes`와 `gh pr comment`의 `--edit-last`, `--delete-last`는 허용되지 않는다.
 
 모두 보고할 때까지 판정을 공개하지 않는다. 두 결과 파일을 확인한 뒤 `orch review collect "$RID"`를 실행한다.
-`no result`는 미완료로 처리한다. `.orchestra/reviews/$RID/report.md`에서 공통 지적과 개별 지적 순으로 재현한다. 줄이 가까워도 다른 문제면 따로 다룬다.
+`no result`는 미완료로 처리한다. `.orchestra/reviews/$RID/report.md`에서 공통 지적과 개별 지적을 확인한다. 3줄 이내 묶음은 탐색에만 쓴다.
 
 수집 후 각 리뷰어에게 자기 결과를 PR 리뷰로 게시하도록 요청한다(`orch send`). PR 번호와 ROOT를 실제 값으로 전달한다.
 리뷰어는 리뷰 본문을 `$ROOT/.orchestra/reports/` 아래에 직접 만든 파일로 쓴다. 첫 줄은 `[reviewer/<에이전트>-<모델>]`, 지적은 `- high: 파일:줄 문제와 수정안` 형식으로 한 줄씩 쓴다.
-작성자는 지적별 수정 커밋이나 미수정 사유를 한 파일에 적어 한 댓글로 답한다.
+리뷰어별 판정을 남기고 통합 보고서 전문은 다시 게시하지 않는다.
 ```sh
-# 리뷰어가 실행 (파일 이름은 리뷰어가 정한다)
 gh pr review "$PR" --comment --body-file "$ROOT/.orchestra/reports/<리뷰어가 만든 파일>.md"
+```
+
+### 수정 답변과 재확인
+
+- 작성자는 각 PR 리뷰에서 지적을 1부터 센다. 모든 지적의 `PR 리뷰 ID/순번`을 low까지 빠짐없이 한 번씩 답변에 붙인다.
+- 실패 입력·결과·수정 방법이 모두 같을 때만 묶는다. 가장 높은 심각도를 적용한다.
+- 결함마다 수정 커밋이나 미수정 사유를 한 번 적고 한 댓글로 답한다. 예를 들어 `PRR_…A/2, PRR_…B/1 (high) 수정함: abc1234`처럼 쓴다.
+- high는 반드시 고친다. medium은 고치거나 미수정 사유에 오케스트레이터의 동의를 받는다.
+```sh
 # 작성자가 실행
 gh pr comment "$PR" --body-file "$ROOT/.orchestra/reports/<답글 파일>.md"
 ```
-통합 결과를 한 번에 올리려면 오케스트레이터가 `report.md`를 그대로 올려도 된다: `gh pr comment "$PR" --body-file "$ROOT/.orchestra/reviews/$RID/report.md"`. 이때도 리뷰어별 판정은 각 리뷰어가 따로 남긴다.
-high는 반드시 고친다. medium은 고치거나 미수정 사유에 오케스트레이터의 동의를 받는다.
-수정 후 push하면 `SHA=$(git rev-parse HEAD)`로 갱신하고 증거를 다시 만든다. 새 리비전의 독립 리뷰에는 새 ID를 쓴다.
-high와 medium은 해당 리뷰어에게 변경 범위와 답변을 보내 다시 확인하게 한다. 리뷰어는 `확인함` 또는 남은 문제를 적는다. low만 남으면 재검토를 요청하지 않는다.
+수정 커밋 후 `PREV_SHA=$SHA`와 `SHA=$(git rev-parse HEAD)`로 두 SHA를 보관한다. 위 최종 검증을 거쳐 push하고 PR의 증거를 갱신한다.
+오케스트레이터는 결정 0001에 따라 각 수정 diff의 등급을 정하고, R2이면 독립 리뷰어 두 명 모두가 새 리비전마다 새 리뷰 ID로 수정 diff를 검토하며, 그 외에는 직접 `high`나 `medium`을 낸 리뷰어만 재확인한다.
+지적 범위를 넘어 실행 동작을 추가하거나 바꾼 수정은 R2다. 이때 `orch review`의 `--id`에 새 값을 쓴다.
+CI와 재확인을 병행한다. 직접 high나 medium을 낸 각 리뷰어의 기존 세션에 이전·현재 SHA, 본인의 해당 지적, 반례, 새 증거 경로를 보낸다.
+예시의 축약된 PR 리뷰 ID는 GitHub의 전체 노드 ID로 바꾸고 순번과 반례도 실제 값으로 바꾼다.
+```sh
+orch send "$RID-codex" "$PREV_SHA → $SHA | PRR_…A/2 high 실행 경로 해석 실패 | 공백이 있는 경로에서 foo 실행 | $ROOT/.orchestra/verify/$SHA.json"
+```
+리뷰어는 자기 지적에 대해 `확인함` 또는 남은 문제를 PR에 적는다.
 
 ### 스쿼시 병합과 정리
 
@@ -187,7 +205,7 @@ orch cleanup resolver tiers
 - 성공 로그, 보고 원문과 복사본, 이미 검토한 전체 diff를 반복해서 읽지 않는다. 실패 구간과 새 커밋만 추가로 읽는다.
 - DONE에는 결과와 미검증 범위, QUESTION에는 막힌 계약과 추천안, STUCK에는 실패한 검사와 재현 경로를 받는다.
 - 긴 지시는 `--task-file`로 전달해도 전문이 입력된다. 공통 규칙은 자동으로 붙는 지시에 맡긴다.
-- 독립성이 유지되면 리뷰어와 토의자를 재사용한다. 예를 들어 `orch send "$RID-codex" "PR $PR의 $SHA에서 앞선 high 반례만 재검증하고 보고해."`로 보낸다.
+- 독립성이 유지되면 기존 세션을 재사용한다. 리뷰어에게는 3절의 재확인 대상과 전달 항목을 적용한다.
 - 메인 체크아웃에서 확장한 `"$ROOT/.orchestra/…"` 절대 경로를 준다. 작업자에게 전체 대화를 다시 읽히지 않는다.
 
 ## 5. 토의 진행법
@@ -233,6 +251,6 @@ codex "$(git rev-parse --show-toplevel)/.orchestra/handoff.md를 읽고 최상�
 - [ ] 여섯 칸 지시와 절대 경로를 보냈다. 최신 보고와 커밋을 대조했다.
 - [ ] 브랜치별 반례를 검사했다. 하나씩 합치고 통합 HEAD의 증거를 남겼다.
 - [ ] 결정 0001의 등급, 섀도·감사 순서, 독립 리뷰 인원을 확인했다.
-- [ ] high·medium 처리와 리뷰어 재확인, low 일괄 답변과 최종 SHA의 CI 통과를 확인했다.
+- [ ] 모든 지적 번호가 결함별 일괄 답변에 한 번씩 있다. high·medium 처리와 해당 리뷰어의 재확인, 최종 SHA의 CI 통과를 확인했다.
 - [ ] 병합 조건을 게시하고 스쿼시 병합했다. 사용이 끝난 작업자를 정리했다.
 - [ ] 시간·토큰·고유 결함을 기록했다. 이어갈 일이 있으면 인수인계 파일을 갱신했다.

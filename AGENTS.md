@@ -39,7 +39,7 @@ sh tests/install.test.sh           # installer tests in a temporary home
 claude plugin validate .           # plugin manifest check (if Claude Code is installed)
 ```
 
-Run all of them before you report work as done. CI (`.github/workflows/ci.yml`) runs them on ubuntu and windows with Node 18, 20 and 24, plus shellcheck.
+Workers run assigned counterexamples and related tests before reporting. Full verification is optional for workers. CI (`.github/workflows/ci.yml`) covers Ubuntu and Windows with Node 18, 20 and 24, plus shellcheck on Ubuntu.
 
 ## Rules for code
 
@@ -68,10 +68,15 @@ Follow `CONTRIBUTING.md` (Korean). In short:
 - PR bodies use `.github/pull_request_template.md`. Tick only the checks you actually ran.
 - Agents talk through PR comments (`gh pr review <n> --comment --body-file <f>`, `gh pr comment <n> --body-file <f>`; avoid `--body "..."`, the shell expands backticks). Start each comment with `[role/agent]`, for example `[reviewer/codex]`. Write one finding per line: `- high|medium|low: <file>:<line> <problem and fix>`.
 - Use the highest [review tier](docs/decisions/0001-review-tiers-and-evidence.md) by effect. R0 covers prose spacing only (up to 20 lines), R1 leaves executable code, commands and rules untouched and requires a sentence explaining unchanged behavior, and R2 includes pure refactoring, code moves and changed or unclear behavior. Use the higher tier until the orchestrator resolves a dispute.
-- In shadow mode every PR needs at least two reviewers who did not make the change (그 변경을 만들지 않은 리뷰어 두 명 이상). Exclude every worker who committed to it and always exclude the orchestrator. For five R0/R1 PRs, preselect the reviewer to keep and record unique valid `high`/`medium` misses, time saved and repeated checks in decision 0001. Apply the switch and audit rules in `CONTRIBUTING.md`. Only after the switch may the orchestrator count as the sole independent R1 reviewer, subject to all independence and documentation conditions there.
-- Run checks with `node scripts/verify.mjs` (PR #4). Include the evidence JSON path and summary in the PR. Reviewers compare the SHA and check list. Reuse evidence for the same SHA and environment, reproducing only suspected issues. Rerun checks if either changes.
-- Authors answer all `low` findings in one reply. Skip re-review for `low` alone.
-- Only the orchestrator merges with `gh pr merge <n> --squash` after checks, CI and required reviews pass, all `high` findings are fixed and confirmed, and `medium` findings are fixed or justified to the orchestrator.
+- Keep at least two independent non-authors per PR in shadow mode. Exclude every worker who committed to the PR and anyone who resolved conflicts. Never count the orchestrator in shadow mode. After the switch, count the orchestrator only for a single-reviewer R1 under decision 0001 §3. Record five R0/R1 entries in decision 0001 before switching (#6–#8 are R2). Follow `CONTRIBUTING.md` for preselection, tally, exceptions and audits.
+- The orchestrator checks each merge, owns the last edit and runs `node scripts/verify.mjs` on clean final HEAD before push. Rerun if SHA or environment changes. Put the integration JSON path and summary in the PR. Never substitute worker JSON.
+- On check or CI failure, stop. Record `owner | SHA | first failing check | next action | pause reason` on one line in the PR or, before opening it, in `.orchestra/handoff.md`. Use `미상` for an unknown reason.
+- Review independently. Compare SHA and checks, share evidence for the same SHA and environment and reproduce suspected issues only. Keep individual verdicts. Skip reposting the full report.
+- Authors map every finding as `<PR review ID>/<1-based finding number>` once in one comment. Answer once per defect at the highest severity. Group only identical failing inputs, results and fixes.
+- The orchestrator classifies each fix diff under decision 0001 so that both independent reviewers check R2 fix diffs under a new review ID for each new revision and only reviewers who raised `high` or `medium` findings re-check other fix diffs.
+- Treat new or changed executable behavior beyond the finding as R2. Use a fresh `orch review --id` for the independent review.
+- Alongside CI, send each original `high`/`medium` reviewer both SHAs, their findings, the counterexample and new JSON path in their existing session.
+- Only the orchestrator posts the merge conditions and runs `gh pr merge <n> --squash`. Match PR HEAD to evidence. Require passing checks and CI, required reviews, confirmed `high` fixes and `medium` fixes or reasons the orchestrator accepts.
 
 ## Releasing
 

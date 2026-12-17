@@ -15,15 +15,19 @@
 
 ## 검증
 
-<!-- node scripts/verify.mjs로 검사하고 실제로 실행한 것만 체크하세요. 각 검사 옆에 pass/fail/skipped와 사유를 적으세요. -->
+<!-- 오케스트레이터는 push 전 깨끗한 최종 통합 HEAD에서 node scripts/verify.mjs를 실행하세요.
+SHA나 환경이 바뀌면 다시 실행하세요. 작업자 JSON으로 대체하지 마세요.
+실제로 실행한 것만 체크하고 각 검사 옆에 pass/fail/skipped와 사유를 적으세요. -->
 
 - 증거 JSON 경로:
+- 검증 요약:
 - 검증한 HEAD SHA:
 - mergeBase:
 - patchHash:
 - OS / Node 버전:
+- 실패 시 인계 (해당 없으면 삭제): 담당자 | SHA | 첫 실패 검사 | 다음 행동 | 중단 사유 (모르면 미상)
 
-- [ ] `node --check bin/orch.mjs` 및 `bin/lib/*.mjs` 전체
+- [ ] `node --check bin/orch.mjs` 및 `bin/lib/*.mjs` 전체, `install.mjs`
 - [ ] `node --test`
 - [ ] `sh tests/install.test.sh`
 - [ ] `claude plugin validate .`
@@ -38,6 +42,7 @@
 ## 작업 방식
 
 <!-- orch로 작업했다면: 작업자(에이전트, tier)와 맡은 범위 -->
+<!-- PR #11 병합 후 처음 열리는 세 PR에는 작업자 검사·병합별 연결 검사·최종 검증 각각의 실행 횟수·소요 초와 통합에서만 발견한 실패 건수도 적으세요. -->
 
 ## 리뷰
 
