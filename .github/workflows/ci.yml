@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Check CLI syntax
+        run: node --check bin/orch.mjs
+      - name: Run CLI tests
+        run: node --test tests/
+      - name: Run POSIX installer tests
+        if: runner.os == 'Linux'
+        run: sh tests/install.test.sh
+      - name: Check shell scripts
+        if: runner.os == 'Linux'
+        run: |
+          # The installer writes a literal "$schema" JSON key.
+          shellcheck --exclude=SC2016 install.sh
+          shellcheck bin/orch
