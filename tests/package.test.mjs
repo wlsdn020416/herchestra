@@ -27,7 +27,7 @@ test('npm entry installs from a package directory into a temporary home', t => {
   }
 
   const env = { ...process.env, HOME: home, USERPROFILE: home, TARGET_HOME: home };
-  const entry = path.join(pkg, manifest.bin['herdr-orchestra']);
+  const entry = path.join(pkg, manifest.bin.herchestra);
   function run(script, args, status = 0) {
     const result = spawnSync(process.execPath, [script, ...args], { cwd, env, encoding: 'utf8' });
     assert.equal(result.status, status, result.stderr || result.error?.message);
