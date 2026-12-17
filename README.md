@@ -4,8 +4,9 @@ Herdr 데스크톱 앱(herdr-app + herdr-core의 `hc`) 안에서 Claude Code, Co
 
 - `herdr-app` 스킬: pane, 탭 조작, 에이전트 실행, 메시지 보내기, 화면 읽기
 - `orchestrate` 스킬: 작업 분해, worktree 격리, 작업자 실행, 보고 대기, 검증, 병합, 정리
+- `orch` 보조 명령: 작업자 실행, 상태 확인, 메시지, 정리를 한 줄로 처리 (Node, 의존성 없음)
 
-역할은 고정하지 않습니다. 어떤 에이전트든 어떤 작업이든 맡을 수 있습니다.
+역할과 모델은 고정하지 않습니다. 어떤 에이전트든 어떤 작업이든 맡을 수 있고, 에이전트마다 모델을 골라 쓸 수 있습니다.
 
 > 이 저장소는 개인이 만든 비공식 프로젝트입니다. Herdr, Anthropic(Claude Code), OpenAI(Codex), OpenCode의 공식 프로젝트가 아니며, 이들과 제휴하거나 보증받은 관계가 없습니다. 각 이름과 상표는 해당 소유자에게 있습니다.
 
@@ -14,6 +15,7 @@ Herdr 데스크톱 앱(herdr-app + herdr-core의 `hc`) 안에서 Claude Code, Co
 - Herdr 데스크톱 앱 (herdr-core 포함). 이전 Herdr TUI(`herdr` CLI)와는 다른 프로그램입니다.
 - 쓸 에이전트: Claude Code, Codex, OpenCode 중 필요한 것
 - 각 에이전트는 Herdr 안의 pane에서 실행해야 합니다 (`HC_TERMINAL_ID`가 설정된 상태)
+- `orch`를 쓰려면 Node 18 이상
 
 ## 설치
 
@@ -42,6 +44,7 @@ cd herdr-orchestra
 | Claude Code | 플러그인 `herdr-orchestra` | `claude plugin marketplace add` + `claude plugin install` |
 | Codex | `~/.codex/skills/` | 스킬 폴더 복사 |
 | OpenCode | `~/.config/opencode/skills/` | 스킬 폴더 복사 |
+| orch | `~/.herdr-orchestra/bin/` | 파일 복사 (PATH는 바꾸지 않음) |
 
 Claude Code만 쓸 때는 저장소를 받지 않고 이렇게 설치해도 됩니다.
 
@@ -50,7 +53,43 @@ claude plugin marketplace add wlsdn020416/herdr-orchestra
 claude plugin install herdr-orchestra@herdr-orchestra
 ```
 
-플러그인 스킬은 `herdr-orchestra:herdr-app`, `herdr-orchestra:orchestrate` 이름으로 보입니다.
+플러그인 스킬은 `herdr-orchestra:herdr-app`, `herdr-orchestra:orchestrate` 이름으로 보입니다. 이 방법으로는 `orch`가 설치되지 않으므로, `orch`가 필요하면 설치 스크립트를 실행하세요.
+
+## orch 사용법
+
+오케스트레이터 에이전트가 쓰는 명령이지만, 사람이 Herdr 터미널에서 직접 써도 됩니다. 작업할 저장소 폴더에서 실행합니다.
+
+```sh
+node ~/.herdr-orchestra/bin/orch.mjs doctor      # 환경 점검
+node ~/.herdr-orchestra/bin/orch.mjs spawn opencode api-auth --worktree --model opencode/claude-sonnet-5-5 "src/auth 에 토큰 갱신 추가. src/auth 와 tests/auth 만 수정. npm test 통과하면 완료."
+node ~/.herdr-orchestra/bin/orch.mjs status
+node ~/.herdr-orchestra/bin/orch.mjs wait any
+node ~/.herdr-orchestra/bin/orch.mjs cleanup --all
+```
+
+| 명령 | 하는 일 |
+|---|---|
+| `spawn <agent> <name> [옵션] <작업>` | 작업자를 화면에 띄우고 첫 작업 + 보고 규칙 전달. `--worktree`, `--model`, `--tab`, `--hidden`, `--task-file` |
+| `status` | 작업자, 터미널, 상태, 브랜치 |
+| `send <name> <텍스트>` | 메시지 보내기 (Codex가 Enter를 놓치면 다시 누름) |
+| `read <name>` | 작업자 화면 읽기 |
+| `wait any\|all` | 자식 작업자의 소식이나 보고 기다리기 |
+| `cleanup <name...>\|--all` | 작업자 종료, 변경 없는 worktree 삭제(브랜치는 유지), orch 탭 닫기 |
+| `doctor` | hc, Herdr 창, 설치된 에이전트, 승인 설정 점검 |
+
+상태는 저장소의 `.orchestra/state.json`에 저장되고, 이 폴더는 git에서 자동으로 제외됩니다(`.git/info/exclude`).
+
+## 모델 선택
+
+에이전트(작업 도구)와 모델은 따로 고릅니다.
+
+| 에이전트 | 쓸 수 있는 모델 | `--model` 예시 |
+|---|---|---|
+| OpenCode | Claude, GPT, Gemini, DeepSeek, GLM 등 여러 제공자 (`opencode models`로 확인) | `opencode/claude-sonnet-5-5` |
+| Codex | OpenAI 모델 (다른 제공자는 Codex 설정이 있을 때만) | `gpt-6.2-sol` |
+| Claude Code | Claude 모델 | `sonnet` |
+
+실제로 쓸 수 있는 모델은 각 계정과 요금제에 따라 다릅니다.
 
 ## 전체 허용 옵션 (-FullAccess / --full-access)
 
@@ -76,8 +115,10 @@ claude plugin update herdr-orchestra@herdr-orchestra
 - Codex: 실행할 때 넘긴 첫 작업은 바로 제출되지만, 나중에 `hc send`로 보낸 메시지는 Enter가 따로 필요할 때가 있습니다 (`hc keys <t> enter`).
 - OpenCode: hc가 작업 상태를 알지 못합니다. 작업이 끝나면 `hc send`로 보고하게 해야 합니다. 보고에 보낸 쪽 태그가 붙지 않으므로 `[이름]`을 앞에 붙이게 합니다.
 - 셸 pane에 `hc send`로 명령을 보내면 `<hc>` 태그가 붙어 실행되지 않습니다. 프로그램은 `hc run`으로 띄웁니다.
+- Windows에서 npm으로 설치한 에이전트(`opencode.cmd` 등)는 줄바꿈이 든 인자를 받지 못합니다. `orch`는 배치 파일이 실행하는 `.exe`를 찾아 직접 실행합니다.
+- Codex는 아직 신뢰하지 않은 저장소에서 폴더 신뢰 확인 창을 띄우고 멈춥니다. `orch spawn`이 이 경우 경고를 출력합니다.
 
-테스트 환경: Windows 10, Herdr core 0.1.21, Codex 0.178, OpenCode 1.19.6.
+테스트 환경: Windows 10, herdr-core(hc) 0.1.23, Codex 0.178, OpenCode 1.19.6, Node 26.
 
 ## 출처
 

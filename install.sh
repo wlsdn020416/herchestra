@@ -39,6 +39,15 @@ backup() { if [ -f "$1" ]; then cp "$1" "$1.bak-$STAMP"; note "backup: $1.bak-$S
 step 'Codex skills';    copy_skills "$TARGET_HOME/.codex/skills"
 step 'OpenCode skills'; copy_skills "$TARGET_HOME/.config/opencode/skills"
 
+# 1b. orch helper (no PATH change: skills call it by full path)
+step 'orch helper'
+ORCH_BIN="$TARGET_HOME/.herdr-orchestra/bin"
+mkdir -p "$ORCH_BIN"
+cp "$REPO"/bin/* "$ORCH_BIN/"
+chmod +x "$ORCH_BIN/orch" "$ORCH_BIN/orch.mjs"
+note "$ORCH_BIN (run: node \"$ORCH_BIN/orch.mjs\" help, or add $ORCH_BIN to PATH)"
+command -v node >/dev/null 2>&1 || note 'warning: node is not on PATH; orch needs Node 18+'
+
 # 2. Claude Code plugin
 if [ "$SKIP_PLUGIN" = 1 ] || [ "$TARGET_HOME" != "$HOME" ]; then
   step 'Claude Code plugin: skipped'

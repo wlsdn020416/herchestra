@@ -45,6 +45,14 @@ Copy-Skills (Join-Path $TargetHome '.codex\skills')
 Write-Step 'OpenCode skills'
 Copy-Skills (Join-Path $TargetHome '.config\opencode\skills')
 
+# 1b. orch helper (no PATH change: skills call it by full path)
+Write-Step 'orch helper'
+$orchBin = Join-Path $TargetHome '.herdr-orchestra\bin'
+New-Item -ItemType Directory -Force $orchBin | Out-Null
+Copy-Item (Join-Path $repo 'bin\*') $orchBin -Force
+Write-Note "$orchBin (run: node `"$orchBin\orch.mjs`" help)"
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Write-Note 'warning: node is not on PATH; orch needs Node 18+' }
+
 # 2. Claude Code plugin
 if ($SkipPlugin -or $TargetHome -ne $HOME) {
   Write-Step 'Claude Code plugin: skipped'
