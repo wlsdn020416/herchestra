@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+
+const cli = fileURLToPath(new URL('../bin/orch.mjs', import.meta.url));
+const testsDir = path.dirname(fileURLToPath(import.meta.url));
+
+function run(args, { cwd, env = process.env } = {}) {
+  const result = spawnSync(process.execPath, args, {
+    cwd, env, encoding: 'utf8', timeout: 10_000, windowsHide: true,
+  });
+  assert.ifError(result.error);
+  return result;
+}
+
+test('CLI passes node --check', () => {
+  const result = run(['--check', cli]);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('help shows usage and spawn options', () => {
+  const result = run([cli, 'help']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^orch \d+\.\d+\.\d+:/);
+  assert.match(result.stdout, /usage:\s+orch spawn <agent> <name>/);
+  assert.match(result.stdout, /--hidden\s+no pane/);
+});
+
+test('version prints a version number', () => {
+  const result = run([cli, 'version']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout.trim(), /^\d+\.\d+\.\d+$/);
+});
+
+for (const [label, args, message] of [
+  ['terminal ID is missing', ['opencode', 'demo'], /HC_TERMINAL_ID is not set.*Herdr terminal/],
+  ['agent is unknown', ['unknown', 'demo'], /unknown agent unknown/],
+  ['worker name is invalid', ['opencode', 'Bad Name'], /name must be 1-32/],
+]) {
+  test(`spawn fails when the ${label}`, () => {
+    const env = { ...process.env };
+    delete env.HC_TERMINAL_ID;
+    const result = run([cli, 'spawn', ...args, 'task'], { env });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, message);
+  });
+}
+
+test('hidden spawn passes the expected arguments to hc', (t) => {
+  const cwd = mkdtempSync(path.join(testsDir, '.orch-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const windows = process.platform === 'win32';
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === 'PATH') delete env[key];
+  }
+  // The fixture directory is the entire PATH, so no real tools can run.
+  Object.assign(env, { PATH: cwd, HC_TERMINAL_ID: 't-test', ORCH_TEST_NODE: process.execPath });
+  writeFileSync(path.join(cwd, 'fake.cjs'), String.raw`
+const fs = require('node:fs');
+const path = require('node:path');
+const windows = process.platform === 'win32';
+const name = windows ? path.basename(process.execPath, '.exe') : process.argv[2];
+if (name === 'hc' || name === 'herdr-app') {
+  const args = process.argv.slice(windows ? 1 : 3);
+  // Node resolves its script argument before the Windows preload runs.
+  if (windows) args[0] = path.relative(process.cwd(), args[0]);
+  fs.writeFileSync(name + '-argv.json', JSON.stringify(args));
+  fs.writeSync(1, JSON.stringify(name === 'hc' ? { address: 't-worker' } : { spaces: [] }));
+  process.exit(0);
+}
+`);
+  for (const name of ['hc', 'herdr-app']) {
+    if (windows) {
+      // spawnSync without a shell needs an executable, so preload the stub into a renamed Node binary.
+      copyFileSync(process.execPath, path.join(cwd, `${name}.exe`));
+    } else {
+      writeFileSync(path.join(cwd, name), `#!/bin/sh\nexec "$ORCH_TEST_NODE" ./fake.cjs ${name} "$@"\n`, { mode: 0o755 });
+    }
+  }
+  if (windows) env.NODE_OPTIONS = '--require=./fake.cjs';
+
+  const result = run([cli, 'spawn', 'opencode', 'demo', '--hidden', 'task'], { cwd, env });
+  assert.equal(result.status, 0, result.stderr);
+  const args = JSON.parse(readFileSync(path.join(cwd, 'hc-argv.json'), 'utf8'));
+  const prompt = args.at(-1);
+  assert.deepEqual(args, [
+    'run', '--bg', '--json', '--name', 'demo', '--cwd', cwd, 'opencode', '--prompt', prompt,
+  ]);
+  assert.match(prompt, /^task\n\n---\n/);
+  assert.ok(prompt.includes('[orchestra] You are worker demo, started by terminal t-test.'));
+  assert.ok(prompt.includes(path.join(cwd, '.orchestra', 'demo.md')));
+  assert.equal(JSON.parse(result.stdout).terminal, 't-worker');
+  assert.throws(() => readFileSync(path.join(cwd, 'herdr-app-argv.json')), { code: 'ENOENT' });
+});
