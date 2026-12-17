@@ -140,8 +140,7 @@ function loadState() {
 }
 
 // Parallel `orch spawn` calls are common: serialize read-modify-write with a lock file.
-function withStateLock(fn) {
-  const lock = statePath() + '.lock';
+function withStateLock(fn, lock = statePath() + '.lock') {
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   const deadline = Date.now() + 15000;
   const token = `${process.pid}-${Date.now()}-${Math.random()}`;
@@ -202,9 +201,14 @@ function saveState(s) {
 function userConfigPath() { return path.join(os.homedir(), '.herdr-orchestra', 'config.json'); }
 function repoConfigPath() { return path.join(stateRoot(), 'orch.config.json'); }
 
+function readJsonSafe(p) {
+  try { return { value: JSON.parse(stripBom(fs.readFileSync(p, 'utf8'))) }; }
+  catch (e) { return e.code === 'ENOENT' ? { value: null } : { value: null, error: `cannot parse ${p}: ${e.message}` }; }
+}
 function readJsonFile(p) {
-  try { return JSON.parse(stripBom(fs.readFileSync(p, 'utf8'))); }
-  catch (e) { if (e.code !== 'ENOENT') die(`cannot parse ${p}: ${e.message}`); return null; }
+  const r = readJsonSafe(p);
+  if (r.error) die(r.error);
+  return r.value;
 }
 
 function loadConfig() {
@@ -363,6 +367,16 @@ function resolveProgram(name) {
       if (/\.[cm]?js$/i.test(q) && fs.existsSync(abs(q))) {
         const localNode = path.join(dir, 'node.exe');
         return { prefix: [fs.existsSync(localNode) ? localNode : process.execPath, abs(q)], batch: false };
+      }
+    }
+    // an extensionless script with a node shebang (some npm packages ship their bin like this)
+    for (const q of quoted) {
+      const f = abs(q);
+      if (/\.[a-z0-9]+$/i.test(path.basename(f)) || !fs.existsSync(f) || !fs.statSync(f).isFile()) continue;
+      const head = fs.readFileSync(f, 'utf8').slice(0, 200).split(/\r?\n/)[0];
+      if (/^#!.*\bnode\b/.test(head)) {
+        const localNode = path.join(dir, 'node.exe');
+        return { prefix: [fs.existsSync(localNode) ? localNode : process.execPath, f], batch: false };
       }
     }
   } catch { /* fall through */ }
@@ -1237,12 +1251,26 @@ function tierValue(e) {
   return [model || 'default', effort && `effort=${effort}`].filter(Boolean).join(' ');
 }
 
+// exclusive temp file that keeps the mode of the file it replaces; rename over the target
 function writeJsonAtomic(p, obj) {
   fs.mkdirSync(path.dirname(p), { recursive: true });
-  const tmp = `${p}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n');
+  let mode = 0o666;
+  try { mode = fs.statSync(p).mode & 0o777; } catch { /* new file */ }
+  const tmp = `${p}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+  const fd = fs.openSync(tmp, 'wx', mode);
+  try {
+    fs.writeFileSync(fd, JSON.stringify(obj, null, 2) + '\n');
+  } catch (e) {
+    fs.closeSync(fd);
+    try { fs.unlinkSync(tmp); } catch { /* ok */ }
+    throw e;
+  }
+  fs.closeSync(fd);
+  try { fs.chmodSync(tmp, mode); } catch { /* ok */ }
   fs.renameSync(tmp, p);
 }
+
+const isPlainObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 // check an OpenCode model id against `opencode models`; returns a warning string when it cannot check
 function checkOpencodeModel(model) {
@@ -1274,8 +1302,7 @@ function cmdTier(argv) {
   if (!AGENTS.includes(agent)) die(`unknown agent ${agent || ''} (use ${AGENTS.join(', ')})`);
   if (!TIERS.includes(tier)) die(`tier must be one of ${TIERS.join(', ')}`);
   const file = a.repo ? repoConfigPath() : userConfigPath();
-  const cfgFile = readJsonFile(file) ?? {};
-  if (typeof cfgFile !== 'object' || Array.isArray(cfgFile)) die(`${file} must contain a JSON object`);
+  const other = a.repo ? userConfigPath() : repoConfigPath();
   let warning = null;
   let entry;
   if (sub === 'unset') {
@@ -1294,22 +1321,34 @@ function cmdTier(argv) {
       if (!a.effort) die('model - needs --effort');
       entry = { effort: a.effort };
     } else {
+      // validate before taking the lock: opencode models can be slow
       if (agent === 'opencode' && !a['no-check']) warning = checkOpencodeModel(model);
       entry = a.effort ? { model, effort: a.effort } : model;
     }
   }
-  cfgFile.tiers = cfgFile.tiers && typeof cfgFile.tiers === 'object' ? cfgFile.tiers : {};
-  cfgFile.tiers[agent] = cfgFile.tiers[agent] && typeof cfgFile.tiers[agent] === 'object' ? cfgFile.tiers[agent] : {};
-  if (sub === 'unset') {
-    delete cfgFile.tiers[agent][tier];
-    if (!Object.keys(cfgFile.tiers[agent]).length) delete cfgFile.tiers[agent];
-  } else {
-    cfgFile.tiers[agent][tier] = entry;
-  }
-  writeJsonAtomic(file, cfgFile);
+  // one lock for both scopes: read, change and rename happen under it
+  const changed = withStateLock(() => {
+    readJsonFile(other); // a broken file in the other scope stops us before anything is written
+    const cfgFile = readJsonFile(file) ?? {};
+    if (!isPlainObject(cfgFile)) die(`${file} must contain a JSON object`);
+    if (cfgFile.tiers !== undefined && !isPlainObject(cfgFile.tiers)) die(`${file}: "tiers" must be an object`);
+    if (cfgFile.tiers?.[agent] !== undefined && !isPlainObject(cfgFile.tiers[agent])) die(`${file}: "tiers.${agent}" must be an object`);
+    if (sub === 'unset') {
+      if (!cfgFile.tiers?.[agent] || !Object.hasOwn(cfgFile.tiers[agent], tier)) return false;
+      delete cfgFile.tiers[agent][tier];
+      if (!Object.keys(cfgFile.tiers[agent]).length) delete cfgFile.tiers[agent];
+    } else {
+      cfgFile.tiers = cfgFile.tiers || {};
+      cfgFile.tiers[agent] = cfgFile.tiers[agent] || {};
+      cfgFile.tiers[agent][tier] = entry;
+    }
+    writeJsonAtomic(file, cfgFile);
+    return true;
+  }, path.join(path.dirname(userConfigPath()), 'config.lock'));
   if (warning) process.stderr.write(`orch: warning: ${warning}\n`);
+  if (!changed) { console.log(`nothing to unset: ${agent} ${tier} is not set in ${file}`); return; }
   const now = tierValue(tierEntry(agent, tier));
-  console.log(`${sub === 'set' ? 'set' : 'unset'} ${agent} ${tier} in ${file}; effective: ${now} (${tierSource(agent, tier)})`);
+  console.log(`${sub} ${agent} ${tier} in ${file}; effective: ${now} (${tierSource(agent, tier)})`);
 }
 
 function cmdDoctor() {
@@ -1334,7 +1373,9 @@ function cmdDoctor() {
   check('opencode permission', true, perm);
   const ocPlugin = ['plugin', 'plugins'].map(d => path.join(os.homedir(), '.config', 'opencode', d, 'orch-status.js')).find(p => fs.existsSync(p));
   check('opencode status plugin', !!ocPlugin, ocPlugin || 'not installed: hc cannot tell when OpenCode finishes (run the install script)');
-  if (opencodeTiersUnset()) console.log(`hint  ${OPENCODE_HINT}`);
+  const cfgErr = [userConfigPath(), repoConfigPath()].map(p => readJsonSafe(p).error).find(Boolean);
+  if (cfgErr) check('tier config', false, cfgErr);
+  else if (opencodeTiersUnset()) console.log(`hint  ${OPENCODE_HINT}`);
   check('model tiers', true, `orch tier (${fs.existsSync(userConfigPath()) ? userConfigPath() : 'defaults'})`);
   console.log(`state: ${statePath()}`);
 }
