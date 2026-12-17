@@ -134,13 +134,15 @@ flowchart LR
 |---|---|
 | `herdr-app` skill | Panes and tabs, starting agents, sending messages, reading output |
 | `orchestrate` skill | Task splitting, tier choice, worktree isolation, waiting, verifying, merging, cleanup |
-| `orch` CLI | All of the above as one-line commands (`~/.herdr-orchestra/bin/orch.mjs`) |
+| `orch` CLI | All of the above as one-line commands (`"$HOME/.herdr-orchestra/bin/orch.mjs"`) |
 | Slash commands | `/herdr-orchestra:orchestrate`, `:status`, `:cleanup` |
 | OpenCode plugin | Reports OpenCode status to hc (`opencode-plugin/orch-status.js`) |
 
 The skills are installed for Claude Code (plugin), Codex (`~/.codex/skills`) and OpenCode (`~/.config/opencode/skills`), so **any agent can be the orchestrator.**
 
 ## orch CLI
+
+> The installer does not add `orch` to PATH. In the examples below, `orch` stands for `node "$HOME/.herdr-orchestra/bin/orch.mjs"`. You can also define an `orch` alias.
 
 ```sh
 orch doctor                                                    # check the setup
@@ -151,8 +153,6 @@ orch wait any                                                  # wait for a repo
 orch merge docs --check "npm test"                             # merge and verify
 orch cleanup --all
 ```
-
-> `orch` is not added to PATH. Run `node ~/.herdr-orchestra/bin/orch.mjs <command>`, or add an alias.
 
 <details>
 <summary><b>All commands</b></summary>
@@ -200,7 +200,7 @@ Agents (the tools) and models are chosen separately. The orchestrator sizes the 
 | `medium` | One feature, writing tests, ordinary bugs | sonnet | effort medium | configure |
 | `large` | Design, several modules, hard debugging, reviews | opus | effort high | configure |
 
-Change them in `~/.herdr-orchestra/config.json` (user) or the repository's `orch.config.json` (wins).
+Change them in `"$HOME/.herdr-orchestra/config.json"` (user) or the repository's `orch.config.json` (wins).
 
 ```json
 {

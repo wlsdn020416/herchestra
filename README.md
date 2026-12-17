@@ -134,13 +134,15 @@ flowchart LR
 |---|---|
 | `herdr-app` 스킬 | pane·탭 조작, 에이전트 실행, 메시지 보내기, 화면 읽기 |
 | `orchestrate` 스킬 | 작업 분해, 모델 단계 판단, worktree 격리, 보고 대기, 검증, 병합, 정리 |
-| `orch` CLI | 위 과정을 한 줄 명령으로 (`~/.herdr-orchestra/bin/orch.mjs`) |
+| `orch` CLI | 위 과정을 한 줄 명령으로 (`"$HOME/.herdr-orchestra/bin/orch.mjs"`) |
 | 슬래시 명령 | `/herdr-orchestra:orchestrate`, `:status`, `:cleanup` |
 | OpenCode 플러그인 | OpenCode 상태를 hc에 보고 (`opencode-plugin/orch-status.js`) |
 
 스킬은 Claude Code(플러그인), Codex(`~/.codex/skills`), OpenCode(`~/.config/opencode/skills`)에 모두 설치되어, **어떤 에이전트든 오케스트레이터가 될 수 있습니다.**
 
 ## orch CLI
+
+> 설치 스크립트는 `orch`를 PATH에 추가하지 않습니다. 아래 예시에서 `orch`는 `node "$HOME/.herdr-orchestra/bin/orch.mjs"`를 뜻합니다. `orch` 별칭을 만들어도 됩니다.
 
 ```sh
 orch doctor                                                    # 환경 점검
@@ -151,8 +153,6 @@ orch wait any                                                  # 보고 대기
 orch merge docs --check "npm test"                             # 병합 + 검증
 orch cleanup --all
 ```
-
-> `orch`는 PATH에 추가되지 않습니다. `node ~/.herdr-orchestra/bin/orch.mjs <명령>`으로 실행하거나 별칭을 만들어 쓰세요.
 
 <details>
 <summary><b>전체 명령</b></summary>
@@ -200,7 +200,7 @@ orch cleanup --all
 | `medium` | 기능 하나, 테스트 작성, 일반 버그 | sonnet | effort medium | 설정 필요 |
 | `large` | 설계, 여러 모듈, 까다로운 디버깅, 리뷰 | opus | effort high | 설정 필요 |
 
-`~/.herdr-orchestra/config.json`(사용자) 또는 저장소의 `orch.config.json`(우선)에서 바꿉니다.
+`"$HOME/.herdr-orchestra/config.json"`(사용자) 또는 저장소의 `orch.config.json`(우선)에서 바꿉니다.
 
 ```json
 {
