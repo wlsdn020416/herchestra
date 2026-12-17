@@ -1,0 +1,8 @@
+---
+description: Stop all orch workers and remove their clean worktrees (branches are kept)
+argument-hint: (no arguments)
+---
+
+1. Run `node ~/.herdr-orchestra/bin/orch.mjs status` and show the workers to the user.
+2. Ask for confirmation before running `node ~/.herdr-orchestra/bin/orch.mjs cleanup --all`. It stops the workers, removes worktrees without uncommitted changes, and closes the orch tab. If the user says no, stop.
+3. After it runs, report what was removed and which `orch/<name>` branches remain (`git branch --list "orch/*"`). Mention any worktree kept because of uncommitted changes. Do not use `--force` or delete branches unless the user asks.
