@@ -194,5 +194,5 @@ sh tests/install.test.sh
 claude plugin validate .     # Claude Code가 설치된 경우
 ```
 
-`node scripts/verify.mjs`: 위 검사를 한 번에 돌리고 증거를 남깁니다.
+`node scripts/verify.mjs`: 위 검사를 한 번에 돌리고 증거를 남깁니다. `--body <파일>`을 붙이면 실패한 검사가 없을 때(skipped 포함) PR 본문의 `## 검증` 또는 `## 검증 증거` 안에서 증거 JSON 경로와 요약(총 소요 시간 포함)을 채우고 템플릿의 HEAD SHA, mergeBase, patchHash, OS / Node 버전을 갱신합니다.
 CI(`.github/workflows/ci.yml`)는 PR마다 ubuntu와 windows, Node 18, 20, 24에서 `node --check`와 `node --test`를 돌립니다. `sh tests/install.test.sh`와 shellcheck는 ubuntu에서만 돌립니다. `claude plugin validate .`는 CI가 돌리지 않으므로 로컬에서 확인합니다.

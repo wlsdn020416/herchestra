@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -60,10 +60,91 @@ function summary({ head, base, mergeBase, checks }) {
     `- node --check (${syntax.length} files): ${failed.length ? 'fail ' + failed.join(', ') : 'pass'}`,
     ...checks.filter(c => c.name !== 'syntax').map(c =>
       `- ${c.argv.join(' ')}: ${c.status}${c.skipReason ? ' (' + c.skipReason + ')' : ''}`),
+    `Total: ${checks.reduce((ms, check) => ms + check.durationMs, 0) / 1000}s`,
   ].join('\n') + '\n';
 }
 
-export function verify({ cwd = process.cwd(), base = 'main', out = '.orchestra/verify',
+function updateBody(file, evidence, markdown, jsonPath) {
+  const { head, mergeBase, patchHash, os, node, checks } = evidence;
+  const body = readFileSync(file, 'utf8');
+  const eol = body.match(/\r?\n/)?.[0] ?? '\n';
+  const lines = body.split(/\r?\n/);
+  const fields = new Map([
+    ['증거 JSON 경로', jsonPath],
+    ['검증 요약', ['pass', 'fail', 'skipped'].map(status =>
+      `${status} ${checks.filter(c => c.status === status).length}`).join(', ')],
+    ['검증한 HEAD SHA', head],
+    ['mergeBase', mergeBase],
+    ['patchHash', patchHash],
+    ['OS / Node 버전', `${os} / ${node}`],
+  ]);
+  const summaryLines = markdown.trimEnd().split('\n');
+  let heading = -1;
+  let block;
+  let hasPath = false;
+  let lastField = -1;
+  let end = lines.length;
+  for (let i = 0; i < lines.length; i++) {
+    const fence = lines[i].match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+    if (fence) {
+      const close = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}\\s*$`);
+      const start = i + 1;
+      while (++i < lines.length && !close.test(lines[i])) {}
+      if (i === lines.length) throw new Error('Unclosed code fence in PR body.');
+      if (heading >= 0 && !block) block = { start, length: i - start };
+      continue;
+    }
+    if (heading < 0) {
+      if (/^ {0,3}##[ \t]+검증(?: 증거)?(?:[ \t]+#+)?\s*$/.test(lines[i])) heading = i;
+      continue;
+    }
+    if (/^ {0,3}#{1,2}(?:\s|$)/.test(lines[i])) {
+      end = i;
+      break;
+    }
+    const label = lines[i].match(/^- ([^:]+):/)?.[1];
+    if (fields.has(label)) {
+      lines[i] = `- ${label}: ${fields.get(label)}`;
+      fields.delete(label);
+      lastField = i;
+    } else {
+      lines[i] = lines[i].replace(/(?<![\w.])\.orchestra\/verify\/[\da-f]{40}\.json\b/gi, () => {
+        hasPath = true;
+        return jsonPath;
+      });
+    }
+  }
+  while (end && !lines[end - 1].trim()) end--;
+  const attribution = /^(?:🤖\s*)?Generated (?:with|by)\s/i.test(lines[end - 1]?.trim());
+  if (attribution) end--;
+  if (heading < 0) {
+    const gap = end && lines[end - 1].trim() ? [''] : [];
+    lines.splice(end, 0, ...gap, '## 검증 증거', '', ...(attribution ? [''] : []));
+    end += gap.length + 2;
+  }
+  const missing = [];
+  if (heading >= 0 && !/검증 증거/.test(lines[heading])) {
+    for (const [label, value] of fields) missing.push(`- ${label}: ${value}`);
+  } else if (!hasPath && fields.has('증거 JSON 경로')) {
+    missing.push(`- 증거 JSON 경로: ${jsonPath}`);
+  }
+  const at = lastField >= 0 ? lastField + 1 : block ? block.start - 1 : end;
+  if (!block) missing.push('', '```', ...summaryLines, '```');
+  // Apply edits from the bottom up so field positions survive a resized block.
+  if (block && at > block.start) lines.splice(at, 0, ...missing);
+  if (block) lines.splice(block.start, block.length, ...summaryLines);
+  if (!block || at <= block.start) lines.splice(at, 0, ...missing);
+
+  const temp = path.join(path.dirname(file), `.verify-${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temp, lines.join(eol), { flag: 'wx', mode: statSync(file).mode });
+    renameSync(temp, file);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+export function verify({ cwd = process.cwd(), base = 'main', out = '.orchestra/verify', body,
   os = process.platform, exec = (argv, dir) => execute(argv, dir, os) } = {}) {
   const git = (...args) => execFileSync('git', args, { cwd, maxBuffer: Infinity, windowsHide: true, stdio: 'pipe' });
   const dir = path.resolve(cwd, out);
@@ -87,7 +168,22 @@ export function verify({ cwd = process.cwd(), base = 'main', out = '.orchestra/v
   const versions = new Map();
   const logs = new Map();
 
-  const results = checks(git, os).map(({ name, argv, skip, optional }, i) => {
+  const plan = checks(git, os);
+  const logName = (i, name) => `${head}/${i + 1}-${name}.log`;
+  const bodyFile = body && realpathSync(path.resolve(cwd, body));
+  if (bodyFile) {
+    const source = statSync(bodyFile, { bigint: true });
+    if (!source.isFile()) throw new Error('PR body must be a file.');
+    const outputs = [head + '.json', head + '.md', ...plan.map(({ name }, i) => logName(i, name))];
+    for (const output of outputs) {
+      const target = statSync(path.join(dir, output), { bigint: true, throwIfNoEntry: false });
+      if (target && target.dev === source.dev && target.ino === source.ino) {
+        throw new Error('PR body cannot also be a verification output.');
+      }
+    }
+  }
+
+  const results = plan.map(({ name, argv, skip, optional }, i) => {
     const start = performance.now();
     const result = skip ? null : exec(argv, cwd);
     const durationMs = Math.round(performance.now() - start);
@@ -103,7 +199,7 @@ export function verify({ cwd = process.cwd(), base = 'main', out = '.orchestra/v
     const log = skipReason ? `Skipped: ${skipReason}\n` :
       [result.stdout, result.stderr, result.error?.message, result.signal].filter(Boolean).join('\n');
     // Log paths are relative to the evidence files so the directory can be shared.
-    const logPath = `${head}/${i + 1}-${name}.log`;
+    const logPath = logName(i, name);
     logs.set(logPath, log);
     return { name, argv, toolVersion: versions.get(tool) ?? null, exitCode, durationMs,
       status, skipReason, logPath, logSha256: sha256(log) };
@@ -118,7 +214,9 @@ export function verify({ cwd = process.cwd(), base = 'main', out = '.orchestra/v
   for (const [file, log] of logs) writeFileSync(path.join(dir, file), log);
   writeFileSync(path.join(dir, head + '.json'), json);
   writeFileSync(path.join(dir, head + '.md'), markdown);
-  return { json, markdown, exitCode: results.some(c => c.status === 'fail') ? 1 : 0 };
+  const exitCode = results.some(c => c.status === 'fail') ? 1 : 0;
+  if (!exitCode && bodyFile) updateBody(bodyFile, evidence, markdown, path.posix.join(relative, head + '.json'));
+  return { json, markdown, exitCode };
 }
 
 if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
@@ -128,9 +226,9 @@ if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpath
     while (argv.length) {
       const flag = argv.shift();
       if (flag === '--json') args.json = true;
-      else if (['--base', '--out'].includes(flag) && argv[0] && !argv[0].startsWith('--')) {
+      else if (['--base', '--out', '--body'].includes(flag) && argv[0] && !argv[0].startsWith('--')) {
         args[flag.slice(2)] = argv.shift();
-      } else throw new Error('Usage: node scripts/verify.mjs [--base main] [--out .orchestra/verify] [--json]');
+      } else throw new Error('Usage: node scripts/verify.mjs [--base main] [--out .orchestra/verify] [--body <file>] [--json]');
     }
     const result = verify(args);
     process.stdout.write(args.json ? result.json : result.markdown);
