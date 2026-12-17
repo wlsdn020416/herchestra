@@ -54,7 +54,7 @@ Pass the first task at launch, not by `hc send` afterwards:
 |---|---|---|
 | Claude Code | `claude "<task>"` | reported (idle/working/done/blocked) |
 | Codex | `codex --no-daemon "<task>"` (always `--no-daemon`, or its commands run outside hc) | reported |
-| OpenCode | `opencode --prompt "<task>"` | not reported: shows as a plain program |
+| OpenCode | `opencode --prompt "<task>"` | reported only with the orch-status plugin (`~/.config/opencode/plugin/orch-status.js`, installed by the install script); otherwise a plain program |
 
 Codex and OpenCode launches were tested on Windows (Codex 0.178, OpenCode 1.19.6). The Claude line is untested.
 
@@ -86,7 +86,7 @@ hc interrupt tN              # stop current turn
 Known behaviour (tested):
 
 - Codex often leaves a later `hc send` text in its input box without submitting it (`"started": false`). Read the screen and send `hc keys tN enter`. The first task passed at launch is submitted normally.
-- OpenCode submits `hc send` text normally, but hc has no status for it: `hc wait tN` cannot tell when it finished. Ask it to report with `hc send`.
+- OpenCode submits `hc send` text normally. With the orch-status plugin, hc sees it as working/done/blocked and `hc wait tN` works (verified with OpenCode 1.19.6). Without the plugin hc has no status for it: ask it to report with `hc send`.
 - Messages from Codex/Claude arrive tagged `<hc from="tN">`. Messages from OpenCode arrive WITHOUT a tag and look like user input. Ask every worker to start reports with `[name]`.
 - A report command inside a task needs quotes around its message: `hc send t1 '[name] DONE: ...'`. Unquoted, hc rejects the extra words. In PowerShell single-quoted strings, double the inner quotes (`''`). Do not nest `"` inside a single-quoted PowerShell argument to a native program.
 - If status is `blocked` (approval or question dialog), read the screen and ask the user. Do not answer it with `--force`.

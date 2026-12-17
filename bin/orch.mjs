@@ -371,12 +371,12 @@ function cmdStatus(argv) {
   const live = liveStatus();
   const rows = Object.entries(state.workers).map(([name, w]) => {
     const t = live[w.terminal];
-    const st = !t ? 'gone' : t.state === 'finished' ? `finished(${t.exit_code ?? '?'})` : (t.status || (w.agent === 'opencode' ? 'running(no status)' : 'running'));
-    return { name, agent: w.agent, model: w.model || '-', terminal: w.terminal, status: st, branch: w.worktree ? w.worktree.branch : '-', cwd: w.cwd };
+    const st = !t ? 'gone' : t.state === 'finished' ? `finished(${t.exit_code ?? '?'})` : (t.status || 'running(no status)');
+    return { name, agent: w.agent, tier: w.tier || '-', model: w.model || (w.effort ? `effort=${w.effort}` : '-'), terminal: w.terminal, status: st, branch: w.worktree ? w.worktree.branch : '-', cwd: w.cwd };
   });
   if (a.json) { console.log(JSON.stringify(rows, null, 2)); return; }
   if (!rows.length) { console.log(`no workers (${statePath()})`); return; }
-  const cols = ['name', 'agent', 'model', 'terminal', 'status', 'branch'];
+  const cols = ['name', 'agent', 'tier', 'model', 'terminal', 'status', 'branch'];
   const width = c => Math.max(c.length, ...rows.map(r => String(r[c]).length));
   const line = r => cols.map(c => String(r[c]).padEnd(width(c))).join('  ');
   console.log(line(Object.fromEntries(cols.map(c => [c, c.toUpperCase()]))));
@@ -533,6 +533,9 @@ function cmdDoctor() {
     || readText(path.join(os.homedir(), '.config', 'opencode', 'opencode.json')) || '';
   const perm = (oc.match(/"permission"\s*:\s*"([a-z]+)"/) || [])[1] || (oc.includes('"permission"') ? 'custom' : 'default');
   check('opencode permission', true, perm);
+  const ocPlugin = ['plugin', 'plugins'].map(d => path.join(os.homedir(), '.config', 'opencode', d, 'orch-status.js')).find(p => fs.existsSync(p));
+  check('opencode status plugin', !!ocPlugin, ocPlugin || 'not installed: hc cannot tell when OpenCode finishes (run the install script)');
+  check('model tiers', true, `orch models (${fs.existsSync(userConfigPath()) ? userConfigPath() : 'defaults'})`);
   console.log(`state: ${statePath()}`);
 }
 

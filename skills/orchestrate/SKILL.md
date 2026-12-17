@@ -86,7 +86,7 @@ orch spawn codex landing-ui --worktree --tier small "Restyle web/landing.html an
 
 - One `orch wait any` per tool call; never loop or sleep in a call. It returns on the next child's news or a message to you: end the tool call so the message reaches you, handle it, then wait again.
 - Reports look like `[name] DONE: ...` or `[name] STUCK: ...`. OpenCode reports arrive without a `<hc from=...>` tag.
-- `orch wait all` cannot see OpenCode finish (hc has no status for it): count DONE reports instead.
+- `orch wait all` sees OpenCode finish only when the orch-status plugin is installed (`orch doctor` checks it). Without it, count DONE reports instead.
 - Timeouts are check-ins. Before resending anything, `orch read <name>`.
 - A worker that is `blocked` or shows a dialog: read its screen and ask the user before answering.
 

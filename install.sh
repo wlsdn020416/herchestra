@@ -39,6 +39,12 @@ backup() { if [ -f "$1" ]; then cp "$1" "$1.bak-$STAMP"; note "backup: $1.bak-$S
 step 'Codex skills';    copy_skills "$TARGET_HOME/.codex/skills"
 step 'OpenCode skills'; copy_skills "$TARGET_HOME/.config/opencode/skills"
 
+# 1a. OpenCode status plugin: lets hc see OpenCode as working/done/blocked (only active inside hc)
+step 'OpenCode status plugin'
+mkdir -p "$TARGET_HOME/.config/opencode/plugin"
+cp "$REPO/opencode-plugin/orch-status.js" "$TARGET_HOME/.config/opencode/plugin/"
+note "orch-status.js -> $TARGET_HOME/.config/opencode/plugin"
+
 # 1b. orch helper (no PATH change: skills call it by full path)
 step 'orch helper'
 ORCH_BIN="$TARGET_HOME/.herdr-orchestra/bin"

@@ -45,6 +45,13 @@ Copy-Skills (Join-Path $TargetHome '.codex\skills')
 Write-Step 'OpenCode skills'
 Copy-Skills (Join-Path $TargetHome '.config\opencode\skills')
 
+# 1a. OpenCode status plugin: lets hc see OpenCode as working/done/blocked (only active inside hc)
+Write-Step 'OpenCode status plugin'
+$ocPlugin = Join-Path $TargetHome '.config\opencode\plugin'
+New-Item -ItemType Directory -Force $ocPlugin | Out-Null
+Copy-Item (Join-Path $repo 'opencode-plugin\orch-status.js') $ocPlugin -Force
+Write-Note "orch-status.js -> $ocPlugin"
+
 # 1b. orch helper (no PATH change: skills call it by full path)
 Write-Step 'orch helper'
 $orchBin = Join-Path $TargetHome '.herdr-orchestra\bin'
