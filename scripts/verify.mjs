@@ -23,14 +23,24 @@ const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
 export function execute([tool, ...args], cwd, os = process.platform, spawn = spawnSync) {
   const options = { cwd, windowsHide: true, encoding: 'utf8', maxBuffer: Infinity };
-  const result = spawn(tool === 'node' ? process.execPath : tool, args, options);
-  // Windows npm shims need cmd.exe. Only fixed commands, never file or CLI inputs, use it.
-  if (os === 'win32' && result.error?.code === 'ENOENT' &&
-      (tool === 'claude' || tool === 'shellcheck') &&
-      spawn('where.exe', ['/q', tool + '.cmd'], options).status === 0) {
-    return spawn('cmd.exe', ['/d', '/c', tool + '.cmd', ...args], options);
+  // Resolve Windows tools before launching them so a local executable cannot shadow PATH.
+  if (os === 'win32' && (tool === 'claude' || tool === 'shellcheck')) {
+    const win = path.win32;
+    const system = win.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+    const found = spawn(win.join(system, 'where.exe'), [tool], options);
+    if (found.error) return found;
+    const excluded = [cwd, process.cwd(), fileURLToPath(new URL('../', import.meta.url))];
+    const program = found.status === 0 && found.stdout.split(/\r?\n/).find(file =>
+      win.isAbsolute(file) && !excluded.some(dir => win.relative(dir, win.dirname(file)) === ''));
+    if (!program) return { status: null, error: { code: 'ENOENT' } };
+    if (/\.(cmd|bat)$/i.test(program)) {
+      // /s strips the outer quotes. Keep the shim path quoted inside the command.
+      return spawn(win.join(system, 'cmd.exe'), ['/d', '/s', '/c', `""${program}" ${args.join(' ')}"`],
+        { ...options, windowsVerbatimArguments: true });
+    }
+    return spawn(program, args, options);
   }
-  return result;
+  return spawn(tool === 'node' ? process.execPath : tool, args, options);
 }
 
 function versionOf(tool, exec, cwd) {
@@ -55,7 +65,7 @@ function summary({ head, base, mergeBase, checks }) {
 
 export function verify({ cwd = process.cwd(), base = 'main', out = '.orchestra/verify',
   os = process.platform, exec = (argv, dir) => execute(argv, dir, os) } = {}) {
-  const git = (...args) => execFileSync('git', args, { cwd, maxBuffer: Infinity, windowsHide: true });
+  const git = (...args) => execFileSync('git', args, { cwd, maxBuffer: Infinity, windowsHide: true, stdio: 'pipe' });
   const dir = path.resolve(cwd, out);
   const relative = path.relative(cwd, dir).split(path.sep).join('/');
   const outputPrefix = '?? ' + relative + '/';
@@ -73,7 +83,7 @@ export function verify({ cwd = process.cwd(), base = 'main', out = '.orchestra/v
   const mergeBase = git('merge-base', '--', base, head).toString().trim();
   const patchHash = sha256(git('-c', 'core.quotePath=true', 'diff', '--no-ext-diff', '--no-textconv',
     '--no-color', '--full-index', '--unified=3', '--diff-algorithm=myers', '--no-renames',
-    `${mergeBase}..${head}`));
+    '--src-prefix=a/', '--dst-prefix=b/', `${mergeBase}..${head}`));
   const versions = new Map();
   const logs = new Map();
 
@@ -127,6 +137,8 @@ if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpath
     process.exitCode = result.exitCode;
   } catch (error) {
     console.error('verify: ' + error.message);
+    const stderr = error.stderr?.toString().trimEnd();
+    if (stderr && !error.message.trimEnd().endsWith(stderr)) console.error(stderr);
     process.exitCode = 1;
   }
 }
