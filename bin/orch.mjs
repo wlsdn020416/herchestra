@@ -345,7 +345,7 @@ const shellRules = cmds => cmds.flatMap(c => [`Bash(${c}:*)`, `PowerShell(${c}:*
 const CLAUDE_REPORT = shellRules(['hc send']);
 const CLAUDE_READONLY = ['Read', 'Grep', 'Glob',
   ...shellRules(['git log', 'git diff', 'git show', 'git status', 'git ls-files']),
-  'Write(.orchestra/**)', 'Edit(.orchestra/**)'];
+  'Edit(.orchestra/**)'];
 
 // A sub-orchestrator runs orch, git, tests and merges unattended: it gets the tools a
 // full-access Codex or OpenCode worker has.
@@ -453,7 +453,7 @@ function cmdSpawn(argv) {
   // reserve the name under the state lock (parallel spawns)
   const taken = updateState(s => {
     if (s.workers[name]) return true;
-    s.workers[name] = { agent, reserved: true, started: new Date().toISOString() };
+    s.workers[name] = { agent, owner: orchestrator, reserved: true, started: new Date().toISOString() };
     return false;
   });
   if (taken) die(`worker ${name} already exists; pick another name or run orch cleanup ${name}`);
@@ -532,6 +532,7 @@ function cmdSpawn(argv) {
   if (!raw.ok || !res || !res.address) fail(`hc run failed; nothing was started: ${raw.err || raw.out}`);
 
   const record = {
+    owner: orchestrator,
     agent, role, model, tier: a.tier || null, effort, readonly: !!a.readonly, terminal: res.address, cwd,
     worktree: wt, tab: place ? place.tab : null, started: new Date().toISOString(),
   };
@@ -551,14 +552,18 @@ function liveStatus(strict = false) {
   return map;
 }
 
+function inScope(w, any) {
+  return any || !w.owner || w.owner === me();
+}
+
 function cmdStatus(argv) {
-  const a = parseArgs(argv, { flags: ['json'] });
+  const a = parseArgs(argv, { flags: ['json', 'any'] });
   const state = loadState();
   const live = liveStatus();
-  const rows = Object.entries(state.workers).map(([name, w]) => {
+  const rows = Object.entries(state.workers).filter(([, w]) => inScope(w, a.any)).map(([name, w]) => {
     const t = live[w.terminal];
     const st = !t ? 'gone' : t.state === 'finished' ? `finished(${t.exit_code ?? '?'})` : (t.status || 'running(no status)');
-    return { name, agent: w.role === 'orchestrator' ? `${w.agent} (orch)` : w.agent, role: w.role || 'worker', tier: w.tier || '-', model: w.model || (w.effort ? `effort=${w.effort}` : '-'), terminal: w.terminal, status: st, branch: w.worktree ? w.worktree.branch : '-', cwd: w.cwd };
+    return { name, owner: w.owner ?? null, agent: w.role === 'orchestrator' ? `${w.agent} (orch)` : w.agent, role: w.role || 'worker', tier: w.tier || '-', model: w.model || (w.effort ? `effort=${w.effort}` : '-'), terminal: w.terminal, status: st, branch: w.worktree ? w.worktree.branch : '-', cwd: w.cwd };
   });
   if (a.json) { console.log(JSON.stringify(rows, null, 2)); return; }
   if (!rows.length) { console.log(`no workers (${statePath()})`); return; }
@@ -574,13 +579,30 @@ function cmdSend(argv) {
   if (!name || !rest.length) die('usage: orch send <name> <text...>');
   const state = loadState();
   const w = worker(state, name);
-  const res = runJson('hc', ['send', '--json', w.terminal, rest.join(' ')], { allowFail: true });
+  const text = rest.join(' ');
+  const res = runJson('hc', ['send', '--json', w.terminal, text], { allowFail: true });
   if (!res) die(`hc send to ${w.terminal} failed`);
-  // Codex often leaves later messages in its input box: press Enter once
   if (w.agent === 'codex' && res.started === false) {
     sleep(1500);
-    run('hc', ['keys', w.terminal, 'enter'], { allowFail: true });
-    res.enter_sent = true;
+    const terminal = runJson('hc', ['get', w.terminal], { allowFail: true });
+    res.enter_sent = false;
+    if (!terminal) res.reason = 'cannot check worker status';
+    else if ((terminal.status?.state ?? terminal.status) === 'blocked') res.reason = 'worker is blocked';
+    else {
+      const screen = run('hc', ['read', w.terminal, '--lines', '12'], { allowFail: true });
+      const normalize = s => s.trim().replace(/\s+/g, ' ');
+      const prefix = normalize(text).slice(0, 30);
+      if (!screen.ok) res.reason = 'cannot read worker screen';
+      else if (!prefix || !normalize(screen.out).includes(prefix)) res.reason = 'message not visible';
+      else {
+        res.enter_sent = run('hc', ['keys', w.terminal, 'enter'], { allowFail: true }).ok;
+        res.reason = res.enter_sent ? 'message visible on screen' : 'failed to send Enter';
+      }
+    }
+    if (!res.enter_sent) {
+      res.delivered = 'uncertain';
+      res.hint = `orch read ${name}`;
+    }
   }
   console.log(JSON.stringify(res));
 }
@@ -601,13 +623,20 @@ function cmdWait(argv) {
 }
 
 function cmdCleanup(argv) {
-  const a = parseArgs(argv, { flags: ['all', 'force', 'keep-worktree'] });
+  const a = parseArgs(argv, { flags: ['all', 'any', 'force', 'keep-worktree'] });
   const state = loadState();
-  const names = a.all ? Object.keys(state.workers) : a._;
-  if (!names.length) die('usage: orch cleanup <name...> | --all [--force] [--keep-worktree]');
+  const names = a.all ? Object.keys(state.workers).filter(n => inScope(state.workers[n], a.any)) : a._;
+  if (a.all && !names.length) return;
+  if (!names.length) die('usage: orch cleanup <name...> | --all [--any] [--force] [--keep-worktree]');
   const unknown = names.filter(n => !state.workers[n]);
   if (unknown.length) die(`no worker named ${unknown.join(', ')} in ${statePath()}; nothing was changed`);
   const live = liveStatus(true);
+  for (const name of names) {
+    const w = state.workers[name];
+    if (!inScope(w, a.any) && live[w.owner]?.state === 'live') {
+      die(`worker ${name} is owned by live terminal ${w.owner}; use --any to override`);
+    }
+  }
   const removed = [];
   for (const name of names) {
     const w = state.workers[name];
@@ -619,7 +648,7 @@ function cmdCleanup(argv) {
     const subState = w.role === 'orchestrator' && w.worktree
       ? readJsonFile(path.join(w.worktree.path, '.orchestra', 'state.json')) : null;
     if (subState && Object.keys(subState.workers || {}).length) {
-      const sub = spawnSync(process.execPath, [path.resolve(process.argv[1]), 'cleanup', '--all', ...(a.force ? ['--force'] : [])],
+      const sub = spawnSync(process.execPath, [path.resolve(process.argv[1]), 'cleanup', '--all', '--any', ...(a.force ? ['--force'] : [])],
         { cwd: w.worktree.path, encoding: 'utf8', windowsHide: true });
       const lines = `${sub.stdout || ''}${sub.stderr || ''}`.trim();
       if (lines) console.log(lines.split(/\r?\n/).map(s => `  ${name}/${s}`).join('\n'));
@@ -769,7 +798,7 @@ usage:
       --task-file <f>    read the task from a file
       --agent-arg <a>    extra argument for the agent (repeatable)
       --no-footer        do not append the report protocol
-  orch status [--json]            workers and their hc status
+  orch status [--json] [--any]    this terminal's workers and legacy workers (--any shows all)
   orch send <name> <text...>      message a worker (presses Enter again for Codex if needed)
   orch read <name> [--lines N]    screen and history of a worker
   orch wait [any|all] [--timeout S]
@@ -777,7 +806,9 @@ usage:
   orch diff <name> [--full]       commits and changes on a worker's branch
   orch merge <name> [--check "<cmd>"]
                                   merge a worker's branch (--no-ff), abort on conflict, run a check
-  orch cleanup <name...>|--all [--force] [--keep-worktree]
+  orch cleanup <name...>|--all [--any] [--force] [--keep-worktree]
+                                  --all covers this terminal and legacy workers
+                                  --any includes workers owned by other terminals
                                   stop workers, remove clean worktrees, close the orch tab
   orch models                     model per agent and tier, and where to configure them
   orch doctor                     check hc, herdr-app, agents and approval settings

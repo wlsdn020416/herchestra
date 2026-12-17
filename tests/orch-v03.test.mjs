@@ -31,6 +31,14 @@ if (name === 'hc' || name === 'herdr-app') {
   // Node resolves its script argument before the Windows preload runs.
   if (windows) args[0] = path.relative(process.cwd(), args[0]);
   fs.writeFileSync(path.join(process.env.ORCH_TEST_LOG_DIR, name + '-argv.json'), JSON.stringify(args));
+  if (name === 'hc' && process.env.ORCH_TEST_REPLIES) {
+    fs.appendFileSync(path.join(process.env.ORCH_TEST_LOG_DIR, 'calls'), JSON.stringify(args) + '\n');
+    const scripted = JSON.parse(process.env.ORCH_TEST_REPLIES)[args[0]];
+    if (scripted !== undefined) {
+      fs.writeSync(1, typeof scripted === 'string' ? scripted : JSON.stringify(scripted));
+      process.exit(0);
+    }
+  }
   const reply = name === 'herdr-app' ? { spaces: [] }
     : args[0] === 'ls' ? { terminals: [] } : { address: 't-worker' };
   fs.writeSync(1, JSON.stringify(reply));
@@ -181,10 +189,11 @@ test('Claude --readonly spawn pre-approves read-only tools and .orchestra writes
   assert.equal(argv[0], 'claude');
   assert.equal(argv[1], '--allowedTools');
   const tools = argv[2].split(',');
-  for (const tool of ['Bash(hc send:*)', 'PowerShell(hc send:*)', 'Read', 'Grep', 'Bash(git diff:*)', 'PowerShell(git diff:*)', 'Write(.orchestra/**)']) {
+  for (const tool of ['Bash(hc send:*)', 'PowerShell(hc send:*)', 'Read', 'Grep', 'Bash(git diff:*)', 'PowerShell(git diff:*)', 'Edit(.orchestra/**)']) {
     assert.ok(tools.includes(tool), `missing ${tool}`);
   }
-  assert.ok(!tools.some(tool => tool === 'Write' || tool === 'Bash'), 'no unrestricted Write or Bash');
+  assert.ok(!tools.includes('Write(.orchestra/**)'));
+  assert.ok(!tools.some(tool => ['Write', 'Edit', 'Bash'].includes(tool)));
 });
 
 test('a config file with a UTF-8 BOM still parses', (t) => {
@@ -302,6 +311,7 @@ function orchestratorFixture(t) {
 test('--orchestrator spawns a sub-orchestrator in its own worktree with orchestration tools', (t) => {
   const { sub, spawned, args } = orchestratorFixture(t);
   assert.equal(spawned.role, 'orchestrator');
+  assert.equal(spawned.owner, 't-test');
   assert.equal(spawned.worktree.branch, 'orch/lead');
   assert.equal(gitOutput(sub, 'branch', '--show-current'), 'orch/lead');
   const parent = JSON.parse(readFileSync(path.join(sub.cwd, '.orchestra', 'parent.json'), 'utf8'));
@@ -327,6 +337,7 @@ test('a sub-orchestrator cannot start another sub-orchestrator, and its workers 
 
 test('status marks sub-orchestrators and cleanup removes their workers first', (t) => {
   const { main, sub } = orchestratorFixture(t);
+  sub.env = { ...main.env, HC_TERMINAL_ID: 't-worker' };
   succeed(run([cli, 'spawn', 'opencode', 'w2', '--worktree', '--hidden', 'task'], sub));
   assert.match(succeed(run([cli, 'status'], main)), /claude \(orch\)/);
   const out = succeed(run([cli, 'cleanup', 'lead'], main));
@@ -335,3 +346,59 @@ test('status marks sub-orchestrators and cleanup removes their workers first', (
   assert.equal(existsSync(path.join(sub.root, 'repo-wt-lead-wt-w2')), false);
   assert.equal(existsSync(sub.cwd), false);
 });
+
+function scriptedFixture(t, workers, replies) {
+  const fx = fixture(t);
+  const dir = path.join(fx.cwd, '.orchestra');
+  mkdirSync(dir);
+  writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ workers }));
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify(replies);
+  fx.calls = () => readFileSync(path.join(fx.root, 'calls'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  return fx;
+}
+
+test('status and cleanup respect ownership, legacy records and --any', (t) => {
+  const fx = scriptedFixture(t, {
+    mine: { owner: 't-test', terminal: 't1', agent: 'claude' },
+    other: { owner: 't-other', terminal: 't2', agent: 'codex' },
+    legacy: { terminal: 't3', agent: 'opencode' },
+  }, { ls: { terminals: ['t-other', 't1', 't2', 't3'].map(address => ({ address, state: 'live' })) } });
+  const status = (...flags) => JSON.parse(succeed(run([cli, 'status', '--json', ...flags], fx)))
+    .map(({ name, owner }) => [name, owner]);
+  assert.deepEqual(status(), [['mine', 't-test'], ['legacy', null]]);
+  assert.deepEqual(status('--any'), [['mine', 't-test'], ['other', 't-other'], ['legacy', null]]);
+  const refused = run([cli, 'cleanup', 'mine', 'other'], fx);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /other.*t-other.*--any/);
+  assert.ok(fx.calls().every(([cmd]) => cmd === 'ls'));
+  succeed(run([cli, 'cleanup', '--all'], fx));
+  assert.deepEqual(status('--any'), [['other', 't-other']]);
+  assert.ok(!fx.calls().some(args => args.includes('t2')));
+  succeed(run([cli, 'cleanup', '--all', '--any'], fx));
+  assert.deepEqual(status('--any'), []);
+  assert.deepEqual(fx.calls().filter(([cmd]) => cmd === 'kill').map(args => args[1]), ['t1', 't3', 't2']);
+});
+
+for (const [scenario, status, screen, enter] of [
+  ['blocked', { state: 'blocked' }, 'Please review the latest commit', false],
+  ['visible', 'idle', '> Please review\nthe latest commi', true],
+  ['absent', 'working', 'Please review the latest', false],
+]) {
+  test(`Codex send with started:false and message ${scenario}`, (t) => {
+    const fx = scriptedFixture(t, { w: { agent: 'codex', terminal: 't2' } },
+      { send: { started: false }, get: { status }, read: screen });
+    const message = 'Please   review the latest commit and run tests';
+    const result = JSON.parse(succeed(run([cli, 'send', 'w', message], fx)));
+    const expected = [['send', '--json', 't2', message], ['get', 't2']];
+    if (scenario !== 'blocked') expected.push(['read', 't2', '--lines', '12']);
+    if (enter) expected.push(['keys', 't2', 'enter']);
+    assert.deepEqual(fx.calls(), expected);
+    assert.equal(result.enter_sent, enter);
+    assert.ok(result.reason);
+    if (!enter) {
+      assert.equal(result.delivered, 'uncertain');
+      assert.equal(result.hint, 'orch read w');
+      if (scenario === 'blocked') assert.equal(result.reason, 'worker is blocked');
+    }
+  });
+}
