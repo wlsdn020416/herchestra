@@ -85,3 +85,39 @@ export function me() {
 }
 
 export function readText(p) { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } }
+
+export function resolveProgram(name) {
+  if (process.platform !== 'win32') return { prefix: [name], batch: false };
+  const found = findOnPath(name);
+  if (!found || !/\.(cmd|bat)$/i.test(found)) return { prefix: [name], batch: false };
+  try {
+    const dir = path.dirname(found);
+    const text = fs.readFileSync(found, 'utf8');
+    const abs = p => path.normalize(p.replace(/%~?dp0%?\\?/i, dir + path.sep));
+    const quoted = [...text.matchAll(/"(%~?dp0%?[^"]*?)"/gi)].map(m => m[1]);
+    // a native executable; skip node.exe, which npm shims reference as the interpreter
+    for (const q of quoted) {
+      if (/\.exe$/i.test(q) && path.basename(abs(q)).toLowerCase() !== 'node.exe' && fs.existsSync(abs(q))) {
+        return { prefix: [abs(q)], batch: false };
+      }
+    }
+    // a node script shim: run node with the script directly
+    for (const q of quoted) {
+      if (/\.[cm]?js$/i.test(q) && fs.existsSync(abs(q))) {
+        const localNode = path.join(dir, 'node.exe');
+        return { prefix: [fs.existsSync(localNode) ? localNode : process.execPath, abs(q)], batch: false };
+      }
+    }
+    // an extensionless script with a node shebang (some npm packages ship their bin like this)
+    for (const q of quoted) {
+      const f = abs(q);
+      if (/\.[a-z0-9]+$/i.test(path.basename(f)) || !fs.existsSync(f) || !fs.statSync(f).isFile()) continue;
+      const head = fs.readFileSync(f, 'utf8').slice(0, 200).split(/\r?\n/)[0];
+      if (/^#!.*\bnode\b/.test(head)) {
+        const localNode = path.join(dir, 'node.exe');
+        return { prefix: [fs.existsSync(localNode) ? localNode : process.execPath, f], batch: false };
+      }
+    }
+  } catch { /* fall through */ }
+  return { prefix: [name], batch: true };
+}
