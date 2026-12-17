@@ -206,7 +206,11 @@ test('Claude --readonly limits built-ins and only permits report edits', (t) => 
   assert.equal(argv[0], 'claude');
   assert.equal(argv[argv.indexOf('--tools') + 1], 'Read,Grep,Glob,Edit,Write,Bash,PowerShell');
   assert.equal(argv[argv.indexOf('--permission-mode') + 1], 'default');
-  assert.equal(argv[argv.indexOf('--allowedTools') + 2], '--permission-mode');
+  assert.equal(argv[argv.indexOf('--allowedTools') + 2], '--disallowedTools');
+  // git diff/log/show --output would write anywhere despite the git inspection rules
+  assert.deepEqual(argv[argv.indexOf('--disallowedTools') + 1].split(','),
+    ['Bash(git * --output*)', 'PowerShell(git * --output*)', 'Bash(git *--output=*)', 'PowerShell(git *--output=*)']);
+  assert.equal(argv[argv.indexOf('--disallowedTools') + 2], '--permission-mode');
   const tools = argv[argv.indexOf('--allowedTools') + 1].split(',');
   for (const tool of ['Bash(hc send:*)', 'PowerShell(hc send:*)', 'Read', 'Grep', 'Glob', 'Bash(git diff:*)', 'PowerShell(git diff:*)']) {
     assert.ok(tools.includes(tool), `missing ${tool}`);
@@ -444,10 +448,15 @@ function launchFixture(t, failure, replies = {}) {
   gitOutput(fx, 'init', '-b', 'main');
   commit(fx, 'base', '--allow-empty');
   fx.env.ORCH_TEST_LAUNCH = failure;
+  const wt = path.join(fx.root, 'repo-wt-demo');
+  // a terminal this launch started has this orchestrator as parent and the worktree as cwd
+  if (Array.isArray(replies.ls?.terminals)) {
+    replies = { ...replies, ls: { terminals: replies.ls.terminals.map(x => x.name === 'demo'
+      ? { parent: 't-test', cwd: wt, ...x } : x) } };
+  }
   fx.env.ORCH_TEST_REPLIES = JSON.stringify(replies);
   const result = run([cli, 'spawn', 'opencode', 'demo', '--hidden', '--worktree', 'task'], fx);
   const record = JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo;
-  const wt = path.join(fx.root, 'repo-wt-demo');
   return { fx, result, record, wt };
 }
 
@@ -470,6 +479,18 @@ for (const state of ['live', 'finished']) {
     assert.deepEqual(JSON.parse(readFileSync(fx.hcLog)), ['ls', '--json', '--all']);
   });
 }
+
+test('a same-named terminal from another stream is not adopted after a failed launch', t => {
+  for (const other of [{ parent: 't-sub' }, { cwd: path.join(path.sep, 'elsewhere') }]) {
+    const ls = { terminals: [{ name: 'demo', address: 't9', state: 'live', ...other }] };
+    const { result, record, wt } = launchFixture(t, 'started', { ls });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /not started by this launch/);
+    assert.equal(record.status, 'launch-unknown');
+    assert.equal(record.terminal, null);
+    assert.ok(existsSync(wt));
+  }
+});
 
 test('stdout makes even a not-started error ambiguous', t => {
   const { result } = launchFixture(t, 'conflict', { ls: { terminals: [{ name: 'demo', address: 't2', state: 'live' }] } });
@@ -653,7 +674,7 @@ test('concurrent reports for the same name get separate, numerically ordered att
   writeFileSync(path.join(dir, 'job-9.md'), 'name: job\noutcome: DONE\n');
   writeFileSync(path.join(dir, 'job-other-40.md'), 'unrelated');
   const files = await Promise.all(['first', 'second'].map(async (summary, i) => {
-    const env = { ...fx.env, ORCH_TEST_LOG_DIR: i ? fx.home : fx.root };
+    const env = { ...fx.env, HC_TERMINAL_ID: 't-worker', ORCH_TEST_LOG_DIR: i ? fx.home : fx.root };
     const { stdout } = await promisify(execFile)(process.execPath,
       [cli, 'report', 'job', 'DONE', summary, '--to', 't1'], { cwd: fx.cwd, env, windowsHide: true });
     const file = stdout.trim();
@@ -662,6 +683,22 @@ test('concurrent reports for the same name get separate, numerically ordered att
   }));
   assert.deepEqual(files.sort(), ['job-10.md', 'job-11.md']);
   assert.match(succeed(run([cli, 'status'], fx)), /DONE#11/);
+});
+
+test('status ignores a report from another terminal or from before the worker started', (t) => {
+  const started = '2026-12-17T08:00:00.000Z';
+  const fx = scriptedFixture(t, { job: { terminal: 't-worker', agent: 'claude', started } }, {});
+  const dir = path.join(fx.cwd, '.orchestra', 'reports');
+  mkdirSync(dir, { recursive: true });
+  const write = (terminal, time) => writeFileSync(path.join(dir, 'job-1.md'),
+    `name: job\noutcome: DONE\nterminal: ${terminal}\ncwd: x\nhead: -\ntime: ${time}\nsummary: s\n`);
+  const report = () => JSON.parse(succeed(run([cli, 'status', '--json'], fx)))[0].report;
+  write('t-old', '2026-12-17T09:00:00.000Z');
+  assert.equal(report(), null);
+  write('t-worker', '2026-12-17T07:00:00.000Z');
+  assert.equal(report(), null);
+  write('t-worker', '2026-12-17T09:00:00.000Z');
+  assert.equal(report().outcome, 'DONE');
 });
 
 test('report validates input before writing and preserves results if sending fails without git', (t) => {

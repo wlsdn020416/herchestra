@@ -361,6 +361,9 @@ const CLAUDE_REPORT = shellRules(['hc send', reportCommand]);
 const CLAUDE_READONLY = ['Read', 'Grep', 'Glob',
   ...shellRules(['git log', 'git diff', 'git show', 'git status', 'git ls-files'])];
 
+// git diff/log/show write anywhere with --output: deny it, deny rules win over allow rules.
+const CLAUDE_READONLY_DENY = shellRules(['git * --output', 'git *--output=']).map(r => r.replace(':*)', '*)'));
+
 function claudeReportRule(dir) {
   // Claude anchors / at the project and // at the filesystem root (//c/... on Windows).
   const absolute = dir.replace(/\\/g, '/').replace(/^([a-z]):/i, (_, drive) => '/' + drive.toLowerCase());
@@ -381,6 +384,7 @@ function agentArgv(agent, model, effort, extra, task, readOnlyReports, role = 'w
       return [...prefix, ...(model ? ['--model', model] : []),
         ...(readOnlyReports ? ['--tools', 'Read,Grep,Glob,Edit,Write,Bash,PowerShell'] : []),
         '--allowedTools', allowed.join(','),
+        ...(readOnlyReports ? ['--disallowedTools', CLAUDE_READONLY_DENY.join(',')] : []),
         // End the variadic allowlist before any extra arguments can become permissions.
         ...(readOnlyReports ? ['--permission-mode', 'default'] : []), ...extra, '--', task];
     }
@@ -495,10 +499,15 @@ function prepareSpawn(a, review) {
 }
 
 // A lost hc run reply is not proof that the terminal never started.
-function checkLaunch(name, wt) {
+function checkLaunch(name, wt, cwd) {
   const ls = runJson('hc', ['ls', '--json', '--all'], { allowFail: true });
   if (!Array.isArray(ls?.terminals)) return { unknown: 'could not list terminals' };
-  const matches = ls.terminals.filter(t => t?.name === name);
+  const named = ls.terminals.filter(t => t?.name === name);
+  // A name alone can belong to another stream's worker: also require our terminal as the
+  // parent and the planned cwd. A name-only match stays unknown, never adopted.
+  const samePath = (x, y) => !!x && !!y && path.resolve(x).toLowerCase() === path.resolve(y).toLowerCase();
+  const matches = named.filter(t => t.parent === process.env.HC_TERMINAL_ID && samePath(t.cwd, cwd));
+  if (named.length && !matches.length) return { unknown: 'a terminal with this name exists but was not started by this launch' };
   const terminal = matches.find(t => t.state === 'live') || matches.find(t => t.state === 'finished');
   if (terminal?.address) return { address: terminal.address };
   if (matches.length) return { unknown: 'could not identify the terminal' };
@@ -586,6 +595,9 @@ function spawnWorker({ a, agent, name, task, orchestrator, model, effort, cwd, p
     task += '\n' + (a.orchestrator ? orchestratorFooter(name, cwd, wt.branch, orchestrator) : footer(name, cwd, orchestrator, review));
   }
   if (readonly) task += `\n- Read-only task: write only under ${reports}. This overrides any other output location above.`;
+  if (readonly === 'enforced' && agent === 'claude') {
+    task += '\n- Search and read with the Read, Grep and Glob tools. Shell commands other than git log/diff/show/status/ls-files and the report command stop for approval.';
+  }
 
   // Codex stops at a "Trust this folder?" dialog for repositories it has not trusted yet.
   // Do not answer it for the user: warn so the orchestrator can ask.
@@ -617,7 +629,7 @@ function spawnWorker({ a, agent, name, task, orchestrator, model, effort, cwd, p
     const msg = `hc run failed: ${raw.err || raw.out || 'missing terminal address'}`;
     const notStarted = /^(?:hc: )?(?:not started|nothing was started|failed to start|could not start)(?:[.:]|$)/i;
     if (raw.code && !raw.out && notStarted.test(raw.err)) fail(msg);
-    const launch = checkLaunch(name, wt);
+    const launch = checkLaunch(name, wt, cwd);
     if (launch.unknown) fail(`${msg}. ${launch.unknown}`, record);
     if (!launch.address) {
       // Guard against writes racing the inspection. Never force-remove a possibly running worker.
@@ -702,19 +714,27 @@ function cmdReport(argv) {
   run('hc', ['send', to, `[${name}] ${outcome}: ${summary} (report: ${file})`]);
 }
 
-function latestReport(dir, name, attempt) {
+function latestReport(dir, name, attempt, w = {}) {
   if (!attempt) return null;
   const file = path.join(dir, `${name}-${attempt}.md`);
   // Status only needs the first two lines, even for a long report.
-  const header = Buffer.alloc(128);
+  const header = Buffer.alloc(1024);
   let fd;
   try {
     fd = fs.openSync(file, 'r');
     fs.readSync(fd, header);
   } catch { return null; }
   finally { if (fd !== undefined) fs.closeSync(fd); }
-  const match = /^name: (.+)\r?\noutcome: (DONE|STUCK|QUESTION)\r?\n/.exec(header.toString());
-  return match && match[1] === name ? { path: file, outcome: match[2], attempt } : null;
+  const text = header.toString();
+  const match = /^name: (.+)\r?\noutcome: (DONE|STUCK|QUESTION)\r?\n/.exec(text);
+  if (!match || match[1] !== name) return null;
+  // Names are reused after cleanup and shared across streams: the report must come from
+  // this worker's terminal and be newer than its start.
+  const field = k => (new RegExp(`^${k}: (.*)$`, 'm').exec(text) || [])[1];
+  if (w.terminal && field('terminal') !== w.terminal) return null;
+  const time = Date.parse(field('time')), started = Date.parse(w.started);
+  if (!Number.isNaN(started) && !(time >= started)) return null;
+  return { path: file, outcome: match[2], attempt };
 }
 
 function cmdStatus(argv) {
@@ -729,7 +749,7 @@ function cmdStatus(argv) {
       reports.set(root, { dir, attempts: reportAttempts(dir) });
     }
     const { dir, attempts } = reports.get(root);
-    const report = latestReport(dir, name, attempts.get(name));
+    const report = latestReport(dir, name, attempts.get(name), w);
     const t = live[w.terminal];
     const st = !t ? 'gone' : t.state === 'finished' ? `finished(${t.exit_code ?? '?'})` : (t.status || 'running(no status)');
     return { name, owner: w.owner ?? null, agent: w.role === 'orchestrator' ? `${w.agent} (orch)` : w.agent, role: w.role || 'worker', tier: w.tier || '-', model: w.model || (w.effort ? `effort=${w.effort}` : '-'), terminal: w.terminal, status: st, branch: w.worktree ? w.worktree.branch : '-', cwd: w.cwd, report };
