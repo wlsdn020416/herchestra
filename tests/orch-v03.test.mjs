@@ -55,9 +55,14 @@ if (name === 'hc' || name === 'herdr-app') {
   if (args[0] === 'send' && process.env.ORCH_TEST_FAIL_SEND) process.exit(1);
   if (name === 'hc' && process.env.ORCH_TEST_REPLIES) {
     fs.appendFileSync(path.join(process.env.ORCH_TEST_LOG_DIR, 'calls'), JSON.stringify(args) + '\n');
-    if (args[0] === 'ls' && process.env.ORCH_TEST_REPORTS) {
+    if (args[0] === 'ls') {
       const calls = fs.readFileSync(path.join(process.env.ORCH_TEST_LOG_DIR, 'calls'), 'utf8');
-      if (calls.trim().split('\n').length === 2) {
+      const poll = calls.trim().split('\n').length;
+      if (poll === Number(process.env.ORCH_TEST_FAIL_POLL)) process.exit(1);
+      if (poll === 1 && process.env.ORCH_TEST_NEXT_STATE) {
+        fs.writeFileSync(path.join('.orchestra', 'state.json'), process.env.ORCH_TEST_NEXT_STATE);
+      }
+      if (process.env.ORCH_TEST_REPORTS && poll === Number(process.env.ORCH_TEST_REPORT_POLL || 2)) {
         for (const [file, body] of Object.entries(JSON.parse(process.env.ORCH_TEST_REPORTS))) {
           fs.writeFileSync(path.join('.orchestra', 'reports', file), body);
         }
@@ -871,6 +876,52 @@ for (const outcome of ['STUCK', 'QUESTION']) {
     assert.deepEqual(JSON.parse(r.stdout).map(row => row.outcome), [outcome, 'pending']);
   });
 }
+
+test('wait done defaults include finished and gone workers without reports', t => {
+  const fx = waitFixture(t);
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify({ ls: { terminals: [
+    { address: 't1', state: 'finished' }, { address: 't-owner', state: 'live' },
+  ] } });
+  assert.deepEqual(JSON.parse(succeed(fx.wait('--json'))).map(r => r.outcome), ['finished', 'gone']);
+});
+
+test('wait done sees STUCK during the first ls even when the terminal disappears', t => {
+  const fx = waitFixture(t);
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify({ ls: { terminals: [] } });
+  fx.env.ORCH_TEST_REPORT_POLL = '1';
+  fx.env.ORCH_TEST_REPORTS = JSON.stringify({ 'a-1.md': waitReport.replace('DONE', 'STUCK') });
+  const r = fx.wait('--json');
+  assert.equal(r.status, 3, r.stderr);
+  assert.equal(JSON.parse(r.stdout)[0].outcome, 'STUCK');
+});
+
+test('wait done keeps live workers pending across a transient ls failure', t => {
+  const fx = waitFixture(t);
+  fx.env.ORCH_TEST_FAIL_POLL = '2';
+  fx.env.ORCH_TEST_REPORT_POLL = '3';
+  fx.env.ORCH_TEST_REPORTS = JSON.stringify({ 'a-1.md': waitReport });
+  assert.match(succeed(fx.wait('a')), /a  DONE/);
+  assert.equal(fx.calls().length, 3);
+});
+
+test('wait done skips sparse attempt gaps and selects the newest matching report', t => {
+  const fx = waitFixture(t);
+  writeFileSync(path.join(fx.dir, 'a-1000000000.md'), waitReport.replace('t1', 't9'));
+  fx.env.ORCH_TEST_REPORTS = JSON.stringify({ 'a-9.md': waitReport, 'a-10.md': waitReport });
+  assert.match(succeed(fx.wait('a')), /a-10\.md/);
+});
+
+test('wait done follows reservations through launch, removal and timeout', t => {
+  const fx = waitFixture(t);
+  const reserved = { reserved: true, agent: 'codex' };
+  writeFileSync(path.join(fx.cwd, '.orchestra', 'state.json'),
+    JSON.stringify({ workers: { a: reserved, b: reserved, c: reserved } }));
+  fx.env.ORCH_TEST_NEXT_STATE = JSON.stringify({ workers: { a: { terminal: 't1' }, c: reserved } });
+  fx.env.ORCH_TEST_REPORTS = JSON.stringify({ 'a-1.md': waitReport });
+  const r = fx.wait('a', 'b', 'c', '--timeout', '1', '--json');
+  assert.equal(r.status, 2, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout).map(row => row.outcome), ['DONE', 'gone', 'pending']);
+});
 
 test('wait done settles named finished and gone terminals', t => {
   const fx = waitFixture(t);

@@ -689,9 +689,10 @@ function spawnWorker({ a, agent, name, task, orchestrator, model, effort, cwd, p
   return { name, ...record, ...(warnings.length ? { warning: warnings.join(' | ') } : {}) };
 }
 
-function liveStatus(strict = false) {
+function liveStatus(strict = false, previous = null) {
   let ls = runJson('hc', ['ls', '--json', '--all'], { allowFail: true });
   if (!ls && strict) die('hc ls failed: cannot see worker terminals, nothing was changed');
+  if (!ls && previous) return previous;
   ls = ls || { terminals: [] };
   const map = {};
   for (const t of ls.terminals || []) map[t.address] = t;
@@ -705,17 +706,23 @@ function inScope(w, any, live = null) {
   return live ? !(live[w.owner] && live[w.owner].state === 'live') : false;
 }
 
-function reportAttempts(dir) {
-  const attempts = new Map();
+function* reportEntries(dir) {
   let entries;
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); }
-  catch (e) { if (e.code === 'ENOENT') return attempts; throw e; }
+  catch (e) { if (e.code === 'ENOENT') return; throw e; }
   for (const entry of entries) {
     const match = /^(.+)-([1-9]\d*)\.md$/.exec(entry.name);
     if (!match || !entry.isFile()) continue;
     const [, name, number] = match;
     const n = Number(number);
-    if (Number.isSafeInteger(n) && n > (attempts.get(name) || 0)) attempts.set(name, n);
+    if (Number.isSafeInteger(n)) yield [name, n];
+  }
+}
+
+function reportAttempts(dir) {
+  const attempts = new Map();
+  for (const [name, n] of reportEntries(dir)) {
+    if (n > (attempts.get(name) || 0)) attempts.set(name, n);
   }
   return attempts;
 }
@@ -852,9 +859,19 @@ function waitReports(targets) {
   const dirs = new Map();
   for (const target of targets) {
     const { dir, name, w } = target;
-    if (!dirs.has(dir)) dirs.set(dir, reportAttempts(dir));
     target.report = null;
-    for (let n = dirs.get(dir).get(name) || 0; n > target.baseline; n--) {
+    if (!w.terminal) continue;
+    if (!dirs.has(dir)) {
+      const attempts = new Map();
+      for (const [workerName, n] of reportEntries(dir)) {
+        if (!attempts.has(workerName)) attempts.set(workerName, []);
+        attempts.get(workerName).push(n);
+      }
+      dirs.set(dir, attempts);
+    }
+    const numbers = dirs.get(dir).get(name) || [];
+    for (const n of numbers.sort((a, b) => b - a)) {
+      if (n <= target.baseline) break;
       target.report = latestReport(dir, name, n, w);
       if (target.report) break;
     }
@@ -867,19 +884,17 @@ function waitDone(names, timeout, json) {
   const grace = Number(process.env.ORCH_TEST_IDLE_GRACE_MS ?? 60000);
   const state = loadState();
   const roots = new Map();
-  let targets = (names.length ? [...new Set(names)] : Object.keys(state.workers)).map(name => {
-    const w = worker(state, name);
+  function makeTarget(name, w) {
     const root = w.worktree?.repo || w.cwd || process.cwd();
     if (!roots.has(root)) roots.set(root, reportsDir(root));
     return { name, w, dir: roots.get(root), baseline: 0 };
-  });
+  }
+  const selected = names.length ? [...new Set(names)] : Object.keys(state.workers);
+  let targets = selected.map(name => makeTarget(name, worker(state, name)));
   waitReports(targets);
   let live = liveStatus(true);
   if (!names.length) {
-    targets = targets.filter(({ w, report }) => {
-      const t = live[w.terminal];
-      return inScope(w, false, live) && !report && t && !['finished', 'exited'].includes(t.state);
-    });
+    targets = targets.filter(({ w, report }) => inScope(w, false, live) && !report);
   }
   for (const target of targets) target.baseline = target.report?.attempt || 0;
 
@@ -898,7 +913,7 @@ function waitDone(names, timeout, json) {
       if (report) {
         outcome = report.outcome;
         detail = report.path;
-      } else if (!t) outcome = 'gone';
+      } else if (!t) outcome = w.reserved && !w.terminal ? 'pending' : 'gone';
       else if (['finished', 'exited'].includes(t.state)) {
         outcome = t.state;
         detail = `exit ${t.exit_code ?? '?'}`;
@@ -927,7 +942,16 @@ function waitDone(names, timeout, json) {
       return;
     }
     sleep(Math.min(poll, remaining));
-    live = liveStatus(true);
+    // Only use a terminal snapshot taken after the reservation was resolved.
+    const reservations = pending.filter(({ w }) => w.reserved && !w.terminal);
+    const workers = reservations.length ? loadState().workers : null;
+    const next = liveStatus(false, live);
+    for (const target of reservations) {
+      const w = workers[target.name];
+      if (!w) target.w = {};
+      else if (next !== live && (w.terminal || !w.reserved)) Object.assign(target, makeTarget(target.name, w));
+    }
+    live = next;
   }
 }
 
