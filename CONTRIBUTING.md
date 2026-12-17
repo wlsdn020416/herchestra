@@ -18,6 +18,16 @@
 - `type`은 아래 커밋 타입과 같습니다.
 - orch 작업자 브랜치는 orch가 만드는 `orch/<name>`을 그대로 씁니다. 작업 브랜치 안에서만 쓰고 PR 대상으로 쓰지 않습니다.
 
+## orch로 작업하는 순서
+
+`orch merge`는 메인 체크아웃이 작업자가 시작한 브랜치에 있어야 병합합니다. 그래서 작업 브랜치를 먼저 체크아웃한 뒤 작업자를 띄웁니다.
+
+1. 오케스트레이터가 메인 체크아웃에서 작업 브랜치를 만들고 체크아웃합니다: `git switch -c <type>/<name> main`
+2. 그 상태에서 `orch spawn ... --worktree`로 작업자를 띄웁니다. 작업자 브랜치 `orch/<name>`은 작업 브랜치에서 갈라집니다.
+3. 작업자는 자기 worktree의 `orch/<name>`에 커밋합니다.
+4. 오케스트레이터가 확인과 리뷰를 마친 브랜치를 `orch merge <name> --check "<검사>"`로 작업 브랜치에 하나씩 합칩니다.
+5. 작업 브랜치를 push하고 `main`으로 PR을 엽니다.
+
 ## 커밋 메시지
 
 ```
@@ -49,7 +59,7 @@
 요약 규칙:
 
 - 한글로, 50자 이내로 씁니다. 마침표를 찍지 않습니다.
-- "무엇을 했는지"를 명사형이나 "~한다" 없는 짧은 형태로 씁니다. 예: `상태 관리를 lib/state.mjs로 분리`
+- 명사형으로 끝나는 짧은 형태로 씁니다. 예: `상태 관리를 lib/state.mjs로 분리`
 - 명령, 파일, 옵션 이름은 원래 표기대로 씁니다.
 
 예:
@@ -72,29 +82,35 @@ chore: 0.8.0 릴리스
 | 역할 | 하는 일 |
 |---|---|
 | 오케스트레이터 | 작업을 나누고 PR을 엽니다. 리뷰 결과를 판단하고, 병합 조건을 확인해 PR을 병합합니다. |
-| 작업자 | 맡은 범위를 구현하고 작업 브랜치에 커밋합니다. 리뷰 코멘트에 답하고 고칩니다. |
+| 작업자 | 맡은 범위를 구현하고 자기 `orch/<name>` 브랜치에 커밋합니다. 리뷰 코멘트에 답하고 고칩니다. |
 | 리뷰어 | 그 코드를 만들지 않은 에이전트입니다. 읽기 전용으로 리뷰하고 PR에 코멘트를 남깁니다. |
 
 ## 코드 리뷰와 소통
 
-에이전트끼리는 PR 리뷰 코멘트로 소통합니다. 대화가 PR에 남아 나중에 다시 볼 수 있습니다.
+에이전트끼리는 PR 코멘트로 소통합니다. 대화가 PR에 남아 나중에 다시 볼 수 있습니다.
 
 - 모든 에이전트가 같은 GitHub 계정을 씁니다. GitHub는 본인 PR의 승인(Approve)과 변경 요청을 막으므로 **코멘트 리뷰**로 남깁니다.
 - 코멘트 첫 줄에 `[역할/에이전트]` 태그를 붙입니다. 예: `[reviewer/codex]`, `[worker/opencode]`, `[orchestrator/claude]`
 - 리뷰어는 지적마다 심각도를 붙입니다: `high`(병합 전 반드시 수정), `medium`(수정 권장), `low`(제안).
-- 파일과 줄을 짚는 지적은 그 줄에 인라인 코멘트로, 전체 의견은 리뷰 본문에 씁니다.
-- 작업자는 각 지적에 `수정함: <커밋>` 또는 `수정 안 함: <이유>`로 답합니다.
-- 리뷰어가 다시 확인하고 `확인함` 또는 남은 문제를 답합니다.
+- 지적은 리뷰 본문에 한 줄씩, `- <심각도>: <파일>:<줄> <문제와 고칠 방법>` 형식으로 씁니다. 인라인 코멘트는 쓰지 않아도 됩니다.
+- 작업자나 오케스트레이터는 각 지적에 `수정함: <커밋>` 또는 `수정 안 함: <이유>`로 답합니다.
+- 리뷰어가 다시 확인하고 `확인함` 또는 남은 문제를 적습니다.
 - 오케스트레이터가 의견이 갈린 지적을 최종 판단하고, 그 결정을 코멘트로 남깁니다.
 
+본문은 파일로 써서 `--body-file`로 넘깁니다. `--body "..."`에 백틱이나 `$`가 들어가면 셸이 명령으로 실행합니다.
+
 ```sh
-# 리뷰어: 리뷰 본문 남기기
-gh pr review <번호> --comment --body "[reviewer/codex]
-- high: bin/lib/state.mjs:42 잠금 없이 상태를 저장합니다. ..."
+# 리뷰어: 리뷰 남기기
+gh pr review <번호> --comment --body-file .orchestra/reports/review-body.md
 
 # 작업자: 답하기
-gh pr comment <번호> --body "[worker/opencode]
-- bin/lib/state.mjs:42 수정함: a1b2c3d"
+gh pr comment <번호> --body-file .orchestra/reports/reply-body.md
+```
+
+```text
+[reviewer/codex]
+- high: bin/lib/state.mjs:42 잠금 없이 상태를 저장합니다. updateState()를 쓰세요.
+- low: README.md:10 오타
 ```
 
 ## 병합
@@ -109,13 +125,24 @@ gh pr comment <번호> --body "[worker/opencode]
 - 스쿼시 커밋 제목은 PR 제목, 본문은 PR 본문입니다.
 - 작업 브랜치 안에서 orch 작업자 브랜치를 합칠 때는 `orch merge`(`--no-ff`)를 씁니다. 이 커밋들은 스쿼시 머지 때 하나로 합쳐집니다.
 
+## 릴리스
+
+릴리스도 PR로 합니다. 태그는 병합된 `main` 커밋에 붙입니다.
+
+1. `main`에서 `chore/release-X.Y.Z` 브랜치를 만듭니다.
+2. `.claude-plugin/plugin.json`의 `version`과 `bin/orch.mjs`의 `VERSION`을 올리고 `CHANGELOG.md`에 절을 추가합니다.
+3. `chore: X.Y.Z 릴리스` 제목으로 PR을 열고, 위 병합 조건대로 스쿼시 머지합니다.
+4. `git switch main && git pull`로 병합된 커밋을 받은 뒤 `git tag vX.Y.Z && git push origin vX.Y.Z`로 태그만 push합니다.
+
 ## 병합 전 확인
+
+로컬에서 모두 통과해야 합니다.
 
 ```sh
 node --check bin/orch.mjs
 node --test
 sh tests/install.test.sh
-claude plugin validate .
+claude plugin validate .     # Claude Code가 설치된 경우
 ```
 
-모두 통과해야 합니다. CI는 PR마다 ubuntu와 windows, Node 20과 24에서 같은 검사를 돌립니다.
+CI(`.github/workflows/ci.yml`)는 PR마다 ubuntu와 windows, Node 20과 24에서 `node --check`와 `node --test`를 돌립니다. `sh tests/install.test.sh`와 shellcheck는 ubuntu에서만 돌립니다. `claude plugin validate .`는 CI가 돌리지 않으므로 로컬에서 확인합니다.

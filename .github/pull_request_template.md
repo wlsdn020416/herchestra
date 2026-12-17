@@ -20,9 +20,9 @@
 ## 확인
 
 - [ ] 동작이 바뀌었다면 `tests/`에 테스트를 추가하거나 고쳤습니다
-- [ ] `README.md`와 `README.en.md`를 함께 고쳤습니다 (문서 변경 시)
-- [ ] `install.sh`와 `install.ps1`의 동작이 같습니다 (설치 변경 시)
-- [ ] 릴리스라면 `plugin.json`의 `version`과 orch의 `VERSION`이 같고 `CHANGELOG.md`를 고쳤습니다
+- [ ] `README.md`와 `README.en.md`를 함께 고쳤습니다 (README를 바꾼 경우)
+- [ ] `install.sh`와 `install.ps1`의 동작이 같습니다 (설치 스크립트를 바꾼 경우)
+- [ ] 릴리스라면 `.claude-plugin/plugin.json`의 `version`과 `bin/orch.mjs`의 `VERSION`이 같고 `CHANGELOG.md`를 고쳤습니다
 
 ## 작업 방식
 

@@ -60,21 +60,22 @@ Run all of them before you report work as done. CI (`.github/workflows/ci.yml`) 
 Follow `CONTRIBUTING.md` (Korean). In short:
 
 - One large task is one PR from a `<type>/<name>` branch to `main`. Never commit or push to `main`.
+- The orchestrator checks out the work branch in the main checkout before `orch spawn --worktree`, so worker branches start from it and `orch merge` merges into it.
 - Commit messages and PR titles: `<type>(<scope>): <Korean summary>`, types `feat|fix|refactor|test|docs|ci|chore`.
 - PR bodies use `.github/pull_request_template.md`. Tick only the checks you actually ran.
-- Agents talk through PR review comments (`gh pr review --comment`, `gh pr comment`). Start each comment with `[role/agent]`, for example `[reviewer/codex]`. Mark each finding `high`, `medium` or `low`.
+- Agents talk through PR comments (`gh pr review <n> --comment --body-file <f>`, `gh pr comment <n> --body-file <f>`; avoid `--body "..."`, the shell expands backticks). Start each comment with `[role/agent]`, for example `[reviewer/codex]`. Write one finding per line: `- high|medium|low: <file>:<line> <problem and fix>`.
 - Only the orchestrator merges, with `gh pr merge <n> --squash`, after CI passes, at least two reviewers who did not build the change have commented, and every `high` finding is fixed and confirmed.
 
 ## Releasing
 
-1. Bump `version` in `.claude-plugin/plugin.json` and `VERSION` in `bin/orch.mjs`.
-2. Add a `CHANGELOG.md` section.
-3. Run the commands above.
-4. Commit, tag `vX.Y.Z`, push (pushing workflow files needs a token with the `workflow` scope).
+1. Create `chore/release-X.Y.Z` from `main`.
+2. Bump `version` in `.claude-plugin/plugin.json` and `VERSION` in `bin/orch.mjs`, and add a `CHANGELOG.md` section.
+3. Run the commands above, commit, push the branch and open a PR titled `chore: X.Y.Z 릴리스` (pushing workflow files needs a token with the `workflow` scope).
+4. After the orchestrator squash-merges it: `git switch main && git pull`, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
 5. Users update with `claude plugin marketplace update herdr-orchestra` and `claude plugin update herdr-orchestra@herdr-orchestra`, then re-run the install script.
 
 ## When you are an orch worker in this repo
 
 - Stay inside your worktree and the files your task names.
 - Commit on your branch when done; do not push and do not commit on `main`.
-- Report with exactly one `hc send <orchestrator> '[name] DONE: ...'` (or `STUCK`), as your task footer says.
+- Report once with the `orch report` command from your task footer (`DONE`, `STUCK` or `QUESTION`). Use `hc send` only if that command fails.
