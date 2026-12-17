@@ -172,7 +172,19 @@ test('explicit Codex model overrides the small tier model and keeps low effort',
 
 test('Claude spawn allows the hc send Bash command', (t) => {
   const fx = fixture(t);
-  assert.deepEqual(spawnArgv(fx, 'claude'), ['claude', '--allowedTools', 'Bash(hc send:*)']);
+  assert.deepEqual(spawnArgv(fx, 'claude'), ['claude', '--allowedTools', 'Bash(hc send:*),PowerShell(hc send:*)']);
+});
+
+test('Claude --readonly spawn pre-approves read-only tools and .orchestra writes', (t) => {
+  const fx = fixture(t);
+  const argv = spawnArgv(fx, 'claude', '--readonly');
+  assert.equal(argv[0], 'claude');
+  assert.equal(argv[1], '--allowedTools');
+  const tools = argv[2].split(',');
+  for (const tool of ['Bash(hc send:*)', 'PowerShell(hc send:*)', 'Read', 'Grep', 'Bash(git diff:*)', 'PowerShell(git diff:*)', 'Write(.orchestra/**)']) {
+    assert.ok(tools.includes(tool), `missing ${tool}`);
+  }
+  assert.ok(!tools.some(tool => tool === 'Write' || tool === 'Bash'), 'no unrestricted Write or Bash');
 });
 
 test('spawn rejects an invalid tier before launching hc', (t) => {

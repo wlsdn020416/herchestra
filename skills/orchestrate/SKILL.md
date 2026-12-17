@@ -77,6 +77,7 @@ orch spawn codex landing-ui --worktree --tier small "Restyle web/landing.html an
 - `--worktree` creates `../<repo>-wt-<name>` on branch `orch/<name>` and blocks `git push` there with a worktree-only pre-push hook (`--allow-push` to permit; `--no-verify` can still bypass it). Use it for every worker that writes code when more than one worker runs. Read-only workers (review, research) can skip it.
 - Ask writing workers to commit on their branch; `orch merge` refuses a worktree with uncommitted changes.
 - Claude workers get `hc send` pre-approved for the report; other shell commands still ask unless you pass a permission mode, e.g. `--agent-arg --permission-mode --agent-arg acceptEdits`.
+- Review and research workers: add `--readonly`. The task then says not to modify files (results go under `.orchestra/`), and Claude gets reading, searching, git inspection and `.orchestra/` writes pre-approved, so it does not stop at every command. No worktree is needed for them.
 - First run in a repository: Codex and Claude show a folder-trust dialog. orch warns for Codex. Ask the user before trusting.
 - Write the task as plain sentences: goal, exact scope (files/folders), done criteria and the check to run. orch appends the limits (no push, no commit on main, no new agents) and the report command with your terminal ID.
 - Panes go into your tab while it has fewer than 3 panes, otherwise into a tab named `orch`. `--hidden` for background-only workers.

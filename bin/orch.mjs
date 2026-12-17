@@ -246,12 +246,22 @@ function resolveProgram(name) {
   return { program: name, batch: true };
 }
 
-function agentArgv(agent, model, effort, extra, task) {
+// Claude asks before shell commands. Always pre-allow the report command; --readonly also
+// pre-allows reading, searching, git inspection and writing under .orchestra/ (reviews, research).
+// Claude Code on Windows runs shell commands through its PowerShell tool, elsewhere through Bash:
+// allow the same command prefixes for both.
+const shellRules = cmds => cmds.flatMap(c => [`Bash(${c}:*)`, `PowerShell(${c}:*)`]);
+const CLAUDE_REPORT = shellRules(['hc send']);
+const CLAUDE_READONLY = ['Read', 'Grep', 'Glob',
+  ...shellRules(['git log', 'git diff', 'git show', 'git status', 'git ls-files']),
+  'Write(.orchestra/**)', 'Edit(.orchestra/**)'];
+
+function agentArgv(agent, model, effort, extra, task, readonly = false) {
   const { program, batch } = resolveProgram(agent);
   if (batch) task = task.split(/\r?\n/).map(s => s.trim()).filter(Boolean).join(' | ');
   switch (agent) {
-    // Claude asks before running shell commands: pre-allow only the report command
-    case 'claude': return [program, ...(model ? ['--model', model] : []), '--allowedTools', 'Bash(hc send:*)', ...extra, task];
+    case 'claude': return [program, ...(model ? ['--model', model] : []),
+      '--allowedTools', [...CLAUDE_REPORT, ...(readonly ? CLAUDE_READONLY : [])].join(','), ...extra, task];
     case 'codex': return [program, '--no-daemon', ...(model ? ['-m', model] : []),
       ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), ...extra, task];
     case 'opencode': return [program, ...(model ? ['-m', model] : []), ...extra, '--prompt', task];
@@ -273,7 +283,7 @@ function blockPush(repo, wtPath) {
 
 function cmdSpawn(argv) {
   const a = parseArgs(argv, {
-    flags: ['worktree', 'hidden', 'no-footer', 'allow-push'],
+    flags: ['worktree', 'hidden', 'no-footer', 'allow-push', 'readonly'],
     opts: ['model', 'tier', 'cwd', 'tab', 'task-file', 'branch'],
     multi: ['agent-arg'],
   });
@@ -335,7 +345,10 @@ function cmdSpawn(argv) {
     place = chooseTab(a.tab || 'auto', baseCwd, state);
     args.push('--label', `herdr.space=${place.space}`, '--label', `herdr.tab=${place.tab}`);
   }
-  args.push(...agentArgv(agent, model, effort, a['agent-arg'], task));
+  if (a.readonly) {
+    task += `\n- Read-only task: do not modify files, except writing your results under ${path.join(cwd, '.orchestra')}.`;
+  }
+  args.push(...agentArgv(agent, model, effort, a['agent-arg'], task, !!a.readonly));
 
   const raw = run('hc', args, { allowFail: true });
   let res = null;
@@ -554,6 +567,8 @@ usage:
       --tab auto|here|new|<tab-id>
                          where the pane goes (auto: here if < ${MAX_PANES_HERE} panes, else tab "${ORCH_TAB}")
       --hidden           no pane (background worker)
+      --readonly         review/research task: tells the worker not to modify files; for
+                         Claude also pre-approves reading, git inspection and .orchestra/ writes
       --task-file <f>    read the task from a file
       --agent-arg <a>    extra argument for the agent (repeatable)
       --no-footer        do not append the report protocol
