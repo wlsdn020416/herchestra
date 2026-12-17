@@ -707,6 +707,72 @@ test('--orchestrator spawns a sub-orchestrator in its own worktree with orchestr
   assert.ok(task.includes(path.join(sub.root, 'repo', '.orchestra', 'reports', 'lead-')));
 });
 
+test('brief diff counts committed paths and filters full patches after --', t => {
+  const { main, sub } = orchestratorFixture(t);
+  const diff = (...args) => succeed(run([cli, 'diff', 'lead', ...args], main));
+  assert.match(diff('--brief'), /^total 0 files  \+0\/-0  HEAD [a-f0-9]+$/);
+  writeFileSync(path.join(sub.cwd, '--brief'), 'one\ntwo\n');
+  writeFileSync(path.join(sub.cwd, 'other file'), Buffer.from([0, 1]));
+  gitOutput(sub, 'add', '--', '--brief', 'other file');
+  commit(sub, 'files');
+  const head = gitOutput(sub, 'rev-parse', 'HEAD');
+  writeFileSync(path.join(sub.cwd, 'untracked'), 'pending');
+  assert.deepEqual(diff('--brief').split(/\r?\n/), [
+    'A  --brief  +2/-0', 'A  other file  binary', 'total 2 files  +2/-0  HEAD ' + head,
+  ]);
+  assert.deepEqual(JSON.parse(diff('--brief', '--json', '--', '--brief')), {
+    head, files: [{ status: 'A', path: '--brief', added: 2, removed: 0 }],
+    total: { files: 1, added: 2, removed: 0 },
+  });
+  assert.equal(JSON.parse(diff('--json')).files[1].added, null);
+  assert.match(diff(), /untracked[\s\S]*diff --git/);
+  const patch = diff('--', '--brief');
+  assert.equal(patch, diff('--full', '--', '--brief'));
+  assert.match(patch, /\+two/);
+  assert.doesNotMatch(patch, /other file|untracked/);
+  assert.notEqual(run([cli, 'diff', 'lead', '--brief', '--full'], main).status, 0);
+});
+
+test('brief diff keeps rename pairs and counts subsequent edits and deletions', t => {
+  const { main, sub } = orchestratorFixture(t);
+  for (const name of ['before', 'edit', 'gone']) writeFileSync(path.join(main.cwd, name), name + '\n');
+  gitOutput(main, 'add', 'before', 'edit', 'gone');
+  commit(main, 'base');
+  gitOutput(sub, 'merge', '--ff-only', 'main');
+  gitOutput(sub, 'mv', 'before', 'after name');
+  gitOutput(sub, 'rm', 'gone');
+  writeFileSync(path.join(sub.cwd, 'edit'), 'updated\nextra\n');
+  commit(sub, 'updates', '-a');
+  const result = JSON.parse(succeed(run([cli, 'diff', 'lead', '--brief', '--json'], main)));
+  assert.deepEqual(result.files, [
+    { status: 'R100', oldPath: 'before', path: 'after name', added: 0, removed: 0 },
+    { status: 'M', path: 'edit', added: 2, removed: 1 },
+    { status: 'D', path: 'gone', added: 0, removed: 1 },
+  ]);
+  assert.deepEqual(result.total, { files: 3, added: 2, removed: 2 });
+});
+
+test('brief status shows the current branch tip and a bounded latest summary', t => {
+  const { main, sub } = orchestratorFixture(t);
+  const worker = { ...sub, env: { ...sub.env, HC_TERMINAL_ID: 't-worker' } };
+  succeed(run([cli, 'report', 'lead', 'QUESTION', 'old'], worker));
+  succeed(run([cli, 'report', 'lead', 'DONE', 'ok\n  ' + '가'.repeat(110)], worker));
+  commit(sub, 'new head', '--allow-empty');
+  const head = gitOutput(sub, 'rev-parse', '--short', 'HEAD');
+  const summary = 'ok ' + '가'.repeat(96) + '…';
+  assert.equal(succeed(run([cli, 'status', '--brief'], main)), `lead  claude (orch)  gone  DONE  ${summary}  ${head}`);
+  assert.deepEqual(JSON.parse(succeed(run([cli, 'status', '--brief', '--json'], main))), [
+    { name: 'lead', agent: 'claude (orch)', status: 'gone', outcome: 'DONE', summary, head },
+  ]);
+});
+
+test('brief status preserves scope and handles missing reports and worktrees', t => {
+  const fx = waitFixture(t, { state: 'idle' });
+  const status = (...args) => succeed(run([cli, 'status', '--brief', ...args], fx));
+  assert.equal(status(), 'a  codex  idle  -  -  -\nb  claude  working  -  -  -');
+  assert.match(status('--any'), /other  opencode  blocked  -  -  -$/);
+});
+
 test('report shares attempts across worktrees, defaults to parent and exposes latest outcome in status', (t) => {
   const { main, sub } = orchestratorFixture(t);
   const dir = path.join(main.cwd, '.orchestra', 'reports');
@@ -1021,10 +1087,10 @@ for (const [scenario, status, screen, enter] of [
 ]) {
   test(`Codex send with started:false and message ${scenario}`, (t) => {
     const fx = scriptedFixture(t, { w: { agent: 'codex', terminal: 't2' } },
-      { send: { started: false }, get: { status }, read: screen });
+      { send: { started: false }, 'get t2 --json': { status }, read: screen });
     const message = 'Please   review the latest commit and run tests';
     const result = JSON.parse(succeed(run([cli, 'send', 'w', message], fx)));
-    const expected = [['send', '--json', 't2', message], ['get', 't2']];
+    const expected = [['send', '--json', 't2', message], ['get', 't2', '--json']];
     if (scenario !== 'blocked') expected.push(['read', 't2', '--lines', '12']);
     if (enter) expected.push(['keys', 't2', 'enter']);
     assert.deepEqual(fx.calls(), expected);

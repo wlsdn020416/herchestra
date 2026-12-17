@@ -22,12 +22,12 @@ If `HC_TERMINAL_ID` is empty you are not inside Herdr: say so and stop.
 |---|---|
 | `orch spawn <agent> <name> [--tier small\|medium\|large] [--model M] [--worktree] [--readonly [--require-enforced]] [--orchestrator] [--tab auto\|here\|new] [--hidden] <task>` | start a visible worker with its first task and the report protocol appended |
 | `orch report <name> <DONE\|STUCK\|QUESTION> <summary...> [--to <terminal>] [--body-file <file>]` | save a numbered report and send its path to the orchestrator |
-| `orch status [--json]` | workers, terminals, hc status, branches, latest reports |
+| `orch status [--brief] [--json]` | workers, terminals, hc status, branches, latest reports |
 | `orch send <name> <text>` | message a worker (adds the Enter Codex sometimes needs) |
 | `orch read <name> [--lines N]` | its screen and history |
 | `orch wait done [<name>...] [--timeout S] [--json]` | recommended for outstanding workers in scope |
 | `orch wait any\|all [--timeout S]` | wait for children (`hc wait --children`) |
-| `orch diff <name> [--full]` | commits and changes on the worker's branch |
+| `orch diff <name> [--brief] [--json] [-- <path>...]` | commits and changes on the worker's branch |
 | `orch review <range> --agents a,b [--focus "text"]` | start independent read-only reviewers on a pinned diff |
 | `orch review list` | check which review files exist |
 | `orch review collect <id> [--json]` | group findings and write the review report |
@@ -107,7 +107,7 @@ orch spawn codex frontend --orchestrator --tier large --task-file .orchestra/str
 - One level only: a sub-orchestrator cannot start another. Use 2-3 streams at most, with no shared files and the contracts between streams written into each stream task.
 - Claude sub-orchestrators get full tool access (they run orch, git and tests unattended). Codex and OpenCode use their own approval settings.
 - It cannot ask the user: it sends `[name] QUESTION: ...` to you. Answer with `orch send <name> "..."`, or ask the user first.
-- Its `DONE` report means the stream is merged on its branch; review the stream with `orch diff <name>` and merge it into main with `orch merge <name> --check "<tests>"` like any worker.
+- Its `DONE` report means the stream is merged on its branch; start the stream review with `orch diff <name> --brief` and merge it into main with `orch merge <name> --check "<tests>"` like any worker.
 - `orch cleanup <name>` stops the sub-orchestrator and its workers. If recursive cleanup fails, inspect the error and retry. The stream record and worktree remain.
 
 ## 1. Plan before launching
@@ -138,17 +138,17 @@ orch spawn codex landing-ui --worktree --tier small "Restyle web/landing.html an
 ## 3. Wait without polling
 
 - Use one `orch wait done` per tool call by default. Messages still arrive in chat. Name workers explicitly to wait for fresh reports after a follow-up.
-- On exit 3, handle blocked, STUCK or QUESTION immediately. On exit 2 (timeout, default 540 s), check pending workers. Check `orch status` before waiting again. Exit 0 includes gone or finished terminals and `idle-no-report` after 60 s idle or done. Verify their work.
+- On exit 3, handle blocked, STUCK or QUESTION immediately. On exit 2 (timeout, default 540 s), check pending workers. Check `orch status --brief` before waiting again. Exit 0 includes gone or finished terminals and `idle-no-report` after 60 s idle or done. Verify their work.
 - Expect `[name] DONE: ... (report: <path>)`, `STUCK`, or `QUESTION`. OpenCode reports arrive without a `<hc from=...>` tag.
 - Use the footer's `orch report` command. Keep summaries to one line. For long results, write a file in the main checkout's `.orchestra/reports/` and pass it with `--body-file`. Fall back to `hc send` only if the command fails.
-- After a context reset, run `orch status` and read the latest report files. Match the REPORT column (e.g. `DONE#2`) to `<name>-<n>.md` or get `report.path` from `orch status --json`. Verify the terminal and commit. All streams share the directory. After cleanup, read the highest numbered file per name directly.
+- After a context reset, start with `orch status --brief` for outcomes, summaries and short branch SHAs. Open reports as needed. Match the REPORT column in `orch status` (e.g. `DONE#2`) to `<name>-<n>.md` or get `report.path` from `orch status --json`. Verify the terminal and commit. All streams share the directory. After cleanup, read the highest numbered file per name directly.
 - `orch wait all` sees OpenCode finish only when the orch-status plugin is installed (`orch doctor` checks it). Without it, count DONE reports instead.
 - Timeouts are check-ins. Before resending anything, `orch read <name>`.
 - A worker that is `blocked` or shows a dialog: read its screen and ask the user before answering.
 
 ## 4. Independent review and fixes
 
-- Never trust a report alone. Read the diff (`orch diff <name> --full`) and run the check yourself.
+- Never trust a report alone. Start with `orch diff <name> --brief` for committed file counts and the head SHA. Open full patches only for files you need with `orch diff <name> -- <path>...`. Run the check yourself.
 - For visual work, take a screenshot (`herdr-app shot`) or open the page and look at it.
 - Run `orch review` for each committed branch. Use the actual base branch and the reviewers from the plan. For example, after OpenCode builds `orch/api-auth`, run these commands in separate calls.
   ```sh
