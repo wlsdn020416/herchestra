@@ -54,7 +54,7 @@ Claude (orchestrator)
 | **Report protocol** | `orch report` | Workers save each attempt and send a one-line summary and file path via `hc send`. |
 | **Read-only reviewers** | `--readonly` | Claude uses tool permissions. Codex and OpenCode follow task instructions only. |
 | **Status tracking** | OpenCode plugin | OpenCode reports working/done/blocked too, so `hc wait` works with it. |
-| **Zero dependencies** | Just Node | `orch` is a single Node 18+ file. |
+| **Zero dependencies** | Just Node | `orch` is the entry point `bin/orch.mjs` plus modules in `bin/lib/`, using only Node 18+ built-ins. |
 
 ## Quick start
 

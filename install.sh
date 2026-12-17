@@ -49,7 +49,9 @@ note "orch-status.js -> $TARGET_HOME/.config/opencode/plugin"
 step 'orch helper'
 ORCH_BIN="$TARGET_HOME/.herdr-orchestra/bin"
 mkdir -p "$ORCH_BIN"
-cp "$REPO"/bin/* "$ORCH_BIN/"
+# Recreate lib/ so modules removed in a newer release do not linger.
+rm -rf "${ORCH_BIN:?}/lib"
+cp -R "$REPO"/bin/. "$ORCH_BIN/"
 chmod +x "$ORCH_BIN/orch" "$ORCH_BIN/orch.mjs"
 note "$ORCH_BIN (run: node \"$ORCH_BIN/orch.mjs\" help, or add $ORCH_BIN to PATH)"
 command -v node >/dev/null 2>&1 || note 'warning: node is not on PATH; orch needs Node 18+'

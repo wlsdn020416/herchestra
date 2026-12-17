@@ -56,7 +56,10 @@ Write-Note "orch-status.js -> $ocPlugin"
 Write-Step 'orch helper'
 $orchBin = Join-Path $TargetHome '.herdr-orchestra\bin'
 New-Item -ItemType Directory -Force $orchBin | Out-Null
-Copy-Item (Join-Path $repo 'bin\*') $orchBin -Force
+# Recreate lib/ so modules removed in a newer release do not linger.
+$orchLib = Join-Path $orchBin 'lib'
+if (Test-Path $orchLib) { Remove-Item $orchLib -Recurse -Force }
+Copy-Item (Join-Path $repo 'bin\*') $orchBin -Recurse -Force
 Write-Note "$orchBin (run: node `"$orchBin\orch.mjs`" help)"
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Write-Note 'warning: node is not on PATH; orch needs Node 18+' }
 
