@@ -54,7 +54,7 @@ test('verification pins the patch and writes reproducible command and log eviden
   assert.equal(evidence.base, 'main');
   assert.equal(evidence.mergeBase, git('rev-parse', 'main').toString().trim());
   assert.equal(evidence.head, head);
-  assert.equal(evidence.patchHash, sha256(git('diff', '--full-index', 'main..HEAD')));
+  assert.equal(evidence.patchHash, sha256(git('diff', '--full-index', '--src-prefix=a/', '--dst-prefix=b/', 'main..HEAD')));
   assert.equal(evidence.os, 'linux');
   assert.equal(evidence.node, process.version);
   assert.equal(new Date(evidence.timestamp).toISOString(), evidence.timestamp);
@@ -170,21 +170,41 @@ test('patch hash ignores local diff settings and external helpers', t => {
   assert.equal(JSON.parse(run().json).patchHash, expected);
 });
 
-test('Windows checks use cmd.exe only when where.exe finds a shim', () => {
-  const missing = { status: null, error: { code: 'ENOENT' } };
+test('patch hash keeps standard prefixes under local Git settings', t => {
+  const { git, run } = fixture(t);
+  const expected = JSON.parse(run().json).patchHash;
+  git('config', 'diff.noprefix', 'true');
+  assert.equal(JSON.parse(run().json).patchHash, expected);
+  git('config', 'diff.noprefix', 'false');
+  git('config', 'diff.mnemonicPrefix', 'true');
+  assert.equal(JSON.parse(run().json).patchHash, expected);
+});
+
+test('Windows skips local tools and launches the first absolute PATH match', () => {
   const argv = ['claude', 'plugin', 'validate', '.'];
-  for (const found of [true, false]) {
+  for (const ext of ['cmd', 'exe', null]) {
+    const program = `C:\\Program Files\\claude.${ext}`;
     const calls = [];
-    const result = execute(argv, '.', 'win32', (tool, args) => {
-      calls.push([tool, ...args]);
-      if (tool === 'where.exe') return { status: found ? 0 : 1 };
-      if (tool === 'cmd.exe') return pass(argv);
-      return missing;
+    const result = execute(argv, 'C:\\repo', 'win32', (tool, args, options) => {
+      if (path.win32.basename(tool) === 'where.exe') {
+        assert.deepEqual(args, ['claude']);
+        const files = ['C:\\REPO\\claude.cmd', 'relative\\claude.exe'];
+        if (ext) files.push(program, 'D:\\other\\claude.exe');
+        return { status: 0, stdout: files.join('\r\n') };
+      }
+      if (ext === 'cmd') assert.equal(options.windowsVerbatimArguments, true);
+      calls.push([ext === 'cmd' ? path.win32.basename(tool) : tool, ...args]);
+      return pass(argv);
     });
-    const expected = [argv, ['where.exe', '/q', 'claude.cmd']];
-    if (found) expected.push(['cmd.exe', '/d', '/c', 'claude.cmd', ...argv.slice(1)]);
-    assert.deepEqual(calls, expected);
-    assert.deepEqual(result, found ? pass(argv) : missing);
+    if (!ext) {
+      assert.deepEqual(calls, []);
+      assert.equal(result.error.code, 'ENOENT');
+    } else {
+      assert.deepEqual(calls, [ext === 'cmd'
+        ? ['cmd.exe', '/d', '/s', '/c', `""${program}" plugin validate ."`]
+        : [program, ...argv.slice(1)]]);
+      assert.deepEqual(result, pass(argv));
+    }
   }
 });
 
@@ -223,6 +243,9 @@ test('CLI reports usage, JSON and exit codes through a symlink', t => {
   const cli = (status, ...args) => spawnSync(process.execPath, ['--require', preload, entry, ...args], {
     cwd, encoding: 'utf8', env: { ...process.env, CHECK_STATUS: String(status) },
   });
+  const invalid = cli(0, '--base', 'missing-base');
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /verify: Command failed: git merge-base.*\r?\n.*missing-base/);
   const usage = cli(0, '--out');
   assert.equal(usage.status, 1);
   assert.match(usage.stderr, /Usage: node scripts\/verify.mjs/);
