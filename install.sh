@@ -1,0 +1,98 @@
+#!/usr/bin/env sh
+# Install the herdr-orchestra skills for Claude Code, Codex and OpenCode (macOS / Linux).
+#   ./install.sh                 skills only
+#   ./install.sh --full-access   skills + Codex/OpenCode run without approval prompts
+#   ./install.sh --skip-plugin   do not register the Claude Code plugin
+# TARGET_HOME=/some/dir ./install.sh   install into another home (plugin step skipped)
+set -eu
+
+FULL=0
+SKIP_PLUGIN=0
+for arg in "$@"; do
+  case "$arg" in
+    --full-access) FULL=1 ;;
+    --skip-plugin) SKIP_PLUGIN=1 ;;
+    *) echo "unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
+
+REPO=$(cd "$(dirname "$0")" && pwd)
+TARGET_HOME=${TARGET_HOME:-$HOME}
+STAMP=$(date +%Y%m%d-%H%M%S)
+
+step() { printf '==> %s\n' "$1"; }
+note() { printf '    %s\n' "$1"; }
+
+copy_skills() {
+  mkdir -p "$1"
+  for dir in "$REPO"/skills/*/; do
+    name=$(basename "$dir")
+    mkdir -p "$1/$name"
+    cp -R "$dir". "$1/$name/"
+    note "$name -> $1/$name"
+  done
+}
+
+backup() { if [ -f "$1" ]; then cp "$1" "$1.bak-$STAMP"; note "backup: $1.bak-$STAMP"; fi; }
+
+# 1. Codex and OpenCode skills
+step 'Codex skills';    copy_skills "$TARGET_HOME/.codex/skills"
+step 'OpenCode skills'; copy_skills "$TARGET_HOME/.config/opencode/skills"
+
+# 2. Claude Code plugin
+if [ "$SKIP_PLUGIN" = 1 ] || [ "$TARGET_HOME" != "$HOME" ]; then
+  step 'Claude Code plugin: skipped'
+elif command -v claude >/dev/null 2>&1; then
+  step 'Claude Code plugin'
+  claude plugin marketplace add "$REPO"
+  claude plugin install herdr-orchestra@herdr-orchestra
+else
+  step 'Claude Code not found: install it, then run'
+  note "claude plugin marketplace add \"$REPO\""
+  note 'claude plugin install herdr-orchestra@herdr-orchestra'
+fi
+
+# 3. Optional: no approval prompts for Codex and OpenCode
+if [ "$FULL" = 1 ]; then
+  step 'Codex: approval_policy=never, sandbox_mode=danger-full-access'
+  CFG="$TARGET_HOME/.codex/config.toml"
+  mkdir -p "$(dirname "$CFG")"
+  [ -f "$CFG" ] || : > "$CFG"
+  backup "$CFG"
+  # replace or insert both keys before the first [table]
+  awk '
+    BEGIN { want["approval_policy"]="\"never\""; want["sandbox_mode"]="\"danger-full-access\"" }
+    !intable && /^[ \t]*\[/ { for (k in want) if (!(k in done)) print k " = " want[k]; intable=1 }
+    !intable { for (k in want) if ($0 ~ "^[ \t]*" k "[ \t]*=") { print k " = " want[k]; done[k]=1; next } }
+    { print }
+    END { if (!intable) for (k in want) if (!(k in done)) print k " = " want[k] }
+  ' "$CFG" > "$CFG.tmp" && mv "$CFG.tmp" "$CFG"
+  note "$CFG"
+
+  step 'OpenCode: permission=allow'
+  OCDIR="$TARGET_HOME/.config/opencode"
+  mkdir -p "$OCDIR"
+  OC="$OCDIR/opencode.jsonc"
+  if [ ! -f "$OC" ] && [ -f "$OCDIR/opencode.json" ]; then OC="$OCDIR/opencode.json"; fi
+  FRESH='{
+  "$schema": "https://opencode.ai/config.json",
+  "permission": "allow"
+}'
+  if [ ! -f "$OC" ]; then
+    printf '%s\n' "$FRESH" > "$OC"
+  elif tr -d ' \t\r\n' < "$OC" | grep -qx '{}'; then
+    backup "$OC"; printf '%s\n' "$FRESH" > "$OC"
+  elif grep -Eq '"permission"[[:space:]]*:[[:space:]]*"[a-z]+"' "$OC"; then
+    backup "$OC"
+    sed -E 's/"permission"[[:space:]]*:[[:space:]]*"[a-z]+"/"permission": "allow"/' "$OC" > "$OC.tmp" && mv "$OC.tmp" "$OC"
+  elif grep -q '"permission"' "$OC"; then
+    note "permission is already an object in $OC. Not changed: set it to \"allow\" by hand."
+  else
+    backup "$OC"
+    awk '!done && /\{/ { sub(/\{/, "{\n  \"permission\": \"allow\","); done=1 } { print }' "$OC" > "$OC.tmp" && mv "$OC.tmp" "$OC"
+  fi
+  note "$OC"
+  note 'OpenCode 2.x uses a different format: "permissions": [{ "action": "*", "resource": "*", "effect": "allow" }]'
+fi
+
+step 'Done. Restart running Claude Code, Codex and OpenCode sessions to load the changes.'

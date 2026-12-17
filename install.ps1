@@ -1,0 +1,114 @@
+<#
+.SYNOPSIS
+  Install the herdr-orchestra skills for Claude Code, Codex and OpenCode (Windows).
+
+.EXAMPLE
+  .\install.ps1                 # skills only
+  .\install.ps1 -FullAccess     # skills + Codex/OpenCode run without approval prompts
+  .\install.ps1 -SkipPlugin     # do not register the Claude Code plugin
+#>
+param(
+  [switch]$FullAccess,
+  [switch]$SkipPlugin,
+  [string]$TargetHome = $HOME
+)
+
+$ErrorActionPreference = 'Stop'
+$repo = $PSScriptRoot
+$skills = Join-Path $repo 'skills'
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+
+function Write-Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
+function Write-Note($msg) { Write-Host "    $msg" }
+
+function Copy-Skills($dest) {
+  New-Item -ItemType Directory -Force $dest | Out-Null
+  foreach ($dir in Get-ChildItem $skills -Directory) {
+    $target = Join-Path $dest $dir.Name
+    New-Item -ItemType Directory -Force $target | Out-Null
+    Copy-Item (Join-Path $dir.FullName '*') $target -Recurse -Force
+    Write-Note "$($dir.Name) -> $target"
+  }
+}
+
+function Backup-File($path) {
+  if (Test-Path $path) {
+    Copy-Item $path "$path.bak-$stamp"
+    Write-Note "backup: $path.bak-$stamp"
+  }
+}
+
+# 1. Codex and OpenCode skills
+Write-Step 'Codex skills'
+Copy-Skills (Join-Path $TargetHome '.codex\skills')
+Write-Step 'OpenCode skills'
+Copy-Skills (Join-Path $TargetHome '.config\opencode\skills')
+
+# 2. Claude Code plugin
+if ($SkipPlugin -or $TargetHome -ne $HOME) {
+  Write-Step 'Claude Code plugin: skipped'
+} elseif (Get-Command claude -ErrorAction SilentlyContinue) {
+  Write-Step 'Claude Code plugin'
+  & claude plugin marketplace add $repo
+  & claude plugin install 'herdr-orchestra@herdr-orchestra'
+} else {
+  Write-Step 'Claude Code not found: install it, then run'
+  Write-Note "claude plugin marketplace add `"$repo`""
+  Write-Note 'claude plugin install herdr-orchestra@herdr-orchestra'
+}
+
+# 3. Optional: no approval prompts for Codex and OpenCode
+if ($FullAccess) {
+  Write-Step 'Codex: approval_policy=never, sandbox_mode=danger-full-access'
+  $codexCfg = Join-Path $TargetHome '.codex\config.toml'
+  New-Item -ItemType Directory -Force (Split-Path $codexCfg) | Out-Null
+  $want = [ordered]@{ approval_policy = '"never"'; sandbox_mode = '"danger-full-access"' }
+  $lines = New-Object System.Collections.Generic.List[string]
+  if (Test-Path $codexCfg) {
+    Backup-File $codexCfg
+    foreach ($l in [IO.File]::ReadAllLines($codexCfg)) { $lines.Add($l) }
+  }
+  # top-level keys must come before the first [table]
+  $firstTable = $lines.Count
+  for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*\[') { $firstTable = $i; break } }
+  foreach ($k in $want.Keys) {
+    $found = $false
+    for ($i = 0; $i -lt $firstTable; $i++) {
+      if ($lines[$i] -match "^\s*$k\s*=") { $lines[$i] = "$k = $($want[$k])"; $found = $true }
+    }
+    if (-not $found) { $lines.Insert($firstTable, "$k = $($want[$k])"); $firstTable++ }
+  }
+  [IO.File]::WriteAllText($codexCfg, (($lines -join "`n") + "`n"), $utf8)
+  Write-Note $codexCfg
+
+  Write-Step 'OpenCode: permission=allow'
+  $ocDir = Join-Path $TargetHome '.config\opencode'
+  New-Item -ItemType Directory -Force $ocDir | Out-Null
+  $ocCfg = Join-Path $ocDir 'opencode.jsonc'
+  if (-not (Test-Path $ocCfg) -and (Test-Path (Join-Path $ocDir 'opencode.json'))) { $ocCfg = Join-Path $ocDir 'opencode.json' }
+  $fresh = "{`n  `"`$schema`": `"https://opencode.ai/config.json`",`n  `"permission`": `"allow`"`n}`n"
+  if (-not (Test-Path $ocCfg)) {
+    [IO.File]::WriteAllText($ocCfg, $fresh, $utf8)
+  } else {
+    $text = [IO.File]::ReadAllText($ocCfg)
+    if ($text -match '^\s*\{\s*\}\s*$') {
+      Backup-File $ocCfg
+      [IO.File]::WriteAllText($ocCfg, $fresh, $utf8)
+    } elseif ($text -match '"permission"\s*:\s*"[a-z]+"') {
+      Backup-File $ocCfg
+      $text = [regex]::Replace($text, '"permission"\s*:\s*"[a-z]+"', '"permission": "allow"')
+      [IO.File]::WriteAllText($ocCfg, $text, $utf8)
+    } elseif ($text -match '"permission"') {
+      Write-Note "permission is already an object in $ocCfg. Not changed: set it to `"allow`" by hand."
+    } else {
+      Backup-File $ocCfg
+      $text = ([regex]'\{').Replace($text, "{`n  `"permission`": `"allow`",", 1)
+      [IO.File]::WriteAllText($ocCfg, $text, $utf8)
+    }
+  }
+  Write-Note $ocCfg
+  Write-Note 'OpenCode 2.x uses a different format: "permissions": [{ "action": "*", "resource": "*", "effect": "allow" }]'
+}
+
+Write-Step 'Done. Restart running Claude Code, Codex and OpenCode sessions to load the changes.'

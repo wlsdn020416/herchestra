@@ -1,0 +1,8 @@
+{
+  "name": "herdr-orchestra",
+  "version": "0.1.0",
+  "description": "Drive the Herdr desktop app (herdr-app + hc) and orchestrate Claude Code, Codex and OpenCode workers.",
+  "author": { "name": "wlsdn020416" },
+  "license": "MIT",
+  "keywords": ["herdr", "hc", "orchestration", "codex", "opencode", "multi-agent"]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "herdr-orchestra",
+  "description": "Herdr desktop app orchestration skills",
+  "owner": { "name": "wlsdn020416" },
+  "plugins": [
+    {
+      "name": "herdr-orchestra",
+      "source": "./",
+      "description": "herdr-app and orchestrate skills for Claude Code, Codex and OpenCode workers"
+    }
+  ]
+}
