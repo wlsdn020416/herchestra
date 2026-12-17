@@ -84,15 +84,15 @@ test('verification pins the patch and writes reproducible command and log eviden
   }
 });
 
-test('body refreshes only the first direct evidence block and all full SHA paths', t => {
+test('body refreshes only the first evidence block and paths within the section', t => {
   const { cwd, run } = fixture(t);
   const body = '.git/PR 본문.md';
   const file = path.join(cwd, body);
   const old = '.orchestra/verify/' + 'A'.repeat(40) + '.json';
   const prefix = ['~~~~', '## 검증 증거', '```', 'example', '```', '~~~~',
-    '## 검증 증거', '', '```text'];
+    '## 검증 증거', 'Notes', '', '```text'];
   const suffix = ['```', '', '```', 'other', '```', '.orchestra/verify/abc.json'];
-  writeFileSync(file, [old, ...prefix, 'old', ...suffix, old].join('\r\n'));
+  writeFileSync(file, [old, ...prefix, 'old', ...suffix, old, 'x' + old, '## 리뷰', old].join('\r\n'));
   for (let i = 0; i < 2; i++) {
     const { json, markdown } = run(pass, { body, os: 'win32' });
     const { head, checks } = JSON.parse(json);
@@ -100,20 +100,60 @@ test('body refreshes only the first direct evidence block and all full SHA paths
     const seconds = checks.reduce((sum, c) => sum + c.durationMs, 0) / 1000;
     assert.equal(markdown.trimEnd().split('\n').at(-1), `Total: ${seconds}s`);
     assert.equal(readFileSync(file, 'utf8'),
-      [current, ...prefix, ...markdown.trimEnd().split('\n'), ...suffix, current].join('\r\n'));
+      [old, ...prefix, ...markdown.trimEnd().split('\n'), ...suffix, current, 'x' + old, '## 리뷰', old].join('\r\n'));
+  }
+});
+
+test('real PR template fields and missing path are filled without changing other sections', t => {
+  const { cwd, run } = fixture(t);
+  const body = path.join(cwd, '.git/pr.md');
+  const template = readFileSync(new URL('../.github/pull_request_template.md', import.meta.url), 'utf8')
+    .replace(/\r?\n/g, '\r\n');
+  const foreign = '.orchestra/verify/' + 'b'.repeat(40) + '.json';
+  for (const input of [template, template.replace('- 증거 JSON 경로:\r\n', '')
+    .replace('- 검증 요약:', '- 검증 요약: stale').replace('- 검증한 HEAD SHA:', '- 검증한 HEAD SHA: stale')]) {
+    writeFileSync(body, input + foreign);
+    for (let i = 0; i < 2; i++) {
+      const { json, markdown } = run(pass, { body, os: 'win32' });
+      const { head, mergeBase, patchHash, checks } = JSON.parse(json);
+      const result = readFileSync(body, 'utf8');
+      const [before, rest] = result.split('## 검증\r\n');
+      const [section, after] = rest.split('## 확인');
+      assert.equal(before, template.split('## 검증\r\n')[0]);
+      assert.equal(after, template.split('## 확인')[1] + foreign);
+      assert.ok(!section.includes('stale'));
+      assert.ok(!section.includes('## 검증'));
+      assert.ok(section.includes(markdown.replaceAll('\n', '\r\n')));
+      for (const line of [
+        `- 증거 JSON 경로: .orchestra/verify/${head}.json`,
+        `- 검증 요약: pass ${checks.length - 1}, fail 0, skipped 1`,
+        `- 검증한 HEAD SHA: ${head}`, `- mergeBase: ${mergeBase}`, `- patchHash: ${patchHash}`,
+        `- OS / Node 버전: win32 / ${process.version}`,
+      ]) assert.equal(section.split('\r\n').filter(value => value === line).length, 1, line);
+    }
   }
 });
 
 test('missing evidence is appended before a trailing attribution or at EOF', t => {
   const { cwd, run } = fixture(t);
   const body = path.join(cwd, '.git/pr.md');
-  const attribution = '🤖 Generated with [Claude Code](https://claude.com/claude-code)';
-  for (const [prefix, footer] of [['Intro', ''], ['## 검증 증거\nNotes\n```\nkeep\n```', attribution]]) {
-    writeFileSync(body, prefix + (footer ? '\n\n' + footer + '\n' : '\n'));
-    const { markdown } = run(pass, { body });
+  for (const footer of ['', '🤖 Generated with [Claude Code](https://claude.com/claude-code)\n']) {
+    writeFileSync(body, 'Intro\n' + footer);
+    const { json, markdown } = run(pass, { body });
     assert.equal(readFileSync(body, 'utf8'),
-      prefix + '\n\n## 검증 증거\n\n```\n' + markdown + '```\n' + (footer ? '\n' + footer + '\n' : ''));
+      'Intro\n\n## 검증 증거\n\n- 증거 JSON 경로: .orchestra/verify/' + JSON.parse(json).head +
+      '.json\n\n```\n' + markdown + '```\n' + (footer ? '\n' + footer : ''));
   }
+});
+
+test('invalid body paths fail before checks and open fences leave the body intact', t => {
+  const { cwd, run } = fixture(t);
+  const body = path.join(cwd, '.git/pr.md');
+  assert.throws(() => run(() => assert.fail('ran checks'), { body }), /ENOENT/);
+  const input = '## 검증 증거\nNotes\n```\nunfinished';
+  writeFileSync(body, input);
+  assert.throws(() => run(pass, { body }), /Unclosed/);
+  assert.equal(readFileSync(body, 'utf8'), input);
 });
 
 test('a body overlapping an evidence output cannot be overwritten by a failed check', t => {
