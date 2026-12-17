@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-17)
 
-- Added `orch wait done` to wait for worker reports without consuming chat messages. It returns early for blocked workers, STUCK or QUESTION and lists pending workers on early return or timeout.
+- `orch wait done [<name>...]` blocks until the workers report (a new report file), block, or exit, without consuming the `hc send` messages that already reach the orchestrator's chat. It returns early on blocked, STUCK or QUESTION (exit 3), lists pending workers on timeout (exit 2), and is now the recommended way to wait. Each wake-up costs the orchestrator a full re-read of its context, so fewer wake-ups save tokens.
+- `orch review` sizes reviewers by the diff when `--tier` is not given: `medium` under 300 changed lines, otherwise `large`. The chosen tier is in the output and `meta.json`.
+- README: usage examples for the slash commands, plain requests and `orch`.
 
 ## 0.6.0 (2026-12-17)
 
