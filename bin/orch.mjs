@@ -635,7 +635,42 @@ function cmdWait(argv) {
   const a = parseArgs(argv, { opts: ['timeout'] });
   const mode = a._[0] || 'any';
   if (!['any', 'all'].includes(mode)) die('usage: orch wait [any|all] [--timeout S]');
-  passthrough('hc', ['wait', '--children', mode, '--timeout', a.timeout || '180']);
+  const timeout = Number(a.timeout || 180);
+  if (!(timeout > 0)) die('--timeout must be a positive number of seconds');
+  if (mode === 'all') { passthrough('hc', ['wait', '--children', 'all', '--timeout', String(timeout)]); return; }
+
+  // `hc wait --children any` also returns news from finished workers it already reported and
+  // from terminals that are not this orchestration's workers. Keep only fresh news about our
+  // own workers (and messages to us); otherwise wait again until the timeout.
+  const deadline = Date.now() + timeout * 1000;
+  const live = liveStatus();
+  const state = loadState();
+  const mine = new Map();
+  for (const [name, w] of Object.entries(state.workers)) {
+    if (w.terminal && inScope(w, false, live)) mine.set(w.terminal, name);
+  }
+  const key = c => [c.status, c.turn, c.exit_code, c.reason].join('|');
+  let last = null;
+  for (;;) {
+    const remaining = Math.ceil((deadline - Date.now()) / 1000);
+    if (remaining <= 0) break;
+    const r = runJson('hc', ['wait', '--children', 'any', '--timeout', String(remaining), '--json'], { allowFail: true });
+    if (!r) die('hc wait failed');
+    last = r;
+    if (r.reason === 'message' || r.from) { console.log(JSON.stringify(r)); return; }
+    const children = r.children || [];
+    if (!children.length) break; // timeout or nothing to wait for
+    const fresh = children.filter(c => mine.has(c.terminal) && (state.workers[mine.get(c.terminal)].lastNews !== key(c)));
+    if (fresh.length) {
+      updateState(s => {
+        for (const c of fresh) { const w = s.workers[mine.get(c.terminal)]; if (w) w.lastNews = key(c); }
+      });
+      console.log(JSON.stringify({ ...r, children: fresh.map(c => ({ ...c, name: mine.get(c.terminal) })) }));
+      return;
+    }
+    sleep(2000); // only stale news: do not spin
+  }
+  console.log(JSON.stringify(last && !(last.children || []).length ? last : { ended: false, reason: 'timeout', children: [] }));
 }
 
 function cmdCleanup(argv) {
@@ -1016,7 +1051,8 @@ usage:
   orch send <name> <text...>      message a worker (presses Enter again for Codex if needed)
   orch read <name> [--lines N]    screen and history of a worker
   orch wait [any|all] [--timeout S]
-                                  wait for children (OpenCode reports only via messages)
+                                  any: fresh news about your own workers or a message to you;
+                                  all: until no child is working
   orch diff <name> [--full]       commits and changes on a worker's branch
   orch review <range> [--agents a,b] [--tier small|medium|large] [--id <id>] [--focus "<text>"] [--hidden]
                                   independent reviews of A...B or A..B (default: claude,codex, large)
