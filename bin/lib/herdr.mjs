@@ -15,6 +15,39 @@ export function locate(l, terminal) {
   return null;
 }
 
+const MIN_WORKER_COLS = 80;
+
+function visibleCols(pane) {
+  // Even in the visible tab an adopted hc run terminal can retain its headless size.
+  if (!pane || pane.pane?.startsWith('adopt:')) return null;
+  const size = runJson('hc', ['get', pane.terminal, '--json'], { allowFail: true });
+  if (size?.cols === 200 && size.rows === 120) return null;
+  return Number.isInteger(size?.cols) && size.cols > 0 ? size.cols : null;
+}
+
+function splitCheck(visible) {
+  const panes = visible?.terminals || [];
+  // Estimate a chain of half splits of the latest pane. The original pane
+  // keeps its half after the first split. Manual layouts can differ.
+  const root = visibleCols(panes[0]);
+  const windowCols = root && root * (panes.length > 1 ? 2 : 1);
+  // Only an unsplit visible terminal measures the whole window directly.
+  // Even a new tab starts with a shell that the first worker would split.
+  if (panes.length === 1 && root && root < 2 * MIN_WORKER_COLS) {
+    throw new Error(`window too narrow for two ${MIN_WORKER_COLS}-column panes: widen it or use --hidden, --tab here or a tab ID`);
+  }
+  return tab => {
+    const count = tab.terminals?.length || 0;
+    if (!count) return true;
+    if (tab === visible && count > 1) {
+      const latest = visibleCols(panes.at(-1));
+      if (latest) return latest >= 2 * MIN_WORKER_COLS;
+    }
+    // Include the pending split. Never probe an inactive tab for its width.
+    return windowCols ? windowCols / 2 ** count >= MIN_WORKER_COLS : count === 1;
+  };
+}
+
 // tabName: the overflow tab to reuse or create. forceNew: always make a new tab with that name
 // (a sub-orchestrator gets its own tab).
 export function chooseTab(tabOpt, cwd, state, l = layout(), { tabName = ORCH_TAB, forceNew = false } = {}) {
@@ -24,13 +57,18 @@ export function chooseTab(tabOpt, cwd, state, l = layout(), { tabName = ORCH_TAB
   if (tabOpt && tabOpt !== 'auto' && tabOpt !== 'here' && tabOpt !== 'new') {
     return { space: space.id, tab: tabOpt };
   }
-  // one orchestrator, one tab: its workers join the tab it runs in (auto and here)
-  if (!forceNew && here && tabOpt !== 'new') {
-    return { space: space.id, tab: here.tab.id };
+  // Honor explicit placement even when the next split would be narrow.
+  if (here && tabOpt === 'here') return { space: space.id, tab: here.tab.id };
+  const visibleSpace = l.spaces.find(s => s.active) ?? (space.active !== false ? space : null);
+  const canSplit = splitCheck(visibleSpace?.tabs?.find(t => t.active));
+  if (!forceNew) {
+    if (here && tabOpt !== 'new' && canSplit(here.tab)) {
+      return { space: space.id, tab: here.tab.id };
+    }
+    const existing = (space.tabs || []).find(t =>
+      t.name === tabName && (tabOpt === 'new' || t !== here?.tab) && canSplit(t));
+    if (existing) return { space: space.id, tab: existing.id };
   }
-  // reuse or create the overflow tab in this space
-  const existing = forceNew ? null : (space.tabs || []).find(t => t.name === tabName);
-  if (existing) return { space: space.id, tab: existing.id };
   const made = runJson('herdr-app', ['do', 'tab.new', '--name', tabName, '--space', space.id, '--folder', cwd, '--focus', 'false'], { allowFail: true });
   if (!made || !made.tab) throw new Error('could not create the orch tab');
   state.tabs[made.tab] = { space: space.id, rootTerminal: made.terminal, createdBy: 'orch' };

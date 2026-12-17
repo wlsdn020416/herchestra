@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 
 import { AGENTS, NAME_RE, OPENCODE_HINT } from './constants.mjs';
-import { die, me, parseArgs, readText, resolveProgram, run, runJson } from './util.mjs';
+import { die, me, parseArgs, readText, resolveProgram, run, runJson, sleep } from './util.mjs';
 import { reportsDir, stateRoot, stripBom, updateState } from './state.mjs';
 import { readJsonFile, resolveTier } from './config.mjs';
 import { chooseTab } from './herdr.mjs';
@@ -12,10 +13,13 @@ import { chooseTab } from './herdr.mjs';
 
 function orchCommand() { return `node "${path.resolve(process.argv[1])}"`; }
 
-function reportLines(name, cwd, orchestrator, review) {
+function reportLines(name, cwd, orchestrator, review, worktree) {
   // Different streams may launch workers with the same name.
-  const body = path.join(reportsDir(cwd), `${name}-${process.pid}-body.md`);
+  const reports = reportsDir(cwd);
+  const body = path.join(reports, `${name}-${process.pid}-body.md`);
   return [
+    // statePath() uses the spawning process's checkout, even with --cwd.
+    ...(worktree ? [`- Orchestrator checkout: "${stateRoot()}". Read .orchestra/ files referenced by the task there.`] : []),
     '- When done, run once from your working folder:',
     `  ${orchCommand()} report ${name} DONE "<one-line summary>" --to ${orchestrator}`,
     '- Use STUCK with a reason if blocked. Keep single quotes out of the message.',
@@ -25,14 +29,14 @@ function reportLines(name, cwd, orchestrator, review) {
   ];
 }
 
-export function footer(name, cwd, orchestrator, review) {
+export function footer(name, cwd, orchestrator, review, worktree) {
   return [
     '',
     '---',
     `[orchestra] You are worker ${name}, started by terminal ${orchestrator}.`,
     `- Work only inside ${cwd} except for the report files below.`,
     '- Do not run git push, do not commit on main, do not start other agents or subagents.',
-    ...reportLines(name, cwd, orchestrator, review),
+    ...reportLines(name, cwd, orchestrator, review, worktree),
   ].join('\n');
 }
 
@@ -50,7 +54,7 @@ function orchestratorFooter(name, cwd, branch, orchestrator) {
     '- Do not merge into main, do not run git push, do not spawn --orchestrator workers (one level only).',
     `- You cannot ask the user. For a decision you cannot make, run ${orchCommand()} report ${name} QUESTION "<question>" --to ${orchestrator} and wait for the answer.`,
     `- When the stream is done, commit everything on ${branch} and run orch cleanup --all. Report workers, merges, checks and open issues.`,
-    ...reportLines(name, cwd, orchestrator),
+    ...reportLines(name, cwd, orchestrator, false, true),
   ].join('\n');
 }
 
@@ -64,15 +68,21 @@ function sanitizeForBatch(task) {
 }
 
 // Claude asks before shell commands. Always pre-allow the report command; --readonly also
-// pre-allows reading, searching, git inspection and writing reports.
+// pre-allows reading, searching, git inspection, PR comments and writing reports.
 // Claude Code on Windows runs shell commands through its PowerShell tool, elsewhere through Bash:
 // allow the same command prefixes for both.
-const shellRules = cmds => cmds.flatMap(c => [`Bash(${c}:*)`, `PowerShell(${c}:*)`]);
+const shellRules = (cmds, suffix = ':*') => cmds.flatMap(c => [`Bash(${c}${suffix})`, `PowerShell(${c}${suffix})`]);
 const CLAUDE_READONLY = ['Read', 'Grep', 'Glob',
-  ...shellRules(['git log', 'git diff', 'git show', 'git status', 'git ls-files'])];
+  ...shellRules(['git log', 'git diff', 'git show', 'git status', 'git ls-files',
+    'gh pr view', 'gh pr diff', 'gh pr checks', 'gh pr comment']),
+  // A trailing space + wildcard after another wildcard requires an argument.
+  ...shellRules(['gh pr review * --comment', 'gh pr review * --comment *'], '')];
 
 // git diff/log/show write anywhere with --output: deny it, deny rules win over allow rules.
-const CLAUDE_READONLY_DENY = shellRules(['git * --output ', 'git *--output=']).map(r => r.replace(':*)', '*)'));
+const CLAUDE_READONLY_DENY = shellRules(['git * --output *', 'git *--output=*',
+  // Wildcards can span flags. Never grant another review action alongside --comment.
+  'gh pr review* --approve*', 'gh pr review* -a*', 'gh pr review* --request-changes*', 'gh pr review* -r*',
+  'gh pr comment* --delete-last*', 'gh pr comment* --edit-last*'], '');
 
 function claudeReportRule(dir) {
   // Claude anchors / at the project and // at the filesystem root (//c/... on Windows).
@@ -139,6 +149,44 @@ function codexTrusted(repo) {
   const cfg = (readText(path.join(os.homedir(), '.codex', 'config.toml')) || '').toLowerCase().replace(/\\\\/g, '\\');
   const variants = [repo, repo.replace(/\//g, '\\'), repo.replace(/\\/g, '/')].map(p => p.toLowerCase());
   return variants.some(p => cfg.includes(`'${p}'`) || cfg.includes(`"${p}"`));
+}
+
+// OpenCode renders "Build · <model name> <provider name> · <variant>" below the
+// input. Only inspect that row: the prompt itself can quote the requested id.
+function opencodeModelLabel(screen) {
+  const lines = stripVTControlCharacters(screen).split(/\r?\n/).slice(-8).reverse();
+  for (const line of lines) {
+    const row = line.match(/^[\s┃│▌]*(?:Build|Plan)(?: auto)?\s+·\s+([^·┃│]+)/i);
+    if (!row) continue;
+    const label = row[1].trim().split(/\s{2,}/)[0];
+    if (label && !label.startsWith('No provider selected')) return label;
+  }
+}
+
+function opencodeModelWarning(terminal, requested) {
+  const deadline = performance.now() + 3000;
+  const poll = Math.min(Number(process.env.ORCH_TEST_POLL_MS) || 400, 400);
+  const compact = s => s.toLowerCase().replace(/[\s._-]/g, '');
+  const slash = requested.indexOf('/');
+  const id = requested.slice(slash + 1);
+  const provider = slash < 0 ? '' : requested.slice(0, slash);
+  const expected = [requested, id, id + ' ' + provider].map(compact);
+  let shown;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    sleep(poll);
+    const timeout = Math.ceil(deadline - performance.now());
+    if (timeout <= 0) break;
+    const screen = run('hc', ['read', terminal], { allowFail: true, timeout, killSignal: 'SIGKILL' });
+    if (!screen.ok) break;
+    const label = opencodeModelLabel(screen.out);
+    if (!label) continue;
+    if (expected.includes(compact(label))) return;
+    // Give the TUI a second frame to replace its startup default.
+    if (label === shown) break;
+    shown = label;
+  }
+  return shown ? `opencode shows model ${shown}, requested ${requested}`
+    : `opencode model not visible, requested ${requested}`;
 }
 
 export function cmdSpawn(argv) {
@@ -305,11 +353,11 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
   try { fs.mkdirSync(reports, { recursive: true }); }
   catch (e) { fail(`could not prepare reports directory: ${e.message}`); }
   if (!a['no-footer']) {
-    task += '\n' + (a.orchestrator ? orchestratorFooter(name, cwd, wt.branch, orchestrator) : footer(name, cwd, orchestrator, review));
+    task += '\n' + (a.orchestrator ? orchestratorFooter(name, cwd, wt.branch, orchestrator) : footer(name, cwd, orchestrator, review, a.worktree));
   }
   if (readonly) task += `\n- Read-only task: write only under ${reports}. This overrides any other output location above.`;
   if (readonly === 'enforced' && agent === 'claude') {
-    task += '\n- Search and read with the Read, Grep and Glob tools. Shell commands other than git log/diff/show/status/ls-files and the report command stop for approval, and so do pipes (| head, | grep): run git commands alone.';
+    task += '\n- Search and read with Read, Grep and Glob. Run pre-approved commands alone without pipes: git log/diff/show/status/ls-files, gh pr view/diff/checks/comment, gh pr review <n> --comment and the reporting commands.';
   }
 
   // Codex stops at a "Trust this folder?" dialog for repositories it has not trusted yet.
@@ -360,6 +408,12 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
     warnings.push(`${msg}. Recovered ${name} from hc ls as ${launch.address}`);
   }
   saveWorker(record);
+  if (agent === 'opencode' && model) {
+    try {
+      const warning = opencodeModelWarning(record.terminal, model);
+      if (warning) warnings.push(warning);
+    } catch { warnings.push(`could not check opencode model, requested ${model}`); }
+  }
   return { name, ...record, ...(warnings.length ? { warning: warnings.join(' | ') } : {}) };
 }
 
