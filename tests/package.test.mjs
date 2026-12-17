@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { VERSION } from '../bin/lib/constants.mjs';
 
+const timeout = 60_000;
 const root = fileURLToPath(new URL('../', import.meta.url));
 const manifest = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 
@@ -18,19 +19,55 @@ test('npm, orch and the Claude Code plugin use the same version', () => {
 test('npm entry installs from a package directory into a temporary home', t => {
   const cwd = mkdtempSync(path.join(root, 'tests', '.npm test-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const home = path.join(cwd, 'fake home');
   const pkg = path.join(cwd, 'node_modules', manifest.name);
-  mkdirSync(home);
   mkdirSync(pkg, { recursive: true });
   for (const file of ['package.json', ...manifest.files]) {
     cpSync(path.join(root, file), path.join(pkg, file), { recursive: true });
   }
 
+  checkPackage(cwd, pkg);
+});
+
+test('npm tarball excludes development files and installs into a temporary home', t => {
+  const cwd = mkdtempSync(path.join(root, 'tests', '.pack test-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const args = ['pack', '--ignore-scripts', '--offline', '--json', '--pack-destination', cwd];
+  // Windows Node distributions ship npm.cmd alongside node.exe. Run its JS entry directly.
+  const windows = process.platform === 'win32';
+  const npm = path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js');
+  if (windows && !existsSync(npm)) return t.skip('npm unavailable');
+  const env = { ...process.env };
+  // Windows treats environment keys case-insensitively, including inherited NPM_CONFIG_*.
+  for (const key of Object.keys(env)) {
+    if (/^npm_config_(cache|userconfig|update_notifier)$/i.test(key)) delete env[key];
+  }
+  env.npm_config_cache = path.join(cwd, 'npm-cache');
+  env.npm_config_userconfig = path.join(cwd, '.npmrc');
+  env.npm_config_update_notifier = 'false';
+  const pack = spawnSync(windows ? process.execPath : 'npm', windows ? [npm, ...args] : args,
+    { cwd: root, env, timeout, encoding: 'utf8' });
+  if (pack.error?.code === 'ENOENT') return t.skip('npm unavailable');
+  assert.equal(pack.status, 0, pack.error?.message || pack.stderr);
+  const [{ filename }] = JSON.parse(pack.stdout);
+  const tar = spawnSync('tar', ['-xzf', filename], { cwd, timeout, encoding: 'utf8' });
+  if (tar.error?.code === 'ENOENT') return t.skip('tar unavailable');
+  assert.equal(tar.status, 0, tar.error?.message || tar.stderr);
+  const pkg = path.join(cwd, 'package');
+  for (const dir of ['tests', '.github', '.orchestra']) {
+    assert.ok(!existsSync(path.join(pkg, dir)), `Unexpected tarball entry: ${dir}`);
+  }
+  checkPackage(cwd, pkg);
+});
+
+function checkPackage(cwd, pkg) {
+  const home = path.join(cwd, 'fake home');
+  mkdirSync(home);
   const env = { ...process.env, HOME: home, USERPROFILE: home, TARGET_HOME: home };
-  const entry = path.join(pkg, manifest.bin.herchestra);
+  const { bin } = JSON.parse(readFileSync(path.join(pkg, 'package.json'), 'utf8'));
+  const entry = path.join(pkg, bin.herchestra);
   function run(script, args, status = 0) {
-    const result = spawnSync(process.execPath, [script, ...args], { cwd, env, encoding: 'utf8' });
-    assert.equal(result.status, status, result.stderr || result.error?.message);
+    const result = spawnSync(process.execPath, [script, ...args], { cwd, env, timeout, encoding: 'utf8' });
+    assert.equal(result.status, status, result.error?.message || result.stderr);
     return (status === 0 ? result.stdout : result.stderr).trim();
   }
   assert.equal(run(entry, ['--version']), VERSION);
@@ -53,7 +90,7 @@ test('npm entry installs from a package directory into a temporary home', t => {
   }
   assert.deepEqual(readFileSync(path.join(home, '.config/opencode/plugin/orch-status.js')),
     readFileSync(path.join(root, 'opencode-plugin/orch-status.js')));
-  assert.equal(run(path.join(pkg, manifest.bin.orch), ['--version']), VERSION);
+  assert.equal(run(path.join(pkg, bin.orch), ['--version']), VERSION);
   assert.equal(run(path.join(home, '.herdr-orchestra/bin/orch.mjs'), ['--version']), VERSION);
 
   const codex = path.join(home, '.codex/config.toml');
@@ -73,4 +110,4 @@ test('npm entry installs from a package directory into a temporary home', t => {
   const log = run(entry, ['install']);
   assert.match(log, /^plugin marketplace add wlsdn020416\/herdr-orchestra$/m);
   assert.match(log, /^plugin install herdr-orchestra@herdr-orchestra$/m);
-});
+}
