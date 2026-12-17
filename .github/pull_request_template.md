@@ -15,10 +15,13 @@
 
 ## 검증
 
-<!-- 실제로 실행한 것만 체크하고, 결과를 적으세요 -->
+<!-- node scripts/verify.mjs로 검사하고 실제로 실행한 것만 체크하세요. 각 검사 옆에 pass/fail/skipped와 사유를 적으세요. -->
 
+- 증거 JSON 경로:
 - 검증한 HEAD SHA:
-- 검증 증거 요약 또는 경로:
+- mergeBase:
+- patchHash:
+- OS / Node 버전:
 
 - [ ] `node --check bin/orch.mjs` 및 `bin/lib/*.mjs` 전체
 - [ ] `node --test`
@@ -44,7 +47,11 @@
 
 ## 섀도 모드 기록
 
-<!-- R0·R1은 리뷰 전에 남길 리뷰어를 정하고, 나머지는 리뷰 후 채우세요. -->
+<!-- R2는 아래 항목을 지우고 “R2라 해당 없음”만 남기세요.
+R0·R1은 리뷰 전에 남길 리뷰어를 정하고, 나머지는 리뷰 후 채우세요.
+오케스트레이터는 docs/decisions/0001-review-tiers-and-evidence.md의 “섀도 모드 집계” 표에 기록하세요. -->
+
+- 변경 유형:
 
 - 한 명만 남긴다면 선택할 리뷰어:
 - 다른 리뷰어만 발견한 유효한 high·medium 지적 (없으면 0건):
