@@ -209,7 +209,7 @@ orch cleanup --all
 | `read <name>` | Read a worker's screen |
 | `wait done [<name>...] [--timeout S] [--json]` | Defaults to outstanding workers in scope. Name workers to wait for fresh reports. Exits 0 when settled, 2 on timeout (540 s by default), 3 when action is needed. |
 | `wait any\|all` | Wait for the next event or for all children to stop working |
-| `diff <name> [--brief] [--json] [-- <path>...]` | Full patch by default (`--full`). `--brief` or `--json` shows committed file statuses, line counts, totals and head SHA. |
+| `diff <name> [--full \| --brief [--json]] [-- <path>...]` | Defaults to `--stat`. Use `--full` for the entire patch or specify paths after `--` for selected patches. `--brief` or `--json` shows committed file statuses, line counts, totals and head SHA. |
 | `review <range> [--agents a,b] [--tier T] [--id ID] [--focus "text"] [--hidden]` | Start independent read-only reviews of a pinned diff |
 | `review collect <id> [--json]` | Write the merged report and print a summary or grouped JSON |
 | `review list` | List reviews and available result files |
@@ -225,11 +225,11 @@ orch cleanup --all
 | `--worktree` | Isolate in `../<repo>-wt-<name>` on branch `orch/<name>` |
 | `--tier small\|medium\|large` | Model by task size (`--model` wins) |
 | `--model <id>` | Pick a model directly |
-| `--readonly` | Write only under the main repository’s `.orchestra/reports/`. Spawn JSON and state show `readonly` as `"enforced"` for Claude, `"advisory"` for Codex and OpenCode, or `false` without this flag. Claude limits built-in tools and pre-approves reads, Git inspection, `npm pack --dry-run`, report writes and reporting commands. Claude must use only Write/Edit tools to create or update report and review files. Shell writes can trigger approval prompts. The Codex sandbox blocked `hc send` on Windows. |
+| `--readonly` | Write only under the main repository’s `.orchestra/reports/`. Spawn JSON and state show `readonly` as `"enforced"` for Claude, `"advisory"` for Codex and OpenCode, or `false` without this flag. Claude limits built-in tools and pre-approves reads, Git inspection, `npm pack --dry-run --ignore-scripts`, report writes and reporting commands. Claude must use only Write/Edit tools to create or update report and review files. Shell writes can trigger approval prompts. The Codex sandbox blocked `hc send` on Windows. |
 | `--require-enforced` | Use with `--readonly` to reject advisory workers before creating a reservation, worktree or pane. |
-| `--orchestrator` | Sub-orchestrator for a large work stream: runs its own workers in its own worktree and tab, merges them into its branch (one level only) |
+| `--orchestrator` | Sub-orchestrator for a large work stream: runs its own workers in its own worktree, merges them into its branch (one level only) |
 | `--branch <b>` | Branch name |
-| `--tab auto\|here\|new\|<id>` | The default `auto` prefers the orchestrator’s tab. `new` uses the `orch` tab. If the unsplit window measures under 160 columns, both start the worker in the background and return a JSON `warning`. Use `orch read <name>` to check it. Specify `here` or a tab ID to force a pane even in a narrow window. |
+| `--tab auto\|here\|new\|<id>` | The default `auto` prefers the orchestrator’s tab. `new` uses the `orch` tab. If the unsplit window measures under 160 columns, both start the worker in the background and return a JSON `warning`. Sub-orchestrators also start without a dedicated tab in this case. Use `orch read <name>` to check it. Specify `here` or a tab ID to force a pane even in a narrow window. |
 | `--hidden` | No pane, run in the background |
 | `--task-file <f>` | Read the task from a file |
 | `--allow-push` | Do not block pushes in the worktree |

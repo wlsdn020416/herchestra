@@ -60,9 +60,9 @@ export function chooseTab(tabOpt, cwd, state, l = layout(), { tabName = ORCH_TAB
   // Even a new tab starts with a shell that the first worker would split.
   if (visible?.terminals?.length === 1 && root && root < 2 * MIN_WORKER_COLS) {
     if (tabOpt === 'here') {
-      throw new Error(`window too narrow for two ${MIN_WORKER_COLS}-column panes: widen it or use --hidden, --tab here or a tab ID`);
+      throw new Error('cannot locate the current tab: use --hidden or specify a tab ID');
     }
-    return { tab: null, warning: `window ${root} cols is too narrow; started hidden, view it with hc read / orch read` };
+    return { tab: null, warning: `window ${root} cols is too narrow; started hidden` };
   }
   const canSplit = splitCheck(visible, root);
   if (!forceNew) {

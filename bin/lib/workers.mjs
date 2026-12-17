@@ -462,19 +462,24 @@ function briefDiff(repo, range, paths, head, json) {
 export function cmdDiff(argv) {
   const a = parseArgs(argv, { flags: ['full', 'brief', 'json'] });
   const [name, ...paths] = a._;
-  if (!name || (a.full && (a.brief || a.json))) die('usage: orch diff <name> [--full | --brief [--json]] [-- <path>...]');
+  const summary = a.brief || a.json;
+  const pathCount = argv.includes('--') ? argv.length - argv.indexOf('--') - 1 : 0;
+  if (!name || (a.full && summary) || (!summary && paths.length !== pathCount)) {
+    die('usage: orch diff <name> [--full | --brief [--json]] [-- <path>...]');
+  }
   const { worktree } = worker(loadState(), name);
   if (!worktree) die(`${name} has no worktree`);
   const { repo, branch } = worktree;
   const base = worktree.base || 'main';
-  if (a.brief || a.json) {
+  if (summary) {
     const head = run('git', ['-C', repo, 'rev-parse', '--verify', `refs/heads/${branch}`]).out;
     return briefDiff(repo, `${base}...${head}`, paths, head, a.json);
   }
   console.log(run('git', ['-C', repo, 'log', '--oneline', `${base}..${branch}`, '--', ...paths], { allowFail: true }).out || '(no commits yet)');
   const uncommitted = run('git', ['-C', worktree.path, 'status', '--porcelain', '--', ...paths], { allowFail: true }).out;
   if (uncommitted) console.log(`uncommitted in worktree:\n${uncommitted}`);
-  passthrough('git', ['-C', repo, 'diff', `${base}...${branch}`, '--', ...paths]);
+  const format = a.full || paths.length ? [] : ['--stat'];
+  passthrough('git', ['-C', repo, 'diff', ...format, `${base}...${branch}`, '--', ...paths]);
 }
 
 export function cmdMerge(argv) {
