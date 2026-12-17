@@ -13,14 +13,14 @@ If `HC_TERMINAL_ID` is empty you are not inside Herdr: say so and stop.
 
 `orch` wraps the error-prone parts (labels, quoting, report protocol, worktrees, Codex's extra Enter, cleanup). Use it instead of building `hc run` commands by hand.
 
-- Installed by the herdr-orchestra install script at `~/.herdr-orchestra/bin/orch.mjs`. Call it as `node ~/.herdr-orchestra/bin/orch.mjs <command>` (PowerShell: `node $HOME\.herdr-orchestra\bin\orch.mjs <command>`), or `orch` if it is on PATH. Needs Node 18+.
+- After installation, run `node "$HOME/.herdr-orchestra/bin/orch.mjs" <command>` or use `orch` if it is on PATH. Requires Node 18+.
 - Missing? Tell the user to run the install script from https://github.com/wlsdn020416/herdr-orchestra, or fall back to plain `hc` as described in the `herdr-app` skill.
 - Run it from the repository you are orchestrating: it keeps its state in `<repo>/.orchestra/state.json` (git-excluded automatically).
 - Start with `orch doctor`: it checks hc, the Herdr window, which agents are on PATH, and the approval settings.
 
 | Command | What it does |
 |---|---|
-| `orch spawn <agent> <name> [--tier S\|M\|L] [--model M] [--worktree] [--readonly] [--orchestrator] [--tab auto\|here\|new] [--hidden] <task>` | start a visible worker with its first task and the report protocol appended |
+| `orch spawn <agent> <name> [--tier small\|medium\|large] [--model M] [--worktree] [--readonly] [--orchestrator] [--tab auto\|here\|new] [--hidden] <task>` | start a visible worker with its first task and the report protocol appended |
 | `orch status` | workers, terminals, hc status, branches |
 | `orch send <name> <text>` | message a worker (adds the Enter Codex sometimes needs) |
 | `orch read <name> [--lines N]` | its screen and history |
@@ -54,7 +54,7 @@ Judge each piece and pass `--tier small|medium|large`; orch maps it to a model p
 | medium | ordinary feature work across several files with tests | endpoint + tests, UI component, refactor inside one module |
 | large | ambiguous or risky work that needs deep reasoning | architecture, concurrency or security bugs, cross-module refactors, hard debugging |
 
-Default to the smallest tier that can do the job; escalate (respawn with a larger tier) if a worker reports STUCK or its result fails review. Defaults: Claude haiku/sonnet/opus, Codex reasoning effort low/medium/high, OpenCode its own default until the user maps models in `~/.herdr-orchestra/config.json` or `orch.config.json` at the repo root:
+Default to the smallest tier that can do the job; escalate (respawn with a larger tier) if a worker reports STUCK or its result fails review. Defaults: Claude haiku/sonnet/opus, Codex reasoning effort low/medium/high, OpenCode its own default until the user maps models in `"$HOME/.herdr-orchestra/config.json"` or `orch.config.json` at the repo root:
 
 ```json
 { "tiers": { "opencode": { "small": "opencode/deepseek-v4.1-flash", "medium": "opencode/claude-sonnet-5-5", "large": "opencode/claude-opus-5-5" },
