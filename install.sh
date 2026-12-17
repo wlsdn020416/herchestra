@@ -59,8 +59,8 @@ if [ "$SKIP_PLUGIN" = 1 ] || [ "$TARGET_HOME" != "$HOME" ]; then
   step 'Claude Code plugin: skipped'
 elif command -v claude >/dev/null 2>&1; then
   step 'Claude Code plugin'
-  claude plugin marketplace add "$REPO"
-  claude plugin install herdr-orchestra@herdr-orchestra
+  claude plugin marketplace add "$REPO" || note 'already registered? run: claude plugin marketplace update herdr-orchestra'
+  claude plugin install herdr-orchestra@herdr-orchestra || note 'already installed? run: claude plugin update herdr-orchestra@herdr-orchestra'
 else
   step 'Claude Code not found: install it, then run'
   note "claude plugin marketplace add \"$REPO\""
@@ -81,7 +81,7 @@ if [ "$FULL" = 1 ]; then
     !intable { for (k in want) if ($0 ~ "^[ \t]*" k "[ \t]*=") { print k " = " want[k]; done[k]=1; next } }
     { print }
     END { if (!intable) for (k in want) if (!(k in done)) print k " = " want[k] }
-  ' "$CFG" > "$CFG.tmp" && mv "$CFG.tmp" "$CFG"
+  ' "$CFG" > "$CFG.tmp" && cat "$CFG.tmp" > "$CFG" && rm -f "$CFG.tmp"
   note "$CFG"
 
   step 'OpenCode: permission=allow'
@@ -99,12 +99,12 @@ if [ "$FULL" = 1 ]; then
     backup "$OC"; printf '%s\n' "$FRESH" > "$OC"
   elif grep -Eq '"permission"[[:space:]]*:[[:space:]]*"[a-z]+"' "$OC"; then
     backup "$OC"
-    sed -E 's/"permission"[[:space:]]*:[[:space:]]*"[a-z]+"/"permission": "allow"/' "$OC" > "$OC.tmp" && mv "$OC.tmp" "$OC"
+    sed -E 's/"permission"[[:space:]]*:[[:space:]]*"[a-z]+"/"permission": "allow"/' "$OC" > "$OC.tmp" && cat "$OC.tmp" > "$OC" && rm -f "$OC.tmp"
   elif grep -q '"permission"' "$OC"; then
     note "permission is already an object in $OC. Not changed: set it to \"allow\" by hand."
   else
     backup "$OC"
-    awk '!done && /\{/ { sub(/\{/, "{\n  \"permission\": \"allow\","); done=1 } { print }' "$OC" > "$OC.tmp" && mv "$OC.tmp" "$OC"
+    awk '!done && /\{/ { sub(/\{/, "{\n  \"permission\": \"allow\","); done=1 } { print }' "$OC" > "$OC.tmp" && cat "$OC.tmp" > "$OC" && rm -f "$OC.tmp"
   fi
   note "$OC"
   note 'OpenCode 2.x uses a different format: "permissions": [{ "action": "*", "resource": "*", "effect": "allow" }]'
