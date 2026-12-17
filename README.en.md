@@ -68,7 +68,9 @@ npx herchestra install
 
 This installs the skills, plugins and `orch` on Windows, macOS and Linux. Append `--skip-plugin` to skip Claude Code plugin registration. Use `--full-access` only in a trusted environment because it disables approval prompts in Codex and OpenCode.
 
-To put `orch` and `herchestra` on PATH, run `npm i -g herchestra`. Then run `herchestra install` to install the skills and plugins.
+To put `orch` and `herchestra` on PATH, run `npm i -g herchestra`. Then run `herchestra install` to install the skills and plugins. If another tool already provides `orch`, use `npx herchestra install` to avoid a global command conflict.
+
+The npm installer registers the GitHub repository `wlsdn020416/herdr-orchestra` as the Claude Code marketplace. Installing from a Git clone registers the local checkout.
 
 ### Install from Git
 

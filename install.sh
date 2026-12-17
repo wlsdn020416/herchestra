@@ -56,16 +56,18 @@ chmod +x "$ORCH_BIN/orch" "$ORCH_BIN/orch.mjs"
 note "$ORCH_BIN (run: node \"$ORCH_BIN/orch.mjs\" help, or add $ORCH_BIN to PATH)"
 command -v node >/dev/null 2>&1 || note 'warning: node is not on PATH; orch needs Node 18+'
 
-# 2. Claude Code plugin
+# 2. Claude Code plugin. A Git checkout can be updated locally, an npm cache can disappear.
+MARKETPLACE=wlsdn020416/herdr-orchestra
+if [ -e "$REPO/.git" ]; then MARKETPLACE=$REPO; fi
 if [ "$SKIP_PLUGIN" = 1 ] || [ "$TARGET_HOME" != "$HOME" ]; then
   step 'Claude Code plugin: skipped'
 elif command -v claude >/dev/null 2>&1; then
   step 'Claude Code plugin'
-  claude plugin marketplace add "$REPO" || note 'already registered? run: claude plugin marketplace update herdr-orchestra'
+  claude plugin marketplace add "$MARKETPLACE" || note 'already registered? run: claude plugin marketplace update herdr-orchestra'
   claude plugin install herdr-orchestra@herdr-orchestra || note 'already installed? run: claude plugin update herdr-orchestra@herdr-orchestra'
 else
   step 'Claude Code not found: install it, then run'
-  note "claude plugin marketplace add \"$REPO\""
+  note "claude plugin marketplace add \"$MARKETPLACE\""
   note 'claude plugin install herdr-orchestra@herdr-orchestra'
 fi
 

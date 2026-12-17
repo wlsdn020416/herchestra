@@ -39,7 +39,7 @@ sh tests/install.test.sh           # installer tests in a temporary home
 claude plugin validate .           # plugin manifest check (if Claude Code is installed)
 ```
 
-Run all of them before you report work as done. CI (`.github/workflows/ci.yml`) runs them on ubuntu and windows with Node 20 and 24, plus shellcheck.
+Run all of them before you report work as done. CI (`.github/workflows/ci.yml`) runs them on ubuntu and windows with Node 18, 20 and 24, plus shellcheck.
 
 ## Rules for code
 
@@ -81,7 +81,7 @@ Use SemVer. Bump the patch for fixes, the minor for new commands or flags, and t
 2. Set `version` in both `package.json` and `.claude-plugin/plugin.json` and `VERSION` in `bin/lib/constants.mjs` to `X.Y.Z`. Move the Unreleased notes in `CHANGELOG.md` under `## X.Y.Z (YYYY-MM-DD)`.
 3. Commit, run `node scripts/verify.mjs` on the clean commit and inspect `npm pack --dry-run`. Push the branch and open a PR titled `chore: X.Y.Z 릴리스` (pushing workflow files needs a token with the `workflow` scope).
 4. After the orchestrator squash-merges the PR, run `git switch main && git pull`. Tag the merged commit with `git tag vX.Y.Z && git push origin vX.Y.Z`.
-5. Check the Release workflow. It runs CI, verifies the tag against the npm version and creates a GitHub Release from that changelog section. It publishes to npm with provenance only when `NPM_TOKEN` is set. The npm package name is `herchestra` (the name `herdr-orchestra` on npm belongs to an unrelated project).
+5. Check the Release workflow. It runs CI and checks that the tag points to a commit on `main` and matches a stable npm version. If `NPM_TOKEN` is set, it publishes to npm with provenance before creating the GitHub Release from the changelog. Without a token it creates only the GitHub Release. The npm package name is `herchestra` (the name `herdr-orchestra` on npm belongs to an unrelated project).
 
 To update Claude Code, run `claude plugin marketplace update herdr-orchestra` and `claude plugin update herdr-orchestra@herdr-orchestra`, then re-run the installer.
 

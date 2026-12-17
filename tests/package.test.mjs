@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -31,10 +31,16 @@ test('npm entry installs from a package directory into a temporary home', t => {
   function run(script, args, status = 0) {
     const result = spawnSync(process.execPath, [script, ...args], { cwd, env, encoding: 'utf8' });
     assert.equal(result.status, status, result.stderr || result.error?.message);
-    return result.stdout.trim();
+    return (status === 0 ? result.stdout : result.stderr).trim();
   }
   assert.equal(run(entry, ['--version']), VERSION);
-  assert.match(run(entry, ['help']), /herchestra install/);
+  const help = run(entry, ['help']);
+  assert.equal(help.split('\n')[0], `herchestra ${VERSION}`);
+  for (const command of ['install', 'help', '--version']) {
+    assert.ok(help.includes(`herchestra ${command}`));
+  }
+  assert.doesNotMatch(help, /herdr-orchestra/);
+  assert.match(run(entry, ['unknown'], 2), /See herchestra help\./);
   run(entry, ['install', '--full-access', '--unknown'], 2);
   assert.ok(!existsSync(path.join(home, '.codex')));
 
@@ -56,4 +62,15 @@ test('npm entry installs from a package directory into a temporary home', t => {
   run(entry, ['install', '--full-access', '--skip-plugin']);
   assert.match(readFileSync(codex, 'utf8'), /approval_policy = "never"/);
   assert.equal(JSON.parse(readFileSync(opencode, 'utf8')).permission, 'allow');
+
+  // Exercise the actual npm entry and platform installer without touching Claude Code.
+  const windows = process.platform === 'win32';
+  const pathKey = Object.keys(env).find(key => key.toUpperCase() === 'PATH');
+  env[pathKey] = cwd + path.delimiter + env[pathKey];
+  writeFileSync(path.join(cwd, windows ? 'claude.cmd' : 'claude'), windows
+    ? '@echo %*\r\n'
+    : '#!/bin/sh\necho "$@"\n', { mode: 0o755 });
+  const log = run(entry, ['install']);
+  assert.match(log, /^plugin marketplace add wlsdn020416\/herdr-orchestra$/m);
+  assert.match(log, /^plugin install herdr-orchestra@herdr-orchestra$/m);
 });
