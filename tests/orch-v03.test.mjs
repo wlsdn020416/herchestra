@@ -314,10 +314,12 @@ test('review pins both endpoints, saves the exact diff and launches independent 
   const dir = path.join(fx.cwd, '.orchestra', 'reviews', 'demo');
   const agents = ['claude', 'codex'];
   const reviewers = ['demo-claude', 'demo-codex'];
-  assert.deepEqual(JSON.parse(succeed(result)), { id: 'demo', dir, base, head, reviewers });
+  // one changed line: the reviewers are sized medium automatically
+  assert.deepEqual(JSON.parse(succeed(result)), { id: 'demo', dir, base, head, tier: 'medium', reviewers });
   assert.match(result.stderr, /orch wait all.*orch review collect demo/);
   const meta = JSON.parse(readFileSync(path.join(dir, 'meta.json'), 'utf8'));
-  assert.deepEqual(meta, { id: 'demo', range, base, head, agents, focus, started: meta.started, results: meta.results });
+  assert.deepEqual(meta, { id: 'demo', range, base, head, agents, focus, started: meta.started, results: meta.results,
+    tier: 'medium', tierSource: 'auto' });
   const results = path.join(fx.cwd, '.orchestra', 'reports', meta.results);
   assert.ok(Date.parse(meta.started));
   const patch = readFileSync(path.join(dir, 'diff.patch'), 'utf8');
@@ -330,7 +332,7 @@ test('review pins both endpoints, saves the exact diff and launches independent 
     const w = state.workers[reviewers[i]];
     assert.equal(w.readonly, agent === 'claude' ? 'enforced' : 'advisory');
     assert.equal(w.review, 'demo');
-    assert.equal(w.tier, 'large');
+    assert.equal(w.tier, 'medium');
     assert.equal(w.worktree, null);
     assert.deepEqual(calls[i].slice(0, 7), ['run', '--bg', '--json', '--name', reviewers[i], '--cwd', fx.cwd]);
     const task = calls[i].at(-1);
@@ -352,6 +354,19 @@ test('review pins both endpoints, saves the exact diff and launches independent 
   commit(fx, 'move head', '--allow-empty');
   assert.equal(run([cli, 'review', range, '--hidden', '--id', 'demo'], fx).status, 1);
   assert.equal(JSON.parse(readFileSync(path.join(dir, 'meta.json'), 'utf8')).head, head);
+});
+
+test('review sizes reviewers by changed lines unless --tier is given', t => {
+  const fx = fixture(t, { useGit: true });
+  fx.env.ORCH_TEST_REPLIES = '{}';
+  gitOutput(fx, 'init', '-b', 'main');
+  commit(fx, 'base', '--allow-empty');
+  writeFileSync(path.join(fx.cwd, 'big'), 'x\n'.repeat(300));
+  gitOutput(fx, 'add', 'big');
+  commit(fx, 'big');
+  const start = (...extra) => JSON.parse(succeed(run([cli, 'review', 'HEAD~1..HEAD', '--hidden', ...extra], fx))).tier;
+  assert.equal(start('--id', 'r1'), 'large');
+  assert.equal(start('--id', 'r2', '--tier', 'small'), 'small');
 });
 
 test('review validates the whole request before creating files or starting any worker', t => {

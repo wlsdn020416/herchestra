@@ -1045,6 +1045,21 @@ function reviewTask({ id, head, focus }, pinned, agent, results) {
   ].join('\n');
 }
 
+// Lines added plus deleted in a pinned range (binary files count as 0).
+function changedLines(pinned, root) {
+  const r = run('git', ['diff', '--numstat', '--no-color', '--no-ext-diff', pinned, '--'], { cwd: root, allowFail: true });
+  if (!r.ok) return null;
+  return r.out.split(/\r?\n/).reduce((sum, line) => {
+    const [add, del] = line.split('\t');
+    return sum + (Number(add) || 0) + (Number(del) || 0);
+  }, 0);
+}
+
+const REVIEW_LARGE_FROM = 300; // changed lines
+function autoReviewTier(lines) {
+  return lines !== null && lines < REVIEW_LARGE_FROM ? 'medium' : 'large';
+}
+
 function startReview(argv, root, reviews) {
   const a = parseArgs(argv, { flags: ['hidden'], opts: ['agents', 'tier', 'id', 'focus'] });
   const [range] = a._;
@@ -1063,9 +1078,11 @@ function startReview(argv, root, reviews) {
   const started = new Date().toISOString();
   const id = a.id ?? 'r-' + started.slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
   // The shared reports directory can contain other worktrees' reviews with the same id.
-  const meta = { id, range, base, head, agents, focus: a.focus ?? '', started, results: `review-${randomUUID()}` };
+  // Without --tier, size the reviewers by the diff: a small change does not need the largest models.
+  const tier = a.tier ?? autoReviewTier(changedLines(pinned, root));
+  const meta = { id, range, base, head, agents, focus: a.focus ?? '', started, results: `review-${randomUUID()}`,
+    tier, tierSource: a.tier ? 'option' : 'auto' };
   const results = path.join(reportsDir(root), meta.results);
-  const tier = a.tier ?? 'large';
   const plans = agents.map(agent => prepareSpawn({
     _: [agent, `${id}-${agent}`, reviewTask(meta, pinned, agent, results)],
     tier, readonly: true, hidden: a.hidden, cwd: root,
@@ -1101,7 +1118,7 @@ function startReview(argv, root, reviews) {
     fs.rmSync(dir, { recursive: true, force: true });
     die(e.message);
   }
-  console.log(JSON.stringify({ id, dir, base, head, reviewers }, null, 2));
+  console.log(JSON.stringify({ id, dir, base, head, tier, reviewers }, null, 2));
   console.error('Next: orch wait all, then orch review collect ' + id);
 }
 
@@ -1417,7 +1434,8 @@ usage:
                                   all: until no child is working
   orch diff <name> [--full]       commits and changes on a worker's branch
   orch review <range> [--agents a,b] [--tier small|medium|large] [--id <id>] [--focus "<text>"] [--hidden]
-                                  independent reviews of A...B or A..B (default: claude,codex, large)
+                                  independent reviews of A...B or A..B (default: claude,codex;
+                                  tier medium under ${REVIEW_LARGE_FROM} changed lines, else large)
   orch review collect <id> [--json]
                                   group findings and write report.md
   orch review list                show reviews and available result files

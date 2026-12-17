@@ -205,7 +205,7 @@ After a context reset, run `orch status`. The REPORT column shows the latest out
 
 ## Independent review
 
-Pick at least two different agents who did not write the change. In Claude Code, run `/herdr-orchestra:review main...topic`. With the CLI, the defaults are `claude,codex` and `--tier large`.
+Pick at least two different agents who did not write the change. In Claude Code, run `/herdr-orchestra:review main...topic`. With the CLI, the defaults are `claude,codex`, and the tier is `medium` under 300 changed lines, otherwise `large` (`--tier` overrides).
 
 ```sh
 orch review main...topic --agents claude,codex --id auth --focus "Token expiry"

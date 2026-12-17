@@ -205,7 +205,7 @@ orch cleanup --all
 
 ## 독립 리뷰
 
-코드 작성에 참여하지 않은 서로 다른 에이전트를 두 개 이상 고르세요. Claude Code에서는 `/herdr-orchestra:review main...topic`을 실행합니다. CLI 기본값은 `claude,codex`와 `--tier large`입니다.
+코드 작성에 참여하지 않은 서로 다른 에이전트를 두 개 이상 고르세요. Claude Code에서는 `/herdr-orchestra:review main...topic`을 실행합니다. CLI 기본값은 `claude,codex`이고, 크기는 바뀐 줄이 300줄 미만이면 `medium`, 그 이상이면 `large`로 자동 선택됩니다(`--tier`로 지정 가능).
 
 ```sh
 orch review main...topic --agents claude,codex --id auth --focus "토큰 만료"
