@@ -78,7 +78,7 @@ const shellRules = (cmds, suffix = ':*') => cmds.flatMap(c => [`Bash(${c}${suffi
 const CLAUDE_READONLY = ['Read', 'Grep', 'Glob',
   ...shellRules(['npm pack --dry-run --ignore-scripts'], ''),
   ...shellRules(['git log', 'git diff', 'git show', 'git status', 'git ls-files',
-    'gh pr view', 'gh pr diff', 'gh pr checks', 'gh pr comment']),
+    'gh pr list', 'gh pr view', 'gh pr diff', 'gh pr checks', 'gh pr comment']),
   // A trailing space + wildcard after another wildcard requires an argument.
   ...shellRules(['gh pr review * --comment', 'gh pr review * --comment *'], '')];
 
@@ -362,7 +362,7 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
   if (readonly) task += `\n- Read-only task: write only under ${reports}. This overrides any other output location above.`;
   if (readonly === 'enforced' && agent === 'claude') {
     task += '\n- Search and read with Read, Grep and Glob. Create and update files with the Write/Edit tools only, never the shell (including heredocs and redirection).';
-    task += '\n- Run only these pre-approved shell commands, one at a time without pipes: git log/diff/show/status/ls-files, npm pack --dry-run --ignore-scripts, gh pr view/diff/checks/comment, gh pr review <n> --comment and the reporting commands.';
+    task += '\n- Run only these pre-approved shell commands, one at a time without pipes: git log/diff/show/status/ls-files, npm pack --dry-run --ignore-scripts, gh pr list/view/diff/checks/comment, gh pr review <n> --comment and the reporting commands.';
   }
 
   // Codex stops at a "Trust this folder?" dialog for repositories it has not trusted yet.

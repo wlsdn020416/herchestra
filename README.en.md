@@ -225,7 +225,7 @@ orch cleanup --all
 | `--worktree` | Isolate in `../<repo>-wt-<name>` on branch `orch/<name>` |
 | `--tier small\|medium\|large` | Model by task size (`--model` wins) |
 | `--model <id>` | Pick a model directly |
-| `--readonly` | Write only under the main repository’s `.orchestra/reports/`. Spawn JSON and state show `readonly` as `"enforced"` for Claude, `"advisory"` for Codex and OpenCode, or `false` without this flag. Claude limits built-in tools and pre-approves reads, Git inspection, `npm pack --dry-run --ignore-scripts`, report writes and reporting commands. Claude must use only Write/Edit tools to create or update report and review files. Shell writes can trigger approval prompts. The Codex sandbox blocked `hc send` on Windows. |
+| `--readonly` | Write only under the main repository’s `.orchestra/reports/`. Spawn JSON and state show `readonly` as `"enforced"` for Claude, `"advisory"` for Codex and OpenCode, or `false` without this flag. Claude limits built-in tools and pre-approves reads, Git inspection, `gh pr list`, `gh pr diff`, `npm pack --dry-run --ignore-scripts`, report writes and reporting commands. Claude must use only Write/Edit tools to create or update report and review files. Shell writes can trigger approval prompts. The Codex sandbox blocked `hc send` on Windows. |
 | `--require-enforced` | Use with `--readonly` to reject advisory workers before creating a reservation, worktree or pane. |
 | `--orchestrator` | Sub-orchestrator for a large work stream: runs its own workers in its own worktree, merges them into its branch (one level only) |
 | `--branch <b>` | Branch name |

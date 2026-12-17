@@ -271,7 +271,7 @@ test('Claude --readonly limits built-ins and only permits report edits', (t) => 
     assert.deepEqual(tools.filter(rule => rule.startsWith(shell + '(npm')), [`${shell}(npm pack --dry-run --ignore-scripts)`]);
     // Exact set excludes generic gh, pr or review access, merge, approve, edit and api.
     assert.deepEqual(tools.filter(rule => rule.startsWith(shell + '(gh')), [
-      'gh pr view:*', 'gh pr diff:*', 'gh pr checks:*', 'gh pr comment:*',
+      'gh pr list:*', 'gh pr view:*', 'gh pr diff:*', 'gh pr checks:*', 'gh pr comment:*',
       'gh pr review * --comment', 'gh pr review * --comment *',
     ].map(rule => `${shell}(${rule})`));
     for (const flag of ['--approve', '-a', '--request-changes', '-r']) {
@@ -291,8 +291,17 @@ test('Claude --readonly limits built-ins and only permits report edits', (t) => 
   const task = JSON.parse(readFileSync(fx.hcLog, 'utf8')).at(-1);
   assert.ok(task.includes('write only under ' + reports));
   assert.match(task, /Write\/Edit tools only, never the shell/);
-  assert.match(task, /Run only these pre-approved shell commands.*npm pack --dry-run --ignore-scripts/);
+  assert.match(task, /Run only these pre-approved shell commands.*npm pack --dry-run --ignore-scripts.*gh pr list/);
   assert.equal(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo.readonly, 'enforced');
+});
+
+test('Claude --readonly does not pre-approve git fetch with a default remote', t => {
+  const fx = fixture(t, { useGit: true });
+  gitOutput(fx, 'init');
+  gitOutput(fx, 'remote', 'add', 'origin', 'example');
+  const argv = spawnArgv(fx, 'claude', '--readonly');
+  assert.doesNotMatch(argv[argv.indexOf('--allowedTools') + 1], /git fetch/);
+  assert.doesNotMatch(JSON.parse(readFileSync(fx.hcLog, 'utf8')).at(-1), /git fetch/);
 });
 
 for (const agent of ['opencode', 'codex']) {
@@ -671,9 +680,19 @@ test('merge with a successful check creates a two-parent commit on main', (t) =>
 
   const output = succeed(run([cli, 'merge', 'w1', '--check', 'echo orch-v03-check'], main));
   assert.match(output, /^orch-v03-check\s*$/m);
-  assert.match(output, /^check passed$/m);
+  assert.match(output, /^check passed in \d+\.\ds$/m);
   assert.equal(gitOutput(main, 'log', '-1', '--format=%P'), `${base} ${workerHead}`);
   assert.equal(gitOutput(main, 'show', 'HEAD:worker.txt'), 'worker output');
+});
+
+test('merge times failed checks and keeps the original undo command', t => {
+  const { main, worktree } = workerFixture(t);
+  const base = gitOutput(main, 'rev-parse', 'HEAD');
+  commit(worktree, 'Worker change', '--allow-empty');
+  const result = run([cli, 'merge', 'w1', '--check', 'exit 3'], main);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /^orch: check failed in \d+\.\ds after merge \(exit 3\)\./m);
+  assert.ok(result.stderr.includes(`Undo with: git -C "${main.cwd}" reset --hard ${base}`));
 });
 
 test('merge refuses a worktree with uncommitted changes', (t) => {
