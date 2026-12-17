@@ -114,7 +114,7 @@ orch merge tiers --check "node --test tests/resolve.test.mjs tests/tier-models.t
 ### 최종 증거와 PR
 
 - 통합 담당자인 오케스트레이터 한 명이 매 push 직전의 마지막 편집과 검증을 맡는다.
-- 마지막 변경을 커밋한다. 깨끗한 최종 통합 HEAD에서 `node scripts/verify.mjs --base main`을 실행한다. `--body <파일>`을 붙이면 실패한 검사가 없을 때(skipped 포함) PR 본문의 `## 검증` 또는 `## 검증 증거` 안에서 증거 JSON 경로와 요약(총 소요 시간 포함)을 채우고 템플릿의 HEAD SHA, mergeBase, patchHash, OS / Node 버전을 갱신한다.
+- 마지막 변경을 커밋한다. 깨끗한 최종 통합 HEAD에서 `node scripts/verify.mjs --base main`을 실행한다. `--body <파일>`을 붙이면 실패한 검사가 없을 때(skipped 포함) PR 본문의 `## 검증` 또는 `## 검증 증거` 안에서 증거 JSON 경로와 요약(총 소요 시간 포함)을 채우고 템플릿의 HEAD SHA, mergeBase, patchHash, OS / Node 버전을 갱신한다. 이전 요약 블록과 증거 경로 필드만 바꾸고, 칸이 없으면 추가하며, 칸 안의 코드 블록이 닫히지 않았으면 검사 전에 실패한다.
 - `.orchestra/verify/<HEAD SHA>.md`의 요약과 같은 이름의 JSON 경로를 PR 본문에 적는다. 작업자 JSON으로 대체하지 않는다.
 - SHA나 환경이 바뀌면 전체 검사를 다시 실행하고 PR의 증거를 갱신한다. skipped는 사유를 적고 필수 검사 누락을 해소한다.
 - 검사나 CI가 실패하면 다음 push와 병합을 멈춘다. PR의 실패 인계 칸에 한 줄로 남긴다. 개설 전에는 `.orchestra/handoff.md`에 쓴다. 중단 사유를 모르면 `미상`으로 쓴다.
