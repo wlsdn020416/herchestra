@@ -25,6 +25,9 @@ If `HC_TERMINAL_ID` is empty you are not inside Herdr: say so and stop.
 | `orch send <name> <text>` | message a worker (adds the Enter Codex sometimes needs) |
 | `orch read <name> [--lines N]` | its screen and history |
 | `orch wait any\|all [--timeout S]` | wait for children (`hc wait --children`) |
+| `orch diff <name> [--full]` | commits and changes on the worker's branch |
+| `orch merge <name> [--check "<cmd>"]` | merge its branch with `--no-ff`, abort on conflict, then run the check |
+| `orch models` | the model behind each agent and tier, and where to configure it |
 | `orch cleanup <name...>\|--all [--force]` | stop workers, remove clean worktrees (branches kept), close the orch tab |
 
 Long tasks: write them to a file and pass `--task-file <file>`.
@@ -41,6 +44,23 @@ The agent (harness) and the model are separate choices. No role is fixed to an a
 
 Without `--model` each agent uses its own default. Which models actually work depends on the user's accounts and plans: check `opencode models` and ask before choosing a paid model the user has not used.
 
+### Pick the model size per task (`--tier`)
+
+Judge each piece and pass `--tier small|medium|large`; orch maps it to a model per agent (`orch models` shows the mapping). An explicit `--model` wins.
+
+| Tier | Use for | Examples |
+|---|---|---|
+| small | mechanical, well-specified, one or two files, easy to verify | rename, docs, config, formatting, simple tests, boilerplate |
+| medium | ordinary feature work across several files with tests | endpoint + tests, UI component, refactor inside one module |
+| large | ambiguous or risky work that needs deep reasoning | architecture, concurrency or security bugs, cross-module refactors, hard debugging |
+
+Default to the smallest tier that can do the job; escalate (respawn with a larger tier) if a worker reports STUCK or its result fails review. Defaults: Claude haiku/sonnet/opus, Codex reasoning effort low/medium/high, OpenCode its own default until the user maps models in `~/.herdr-orchestra/config.json` or `orch.config.json` at the repo root:
+
+```json
+{ "tiers": { "opencode": { "small": "opencode/deepseek-v4.1-flash", "medium": "opencode/claude-sonnet-5-5", "large": "opencode/claude-opus-5-5" },
+             "codex": { "large": { "model": "gpt-6.2-sol", "effort": "high" } } } }
+```
+
 ## 1. Plan before launching
 
 - Split the work into independent pieces with no overlapping files. If two pieces must touch the same file, run them one after the other.
@@ -50,11 +70,14 @@ Without `--model` each agent uses its own default. Which models actually work de
 ## 2. Launch
 
 ```sh
-orch spawn opencode api-auth --worktree --model opencode/claude-sonnet-5-5 "Add token refresh to src/auth/. Only change files in src/auth/ and tests/auth/. Done when npm test passes."
-orch spawn codex landing-ui --worktree "Restyle web/landing.html and web/landing.css. Only those two files. Done when the page renders without console errors."
+orch spawn opencode api-auth --worktree --tier medium "Add token refresh to src/auth/. Only change files in src/auth/ and tests/auth/. Commit on your branch. Done when npm test passes."
+orch spawn codex landing-ui --worktree --tier small "Restyle web/landing.html and web/landing.css. Only those two files. Commit on your branch. Done when the page renders without console errors."
 ```
 
-- `--worktree` creates `../<repo>-wt-<name>` on branch `orch/<name>`. Use it for every worker that writes code when more than one worker runs. Read-only workers (review, research) can skip it.
+- `--worktree` creates `../<repo>-wt-<name>` on branch `orch/<name>` and blocks `git push` there with a worktree-only pre-push hook (`--allow-push` to permit; `--no-verify` can still bypass it). Use it for every worker that writes code when more than one worker runs. Read-only workers (review, research) can skip it.
+- Ask writing workers to commit on their branch; `orch merge` refuses a worktree with uncommitted changes.
+- Claude workers get `hc send` pre-approved for the report; other shell commands still ask unless you pass a permission mode, e.g. `--agent-arg --permission-mode --agent-arg acceptEdits`.
+- First run in a repository: Codex and Claude show a folder-trust dialog. orch warns for Codex. Ask the user before trusting.
 - Write the task as plain sentences: goal, exact scope (files/folders), done criteria and the check to run. orch appends the limits (no push, no commit on main, no new agents) and the report command with your terminal ID.
 - Panes go into your tab while it has fewer than 3 panes, otherwise into a tab named `orch`. `--hidden` for background-only workers.
 - Read the spawn output. A `warning` means the worker will stop (for example Codex asking to trust a new folder): ask the user, then act in that pane.
@@ -69,10 +92,11 @@ orch spawn codex landing-ui --worktree "Restyle web/landing.html and web/landing
 
 ## 4. Verify, then merge
 
-- Never trust a report alone. Read the diff (`git diff main...orch/<name>`) and run the check yourself.
+- Never trust a report alone. Read the diff (`orch diff <name> --full`) and run the check yourself.
 - For visual work, take a screenshot (`herdr-app shot`) or open the page and look at it.
 - Optional cross-check: spawn another agent or model as reviewer on the branch.
-- Merge branches one at a time (`git merge --no-ff orch/<name>`) and re-run the checks after each merge. Do not push unless the user asks.
+- Merge branches one at a time with `orch merge <name> --check "<test command>"`: it needs a clean main checkout on the branch the worker started from, aborts on conflicts, and tells you how to undo if the check fails. Do not push unless the user asks.
+- On a conflict: merge the other branches first, then ask the conflicting worker (`orch send`) to rebase on the new main, or resolve it yourself.
 
 ## 5. Clean up
 
