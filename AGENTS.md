@@ -31,7 +31,7 @@ It ships as:
 
 ```sh
 node --check bin/orch.mjs          # syntax check
-node --test tests/                 # orch tests (fake hc / herdr-app stubs, no Herdr needed)
+node --test                 # orch tests (fake hc / herdr-app stubs, no Herdr needed)
 sh tests/install.test.sh           # installer tests in a temporary home
 claude plugin validate .           # plugin manifest check (if Claude Code is installed)
 ```

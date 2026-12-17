@@ -21,7 +21,7 @@ jobs:
       - name: Check CLI syntax
         run: node --check bin/orch.mjs
       - name: Run CLI tests
-        run: node --test tests/
+        run: node --test
       - name: Run POSIX installer tests
         if: runner.os == 'Linux'
         run: sh tests/install.test.sh

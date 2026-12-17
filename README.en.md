@@ -246,7 +246,7 @@ claude plugin update herdr-orchestra@herdr-orchestra
 ## Development
 
 ```sh
-node --test tests/          # orch tests
+node --test          # orch tests
 sh tests/install.test.sh    # installer tests
 ```
 
