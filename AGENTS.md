@@ -22,9 +22,10 @@ It ships as:
 | `skills/orchestrate/SKILL.md` | The orchestration workflow, tier rubric and rules for workers |
 | `commands/*.md` | Claude Code slash commands (`/herdr-orchestra:orchestrate`, `:status`, `:cleanup`) |
 | `opencode-plugin/` | OpenCode status plugin and its README |
+| `package.json`, `install.mjs` | npm package `herchestra` and its `herchestra install` entry point. |
 | `install.ps1`, `install.sh` | Installers. Keep their behavior identical. |
 | `tests/` | `node:test` suites for orch and `install.test.sh` for the installers |
-| `.claude-plugin/plugin.json` | Plugin manifest; `version` must match `VERSION` in `bin/lib/constants.mjs` |
+| `.claude-plugin/plugin.json` | Plugin manifest. Keep its version in sync with the CLI and npm. |
 | `README.md` (Korean), `README.en.md` | User docs; keep both in sync |
 | `CHANGELOG.md` | One section per version, newest first |
 
@@ -32,12 +33,13 @@ It ships as:
 
 ```sh
 node --check bin/orch.mjs          # syntax check; also check every bin/lib/*.mjs if present
+node --check install.mjs
 node --test                 # orch tests (fake hc / herdr-app stubs, no Herdr needed)
 sh tests/install.test.sh           # installer tests in a temporary home
 claude plugin validate .           # plugin manifest check (if Claude Code is installed)
 ```
 
-Run all of them before you report work as done. CI (`.github/workflows/ci.yml`) runs them on ubuntu and windows with Node 20 and 24, plus shellcheck.
+Run all of them before you report work as done. CI (`.github/workflows/ci.yml`) runs them on ubuntu and windows with Node 18, 20 and 24, plus shellcheck.
 
 ## Rules for code
 
@@ -73,11 +75,15 @@ Follow `CONTRIBUTING.md` (Korean). In short:
 
 ## Releasing
 
+Use SemVer. Bump the patch for fixes, the minor for new commands or flags, and the major for breaking CLI or skill changes. Apply the highest bump required.
+
 1. Create `chore/release-X.Y.Z` from `main`.
-2. Bump `version` in `.claude-plugin/plugin.json` and `VERSION` in `bin/lib/constants.mjs`, and add a `CHANGELOG.md` section.
-3. Run the commands above, commit, push the branch and open a PR titled `chore: X.Y.Z 릴리스` (pushing workflow files needs a token with the `workflow` scope).
-4. After the orchestrator squash-merges it: `git switch main && git pull`, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
-5. Users update with `claude plugin marketplace update herdr-orchestra` and `claude plugin update herdr-orchestra@herdr-orchestra`, then re-run the install script.
+2. Set `version` in both `package.json` and `.claude-plugin/plugin.json` and `VERSION` in `bin/lib/constants.mjs` to `X.Y.Z`. Move the Unreleased notes in `CHANGELOG.md` under `## X.Y.Z (YYYY-MM-DD)`.
+3. Commit, run `node scripts/verify.mjs` on the clean commit and inspect `npm pack --dry-run`. Push the branch and open a PR titled `chore: X.Y.Z 릴리스` (pushing workflow files needs a token with the `workflow` scope).
+4. After the orchestrator squash-merges the PR, run `git switch main && git pull`. Tag the merged commit with `git tag vX.Y.Z && git push origin vX.Y.Z`.
+5. Check the Release workflow. It runs CI and checks that the tag points to a commit on `main` and matches a stable npm version. If `NPM_TOKEN` is set, it publishes to npm with provenance before creating the GitHub Release from the changelog. Without a token it creates only the GitHub Release. The npm package name is `herchestra` (the name `herdr-orchestra` on npm belongs to an unrelated project).
+
+To update Claude Code, run `claude plugin marketplace update herdr-orchestra` and `claude plugin update herdr-orchestra@herdr-orchestra`, then re-run the installer.
 
 ## When you are an orch worker in this repo
 
