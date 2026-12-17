@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1 (2026-12-17)
+
+Docs and CI only; `orch`, the skills and the plugin behave as in 0.4.0.
+
+- `AGENTS.md` and `CLAUDE.md` for agents working on this repository.
+- README: demo GIF of a Claude Code orchestrator running OpenCode and Codex workers, and a one-line install.
+- CI: `actions/checkout` and `actions/setup-node` v7; tests run on Node 20 and 24 (`node --test` without a path, which Node 24 needs).
+
 ## 0.4.0 (2026-12-17)
 
 A Claude Opus worker (`--tier large`, read-only) reviewed 0.3.0 and found 14 issues; Claude Code and an OpenCode worker fixed them in parallel worktrees.

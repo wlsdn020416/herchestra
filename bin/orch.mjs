@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const VERSION = '0.4.0';
+const VERSION = '0.4.1';
 const AGENTS = ['claude', 'codex', 'opencode'];
 const TIERS = ['small', 'medium', 'large'];
 
