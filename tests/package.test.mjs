@@ -34,7 +34,7 @@ test('npm entry installs from a package directory into a temporary home', t => {
     return result.stdout.trim();
   }
   assert.equal(run(entry, ['--version']), VERSION);
-  assert.match(run(entry, ['help']), /herdr-orchestra install/);
+  assert.match(run(entry, ['help']), /herchestra install/);
   run(entry, ['install', '--full-access', '--unknown'], 2);
   assert.ok(!existsSync(path.join(home, '.codex')));
 

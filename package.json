@@ -1,5 +1,5 @@
 {
-  "name": "herdr-orchestra",
+  "name": "herchestra",
   "version": "0.7.0",
   "description": "Orchestrate Claude Code, Codex and OpenCode workers in the Herdr desktop app.",
   "license": "MIT",
@@ -14,7 +14,7 @@
     "node": ">=18"
   },
   "bin": {
-    "herdr-orchestra": "install.mjs",
+    "herchestra": "install.mjs",
     "orch": "bin/orch.mjs"
   },
   "files": [

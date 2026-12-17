@@ -164,7 +164,7 @@ gh pr comment <번호> --body-file .orchestra/reports/reply-body.md
 4. `git switch main && git pull`로 병합된 커밋을 받은 뒤 `git tag vX.Y.Z && git push origin vX.Y.Z`로 태그만 push합니다.
 5. Release 워크플로 결과를 확인합니다. CI 통과 후 태그가 `package.json` 버전과 일치하면 해당 변경 기록으로 GitHub Release를 만듭니다. `NPM_TOKEN`이 있을 때만 출처 증명과 함께 npm에 배포합니다.
 
-현재 npm의 `herdr-orchestra`는 다른 저장소의 패키지입니다. npm 배포를 활성화하기 전에 이름 사용 권한을 확보하거나 패키지 이름을 바꾸세요.
+npm 패키지 이름은 `herchestra`입니다. npm의 `herdr-orchestra`는 이 프로젝트와 무관한 다른 패키지이므로 쓰지 마세요.
 
 ## 병합 전 확인
 

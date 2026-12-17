@@ -22,7 +22,7 @@ It ships as:
 | `skills/orchestrate/SKILL.md` | The orchestration workflow, tier rubric and rules for workers |
 | `commands/*.md` | Claude Code slash commands (`/herdr-orchestra:orchestrate`, `:status`, `:cleanup`) |
 | `opencode-plugin/` | OpenCode status plugin and its README |
-| `package.json`, `install.mjs` | npm package and `herdr-orchestra install` entry point. |
+| `package.json`, `install.mjs` | npm package `herchestra` and its `herchestra install` entry point. |
 | `install.ps1`, `install.sh` | Installers. Keep their behavior identical. |
 | `tests/` | `node:test` suites for orch and `install.test.sh` for the installers |
 | `.claude-plugin/plugin.json` | Plugin manifest. Keep its version in sync with the CLI and npm. |
@@ -81,7 +81,7 @@ Use SemVer. Bump the patch for fixes, the minor for new commands or flags, and t
 2. Set `version` in both `package.json` and `.claude-plugin/plugin.json` and `VERSION` in `bin/lib/constants.mjs` to `X.Y.Z`. Move the Unreleased notes in `CHANGELOG.md` under `## X.Y.Z (YYYY-MM-DD)`.
 3. Commit, run `node scripts/verify.mjs` on the clean commit and inspect `npm pack --dry-run`. Push the branch and open a PR titled `chore: X.Y.Z 릴리스` (pushing workflow files needs a token with the `workflow` scope).
 4. After the orchestrator squash-merges the PR, run `git switch main && git pull`. Tag the merged commit with `git tag vX.Y.Z && git push origin vX.Y.Z`.
-5. Check the Release workflow. It runs CI, verifies the tag against the npm version and creates a GitHub Release from that changelog section. It publishes to npm with provenance only when `NPM_TOKEN` is set. The current npm name belongs to another repository. Resolve ownership or rename the package before enabling publication.
+5. Check the Release workflow. It runs CI, verifies the tag against the npm version and creates a GitHub Release from that changelog section. It publishes to npm with provenance only when `NPM_TOKEN` is set. The npm package name is `herchestra` (the name `herdr-orchestra` on npm belongs to an unrelated project).
 
 To update Claude Code, run `claude plugin marketplace update herdr-orchestra` and `claude plugin update herdr-orchestra@herdr-orchestra`, then re-run the installer.
 

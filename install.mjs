@@ -6,7 +6,7 @@ import { VERSION } from './bin/lib/constants.mjs';
 const help = `herdr-orchestra ${VERSION}
 
 Usage:
-  herdr-orchestra install [--full-access] [--skip-plugin]
+  herchestra install [--full-access] [--skip-plugin]
   herdr-orchestra help
   herdr-orchestra --version
 

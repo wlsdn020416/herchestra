@@ -60,15 +60,15 @@ Claude (orchestrator)
 
 ## Quick start
 
-> **npm name taken** — The current `herdr-orchestra` package on npm points to another repository. Use the Git instructions below until this project confirms its package name and publishes it. The npm commands here are examples for that release.
+> The npm package is published as `herchestra` once the first release is out. Until then, use the Git instructions below.
 
 ```sh
-npx herdr-orchestra install
+npx herchestra install
 ```
 
 This installs the skills, plugins and `orch` on Windows, macOS and Linux. Append `--skip-plugin` to skip Claude Code plugin registration. Use `--full-access` only in a trusted environment because it disables approval prompts in Codex and OpenCode.
 
-To put `orch` and `herdr-orchestra` on PATH, run `npm i -g herdr-orchestra`. Then run `herdr-orchestra install` to install the skills and plugins.
+To put `orch` and `herchestra` on PATH, run `npm i -g herchestra`. Then run `herchestra install` to install the skills and plugins.
 
 ### Install from Git
 

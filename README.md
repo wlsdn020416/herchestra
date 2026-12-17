@@ -60,15 +60,15 @@ Claude (오케스트레이터)
 
 ## 빠른 시작
 
-> **npm 이름 안내** — 현재 npm의 `herdr-orchestra`는 다른 저장소의 패키지입니다. 아래 npm 명령은 이 프로젝트의 패키지 이름이 확정되고 배포된 뒤에만 사용하세요. 지금은 아래 Git 설치 방법을 사용하세요.
+> npm 패키지 이름은 `herchestra`이며 첫 릴리스 후 배포됩니다. 그 전에는 아래 Git 설치 방법을 사용하세요.
 
 ```sh
-npx herdr-orchestra install
+npx herchestra install
 ```
 
 Windows, macOS, Linux에서 스킬과 플러그인, `orch`를 설치합니다. Claude Code 플러그인 등록을 건너뛰려면 `--skip-plugin`을 붙입니다. `--full-access`는 Codex와 OpenCode의 승인 요청을 끄므로 신뢰하는 환경에서만 사용하세요.
 
-`npm i -g herdr-orchestra`로 전역 설치하면 PATH에서 `orch`와 `herdr-orchestra`를 사용할 수 있습니다. 스킬과 플러그인도 설치하려면 `herdr-orchestra install`을 실행하세요.
+`npm i -g herchestra`로 전역 설치하면 PATH에서 `orch`와 `herchestra`를 사용할 수 있습니다. 스킬과 플러그인도 설치하려면 `herchestra install`을 실행하세요.
 
 ### Git으로 설치
 
