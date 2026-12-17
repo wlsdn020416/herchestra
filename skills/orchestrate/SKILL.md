@@ -20,7 +20,7 @@ If `HC_TERMINAL_ID` is empty you are not inside Herdr: say so and stop.
 
 | Command | What it does |
 |---|---|
-| `orch spawn <agent> <name> [--tier small\|medium\|large] [--model M] [--worktree] [--readonly] [--orchestrator] [--tab auto\|here\|new] [--hidden] <task>` | start a visible worker with its first task and the report protocol appended |
+| `orch spawn <agent> <name> [--tier small\|medium\|large] [--model M] [--worktree] [--readonly [--require-enforced]] [--orchestrator] [--tab auto\|here\|new] [--hidden] <task>` | start a visible worker with its first task and the report protocol appended |
 | `orch status` | workers, terminals, hc status, branches |
 | `orch send <name> <text>` | message a worker (adds the Enter Codex sometimes needs) |
 | `orch read <name> [--lines N]` | its screen and history |
@@ -126,7 +126,7 @@ orch spawn codex landing-ui --worktree --tier small "Restyle web/landing.html an
 - `--worktree` creates `../<repo>-wt-<name>` on branch `orch/<name>` and blocks `git push` there with a worktree-only pre-push hook (`--allow-push` to permit; `--no-verify` can still bypass it). Use it for every worker that writes code when more than one worker runs. Read-only workers (review, research) can skip it.
 - Ask writing workers to commit on their branch; `orch merge` refuses a worktree with uncommitted changes.
 - Claude workers get `hc send` pre-approved for the report; other shell commands still ask unless you pass a permission mode, e.g. `--agent-arg --permission-mode --agent-arg acceptEdits`.
-- Review and research workers: add `--readonly`. The task then says not to modify files (results go under `.orchestra/`), and Claude gets reading, searching, git inspection and `.orchestra/` writes pre-approved, so it does not stop at every command. No worktree is needed for them.
+- Add `--readonly` for reviews and research. Write only under the main repository’s `.orchestra/reports/`. Check `readonly` in the spawn JSON. Claude reports `"enforced"` through tool permissions. It pre-approves reads, Git inspection, report writes and reporting commands. Watch the pane for other approval requests. Codex and OpenCode report `"advisory"`. The Codex sandbox blocked `hc send` on Windows. Add `--require-enforced` to reject advisory workers before launch.
 - First run in a repository: Codex and Claude show a folder-trust dialog. orch warns for Codex. Ask the user before trusting.
 - Write the task as plain sentences: goal, exact scope (files/folders), done criteria and the check to run. orch appends the limits (no push, no commit on main, no new agents) and the report command with your terminal ID.
 - One orchestrator, one tab: workers open as panes in the tab you run in. Keep that tab for this orchestration; a sub-orchestrator gets a tab of its own. `--tab new` puts a worker into a shared `orch` tab instead, `--hidden` runs it without a pane.
