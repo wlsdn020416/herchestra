@@ -552,15 +552,18 @@ function liveStatus(strict = false) {
   return map;
 }
 
-function inScope(w, any) {
-  return any || !w.owner || w.owner === me();
+// A worker is in scope when the caller owns it, when it predates ownership, or when its
+// owner terminal is gone (an orchestrator that restarted gets a new terminal ID).
+function inScope(w, any, live = null) {
+  if (any || !w.owner || w.owner === me()) return true;
+  return live ? !(live[w.owner] && live[w.owner].state === 'live') : false;
 }
 
 function cmdStatus(argv) {
   const a = parseArgs(argv, { flags: ['json', 'any'] });
   const state = loadState();
   const live = liveStatus();
-  const rows = Object.entries(state.workers).filter(([, w]) => inScope(w, a.any)).map(([name, w]) => {
+  const rows = Object.entries(state.workers).filter(([, w]) => inScope(w, a.any, live)).map(([name, w]) => {
     const t = live[w.terminal];
     const st = !t ? 'gone' : t.state === 'finished' ? `finished(${t.exit_code ?? '?'})` : (t.status || 'running(no status)');
     return { name, owner: w.owner ?? null, agent: w.role === 'orchestrator' ? `${w.agent} (orch)` : w.agent, role: w.role || 'worker', tier: w.tier || '-', model: w.model || (w.effort ? `effort=${w.effort}` : '-'), terminal: w.terminal, status: st, branch: w.worktree ? w.worktree.branch : '-', cwd: w.cwd };
@@ -625,15 +628,15 @@ function cmdWait(argv) {
 function cmdCleanup(argv) {
   const a = parseArgs(argv, { flags: ['all', 'any', 'force', 'keep-worktree'] });
   const state = loadState();
-  const names = a.all ? Object.keys(state.workers).filter(n => inScope(state.workers[n], a.any)) : a._;
+  const live = liveStatus(true);
+  const names = a.all ? Object.keys(state.workers).filter(n => inScope(state.workers[n], a.any, live)) : a._;
   if (a.all && !names.length) return;
   if (!names.length) die('usage: orch cleanup <name...> | --all [--any] [--force] [--keep-worktree]');
   const unknown = names.filter(n => !state.workers[n]);
   if (unknown.length) die(`no worker named ${unknown.join(', ')} in ${statePath()}; nothing was changed`);
-  const live = liveStatus(true);
   for (const name of names) {
     const w = state.workers[name];
-    if (!inScope(w, a.any) && live[w.owner]?.state === 'live') {
+    if (!inScope(w, a.any, live)) {
       die(`worker ${name} is owned by live terminal ${w.owner}; use --any to override`);
     }
   }
@@ -798,7 +801,7 @@ usage:
       --task-file <f>    read the task from a file
       --agent-arg <a>    extra argument for the agent (repeatable)
       --no-footer        do not append the report protocol
-  orch status [--json] [--any]    this terminal's workers and legacy workers (--any shows all)
+  orch status [--json] [--any]    workers of this terminal, legacy and orphaned ones (--any: all)
   orch send <name> <text...>      message a worker (presses Enter again for Codex if needed)
   orch read <name> [--lines N]    screen and history of a worker
   orch wait [any|all] [--timeout S]
