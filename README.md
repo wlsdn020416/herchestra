@@ -54,7 +54,7 @@ Claude (오케스트레이터)
 | **보고 프로토콜** | `orch report` | 작업자가 시도별로 결과를 저장하고 `hc send`로 한 줄 요약과 파일 경로를 보냅니다. |
 | **읽기 전용 리뷰어** | `--readonly` | Claude는 도구 권한을 제한합니다. Codex와 OpenCode에는 작업 지시로만 전달합니다. |
 | **상태 추적** | OpenCode 플러그인 | OpenCode도 working/done/blocked 상태를 보고해 `hc wait`이 동작합니다. |
-| **의존성 0** | Node 하나 | `orch`는 Node 18+ 단일 파일입니다. |
+| **의존성 0** | Node 하나 | `orch`는 진입점 `bin/orch.mjs`와 `bin/lib/` 모듈로 이루어져 있고, Node 18+ 내장 모듈만 사용합니다. |
 
 ## 빠른 시작
 
