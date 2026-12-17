@@ -2,8 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ['**']
-    tags-ignore: ['v*.*.*'] # release.yml calls this workflow for release tags.
+    branches: [main]
   pull_request:
   workflow_call:
 

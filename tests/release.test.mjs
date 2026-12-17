@@ -8,6 +8,17 @@ import { fileURLToPath } from 'node:url';
 const workflow = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8')
   .replaceAll('\r\n', '\n');
 
+test('CI runs on main pushes, pull requests and release workflow calls', () => {
+  const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8')
+    .replaceAll('\r\n', '\n');
+  const triggers = ci.split(/^on:\n/m)[1].split(/^\S/m)[0].trimEnd();
+  assert.equal(triggers, `  push:
+    branches: [main]
+  pull_request:
+  workflow_call:`);
+  assert.match(workflow, /^  checks:\n    uses: \.\/\.github\/workflows\/ci\.yml$/m);
+});
+
 test('release checks a stable matching tag and emits only its changelog section', t => {
   const cwd = mkdtempSync(fileURLToPath(new URL('./.release-', import.meta.url)));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
