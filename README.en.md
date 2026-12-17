@@ -60,13 +60,17 @@ Claude (orchestrator)
 
 ## Quick start
 
-**One-line install** (skills + Claude plugin + `orch`):
+> **npm name taken** — The current `herdr-orchestra` package on npm points to another repository. Use the Git instructions below until this project confirms its package name and publishes it. The npm commands here are examples for that release.
 
 ```sh
-git clone https://github.com/wlsdn020416/herdr-orchestra && cd herdr-orchestra && ./install.sh
+npx herdr-orchestra install
 ```
 
-On Windows PowerShell: `git clone https://github.com/wlsdn020416/herdr-orchestra; cd herdr-orchestra; .\install.ps1`. Details and options below.
+This installs the skills, plugins and `orch` on Windows, macOS and Linux. Append `--skip-plugin` to skip Claude Code plugin registration. Use `--full-access` only in a trusted environment because it disables approval prompts in Codex and OpenCode.
+
+To put `orch` and `herdr-orchestra` on PATH, run `npm i -g herdr-orchestra`. Then run `herdr-orchestra install` to install the skills and plugins.
+
+### Install from Git
 
 **Requirements:** the Herdr desktop app (with herdr-core's `hc`; a different program from the older `herdr` TUI), Node 18+, and the agents you want (Claude Code / Codex / OpenCode)
 
@@ -179,7 +183,7 @@ The skills are installed for Claude Code (plugin), Codex (`~/.codex/skills`) and
 
 ## orch CLI
 
-> The installer does not add `orch` to PATH. In the examples below, `orch` stands for `node "$HOME/.herdr-orchestra/bin/orch.mjs"`. You can also define an `orch` alias.
+> Only the global npm installation adds `orch` to PATH. In the examples below, `orch` stands for `node "$HOME/.herdr-orchestra/bin/orch.mjs"`. You can also define an `orch` alias.
 
 ```sh
 orch doctor                                                    # check the setup
@@ -322,7 +326,7 @@ Workers then change any file without asking; the scope in the task is the only l
 Tested on: Windows 10, herdr-core (hc) 0.1.23, Codex 0.178, OpenCode 1.19.6, Node 26.
 </details>
 
-## Updating
+## Updating a Git installation
 
 ```sh
 git pull

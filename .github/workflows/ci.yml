@@ -2,7 +2,13 @@ name: CI
 
 on:
   push:
+    branches: ['**']
+    tags-ignore: ['v*.*.*'] # release.yml calls this workflow for release tags.
   pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -22,6 +28,7 @@ jobs:
         shell: bash
         run: |
           node --check bin/orch.mjs
+          node --check install.mjs
           if [ -d bin/lib ]; then
             for f in bin/lib/*.mjs; do
               [ -e "$f" ] || continue

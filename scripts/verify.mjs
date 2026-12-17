@@ -8,7 +8,7 @@ function checks(git, os) {
   const modules = git('ls-tree', '-r', '--name-only', '-z', 'HEAD', 'bin/lib')
     .toString().split('\0').filter(f => f.endsWith('.mjs')).sort();
   return [
-    ...['bin/orch.mjs', ...modules].map(file => ({
+    ...['bin/orch.mjs', ...modules, 'install.mjs'].map(file => ({
       name: 'syntax', argv: ['node', '--check', file],
     })),
     { name: 'tests', argv: ['node', '--test'] },

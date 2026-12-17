@@ -60,13 +60,17 @@ Claude (오케스트레이터)
 
 ## 빠른 시작
 
-**한 줄 설치** (스킬 + Claude 플러그인 + `orch`):
+> **npm 이름 안내** — 현재 npm의 `herdr-orchestra`는 다른 저장소의 패키지입니다. 아래 npm 명령은 이 프로젝트의 패키지 이름이 확정되고 배포된 뒤에만 사용하세요. 지금은 아래 Git 설치 방법을 사용하세요.
 
 ```sh
-git clone https://github.com/wlsdn020416/herdr-orchestra && cd herdr-orchestra && ./install.sh
+npx herdr-orchestra install
 ```
 
-Windows PowerShell에서는 `git clone https://github.com/wlsdn020416/herdr-orchestra; cd herdr-orchestra; .\install.ps1`. 아래는 옵션별 자세한 설치입니다.
+Windows, macOS, Linux에서 스킬과 플러그인, `orch`를 설치합니다. Claude Code 플러그인 등록을 건너뛰려면 `--skip-plugin`을 붙입니다. `--full-access`는 Codex와 OpenCode의 승인 요청을 끄므로 신뢰하는 환경에서만 사용하세요.
+
+`npm i -g herdr-orchestra`로 전역 설치하면 PATH에서 `orch`와 `herdr-orchestra`를 사용할 수 있습니다. 스킬과 플러그인도 설치하려면 `herdr-orchestra install`을 실행하세요.
+
+### Git으로 설치
 
 **필요한 것:** Herdr 데스크톱 앱(herdr-core `hc` 포함, 이전 `herdr` TUI와는 다른 프로그램), Node 18+, 그리고 쓸 에이전트(Claude Code / Codex / OpenCode 중 원하는 것)
 
@@ -179,7 +183,7 @@ flowchart LR
 
 ## orch CLI
 
-> 설치 스크립트는 `orch`를 PATH에 추가하지 않습니다. 아래 예시에서 `orch`는 `node "$HOME/.herdr-orchestra/bin/orch.mjs"`를 뜻합니다. `orch` 별칭을 만들어도 됩니다.
+> 전역 npm 설치를 생략하면 `orch`는 PATH에 추가되지 않습니다. 아래 예시에서 `orch`는 `node "$HOME/.herdr-orchestra/bin/orch.mjs"`를 뜻합니다. `orch` 별칭을 만들어도 됩니다.
 
 ```sh
 orch doctor                                                    # 환경 점검
@@ -322,7 +326,7 @@ OpenCode 모델 id는 `opencode models` 출력과 대조해 확인합니다(`--n
 테스트 환경: Windows 10, herdr-core (hc) 0.1.23, Codex 0.178, OpenCode 1.19.6, Node 26.
 </details>
 
-## 업데이트
+## Git 설치 업데이트
 
 ```sh
 git pull
