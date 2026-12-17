@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -239,6 +239,20 @@ test('Claude allows the exact report prefix and hc send fallback in both shells'
   assert.deepEqual(spawnArgv(fx, 'claude'), ['claude', '--allowedTools', rules, '--']);
 });
 
+test('a bin shim keeps the real orch.mjs path quoted in the footer and both report rules', t => {
+  const fx = fixture(t);
+  const shim = path.join(fx.root, windows ? 'global orch.mjs' : 'global orch');
+  // Windows file symlinks can require privileges. A wrapper also changes argv[1].
+  if (windows) writeFileSync(shim, `import "${new URL('../bin/orch.mjs', import.meta.url).href}";`);
+  else symlinkSync(cli, shim);
+  succeed(run([shim, 'spawn', 'claude', 'demo', '--hidden', 'task'], fx));
+  const args = JSON.parse(readFileSync(fx.hcLog));
+  const command = `node "${cli}" report`;
+  assert.ok(args.at(-1).includes(`${command} demo DONE "<one-line summary>" --to t-test`));
+  const rules = args[args.indexOf('--allowedTools') + 1].split(',');
+  for (const shell of ['Bash', 'PowerShell']) assert.ok(rules.includes(`${shell}(${command}:*)`));
+});
+
 test('Claude --readonly limits built-ins and only permits report edits', (t) => {
   const fx = fixture(t);
   const argv = spawnArgv(fx, 'claude', '--readonly', '--require-enforced', '--agent-arg', '--verbose');
@@ -253,6 +267,7 @@ test('Claude --readonly limits built-ins and only permits report edits', (t) => 
   assert.equal(argv[argv.indexOf('--disallowedTools') + 2], '--permission-mode');
   const tools = argv[argv.indexOf('--allowedTools') + 1].split(',');
   for (const shell of ['Bash', 'PowerShell']) {
+    assert.deepEqual(tools.filter(rule => rule.startsWith(shell + '(npm')), [`${shell}(npm pack --dry-run)`]);
     // Exact set excludes generic gh, pr or review access, merge, approve, edit and api.
     assert.deepEqual(tools.filter(rule => rule.startsWith(shell + '(gh')), [
       'gh pr view:*', 'gh pr diff:*', 'gh pr checks:*', 'gh pr comment:*',
@@ -272,7 +287,10 @@ test('Claude --readonly limits built-ins and only permits report edits', (t) => 
   const absolute = windows ? '/' + reports[0].toLowerCase() + reports.slice(2).replaceAll('\\', '/') : reports;
   assert.deepEqual(tools.filter(t => /^(Edit|Write)/.test(t)), [`Edit(/${absolute}/**)`]);
   assert.ok(!tools.some(tool => ['Bash', 'PowerShell'].includes(tool)));
-  assert.ok(JSON.parse(readFileSync(fx.hcLog, 'utf8')).at(-1).includes('write only under ' + reports));
+  const task = JSON.parse(readFileSync(fx.hcLog, 'utf8')).at(-1);
+  assert.ok(task.includes('write only under ' + reports));
+  assert.match(task, /Write\/Edit tools only, never the shell/);
+  assert.match(task, /Run only these pre-approved shell commands.*npm pack --dry-run/);
   assert.equal(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo.readonly, 'enforced');
 });
 
@@ -383,6 +401,7 @@ test('review pins both endpoints, saves the exact diff and launches independent 
     assert.equal(w.worktree, null);
     assert.deepEqual(calls[i].slice(0, 7), ['run', '--bg', '--json', '--name', reviewers[i], '--cwd', fx.cwd]);
     const task = calls[i].at(-1);
+    assert.equal(task.includes('Write/Edit tools only'), agent === 'claude');
     for (const part of [head, base, focus, '.orchestra/reviews/demo/diff.patch', path.join(results, agent + '.json'),
       'Do not open other reviewers', '[]', 'DONE', 'Read-only task']) assert.ok(task.includes(part), part);
     assert.ok(!task.includes(agents[1 - i] + '.json'));
@@ -1251,20 +1270,65 @@ test('the headless size is ignored even if the latest worker lacks an adopted pa
   assert.equal(result.tab, 'available');
 });
 
-test('a measured 159-column window cannot fit even the first worker beside a new shell', t => {
-  const fx = scriptedFixture(t, {}, { get: { cols: 159, rows: 32 } });
-  fx.env.ORCH_TEST_LAYOUT = JSON.stringify({ spaces: [{ id: 'space', active: true, tabs: [
-    { id: 'current', active: true, terminals: [{ terminal: 't-test' }] },
-  ] }] });
-  const spawn = option => run([cli, 'spawn', 'opencode', 'demo', '--tab', option, 'task'], fx);
-  for (const option of ['auto', 'new']) {
-    const failure = spawn(option);
-    assert.equal(failure.status, 1);
-    assert.match(failure.stderr, /window too narrow/);
-  }
+const singlePaneLayout = JSON.stringify({ spaces: [{ id: 'space', active: true, tabs: [
+  { id: 'current', active: true, terminals: [{ terminal: 't-test' }] },
+] }] });
+
+for (const [cols, options] of [[44, []], [116, ['--tab', 'new']], [159, ['--tab', 'auto']]]) {
+  test(`a ${cols}-column window starts one hidden worker and warns (${options.join(' ') || 'default'})`, t => {
+    const fx = scriptedFixture(t, {}, { get: { cols, rows: 32 } });
+    fx.env.ORCH_TEST_LAYOUT = singlePaneLayout;
+    const result = JSON.parse(succeed(run([cli, 'spawn', 'opencode', 'demo', ...options, 'task'], fx)));
+    assert.equal(result.warning, `window ${cols} cols is too narrow; started hidden, view it with hc read / orch read`);
+    assert.equal(result.tab, null);
+    assert.equal(existsSync(path.join(fx.root, 'tabs')), false);
+    const calls = fx.calls();
+    assert.deepEqual(calls.map(args => args[0]), ['get', 'run']);
+    assert.equal(calls[1][1], '--bg');
+    assert.ok(!calls[1].includes('--label'));
+    const state = JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json')));
+    assert.equal(state.workers.demo.tab, null);
+    assert.equal(state.workers.demo.terminal, 't-worker');
+    assert.deepEqual(state.tabs, {});
+  });
+}
+
+for (const [cols, option, expected] of [[44, 'here', 'current'], [116, 'pinned', 'pinned'], [160, 'auto', 'current']]) {
+  test(`a ${cols}-column window keeps --tab ${option} visible`, t => {
+    const fx = scriptedFixture(t, {}, { get: { cols, rows: 32 } });
+    fx.env.ORCH_TEST_LAYOUT = singlePaneLayout;
+    const result = JSON.parse(succeed(run([cli, 'spawn', 'opencode', 'demo', '--tab', option, 'task'], fx)));
+    assert.equal(result.tab, expected);
+    assert.equal(result.warning, undefined);
+    assert.ok(fx.calls().at(-1).includes('herdr.tab=' + expected));
+  });
+}
+
+test('--tab here never falls back to hidden when the caller has no visible tab', t => {
+  const fx = scriptedFixture(t, {}, { get: { cols: 44 } });
+  fx.env.ORCH_TEST_LAYOUT = singlePaneLayout;
+  fx.env.HC_TERMINAL_ID = 'background';
+  const result = run([cli, 'spawn', 'opencode', 'demo', '--tab', 'here', 'task'], fx);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /window too narrow for two 80-column panes/);
+  assert.deepEqual(fx.calls(), [['get', 't-test', '--json']]);
+  assert.deepEqual(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers, {});
+});
+
+test('a failed hidden fallback rolls back the reservation, branch and worktree', t => {
+  const fx = fixture(t, { useGit: true });
+  gitOutput(fx, 'init');
+  commit(fx, 'base', '--allow-empty');
+  fx.env.ORCH_TEST_LAYOUT = singlePaneLayout;
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify({ get: { cols: 116 } });
+  fx.env.ORCH_TEST_LAUNCH = 'clean';
+  const failure = run([cli, 'spawn', 'opencode', 'demo', '--worktree', '--tab', 'new', 'task'], fx);
+  assert.equal(failure.status, 1);
+  assert.match(failure.stderr, /hc run failed/);
   assert.equal(existsSync(path.join(fx.root, 'tabs')), false);
-  assert.equal(fx.calls().some(([cmd]) => cmd === 'run'), false);
-  assert.equal(JSON.parse(succeed(spawn('here'))).tab, 'current');
+  assert.equal(existsSync(path.join(fx.root, 'repo-wt-demo')), false);
+  assert.equal(gitOutput(fx, 'branch', '--list', 'orch/demo'), '');
+  assert.deepEqual(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers, {});
 });
 
 test('a background orchestrator uses the visible space for width and its own space for placement', t => {

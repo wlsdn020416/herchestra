@@ -25,17 +25,11 @@ function visibleCols(pane) {
   return Number.isInteger(size?.cols) && size.cols > 0 ? size.cols : null;
 }
 
-function splitCheck(visible) {
+function splitCheck(visible, root) {
   const panes = visible?.terminals || [];
   // Estimate a chain of half splits of the latest pane. The original pane
   // keeps its half after the first split. Manual layouts can differ.
-  const root = visibleCols(panes[0]);
   const windowCols = root && root * (panes.length > 1 ? 2 : 1);
-  // Only an unsplit visible terminal measures the whole window directly.
-  // Even a new tab starts with a shell that the first worker would split.
-  if (panes.length === 1 && root && root < 2 * MIN_WORKER_COLS) {
-    throw new Error(`window too narrow for two ${MIN_WORKER_COLS}-column panes: widen it or use --hidden, --tab here or a tab ID`);
-  }
   return tab => {
     const count = tab.terminals?.length || 0;
     if (!count) return true;
@@ -60,7 +54,17 @@ export function chooseTab(tabOpt, cwd, state, l = layout(), { tabName = ORCH_TAB
   // Honor explicit placement even when the next split would be narrow.
   if (here && tabOpt === 'here') return { space: space.id, tab: here.tab.id };
   const visibleSpace = l.spaces.find(s => s.active) ?? (space.active !== false ? space : null);
-  const canSplit = splitCheck(visibleSpace?.tabs?.find(t => t.active));
+  const visible = visibleSpace?.tabs?.find(t => t.active);
+  const root = visibleCols(visible?.terminals?.[0]);
+  // Only an unsplit visible terminal measures the whole window directly.
+  // Even a new tab starts with a shell that the first worker would split.
+  if (visible?.terminals?.length === 1 && root && root < 2 * MIN_WORKER_COLS) {
+    if (tabOpt === 'here') {
+      throw new Error(`window too narrow for two ${MIN_WORKER_COLS}-column panes: widen it or use --hidden, --tab here or a tab ID`);
+    }
+    return { tab: null, warning: `window ${root} cols is too narrow; started hidden, view it with hc read / orch read` };
+  }
+  const canSplit = splitCheck(visible, root);
   if (!forceNew) {
     if (here && tabOpt !== 'new' && canSplit(here.tab)) {
       return { space: space.id, tab: here.tab.id };

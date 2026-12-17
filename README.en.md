@@ -219,11 +219,11 @@ orch cleanup --all
 | `--worktree` | Isolate in `../<repo>-wt-<name>` on branch `orch/<name>` |
 | `--tier small\|medium\|large` | Model by task size (`--model` wins) |
 | `--model <id>` | Pick a model directly |
-| `--readonly` | Write only under the main repository’s `.orchestra/reports/`. Spawn JSON and state show `readonly` as `"enforced"` for Claude, `"advisory"` for Codex and OpenCode, or `false` without this flag. Claude limits built-in tools and pre-approves reads, Git inspection, report writes and reporting commands. Other actions can prompt in the pane. The Codex sandbox blocked `hc send` on Windows. |
+| `--readonly` | Write only under the main repository’s `.orchestra/reports/`. Spawn JSON and state show `readonly` as `"enforced"` for Claude, `"advisory"` for Codex and OpenCode, or `false` without this flag. Claude limits built-in tools and pre-approves reads, Git inspection, `npm pack --dry-run`, report writes and reporting commands. Claude must use only Write/Edit tools to create or update report and review files. Shell writes can trigger approval prompts. The Codex sandbox blocked `hc send` on Windows. |
 | `--require-enforced` | Use with `--readonly` to reject advisory workers before creating a reservation, worktree or pane. |
 | `--orchestrator` | Sub-orchestrator for a large work stream: runs its own workers in its own worktree and tab, merges them into its branch (one level only) |
 | `--branch <b>` | Branch name |
-| `--tab auto\|here\|new\|<id>` | Pane placement (default: the orchestrator's own tab. One orchestrator uses one tab and its workers join it; `new` uses the `orch` tab) |
+| `--tab auto\|here\|new\|<id>` | The default `auto` prefers the orchestrator’s tab. `new` uses the `orch` tab. If the unsplit window measures under 160 columns, both start the worker in the background and return a JSON `warning`. Use `orch read <name>` to check it. Specify `here` or a tab ID to force a pane even in a narrow window. |
 | `--hidden` | No pane, run in the background |
 | `--task-file <f>` | Read the task from a file |
 | `--allow-push` | Do not block pushes in the worktree |

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 
 import { AGENTS, NAME_RE, OPENCODE_HINT } from './constants.mjs';
@@ -11,7 +12,9 @@ import { chooseTab } from './herdr.mjs';
 
 // ---------- commands ----------
 
-function orchCommand() { return `node "${path.resolve(process.argv[1])}"`; }
+// argv[1] may be an npm bin symlink or wrapper instead of the installed entry point.
+const orchPath = fileURLToPath(new URL('../orch.mjs', import.meta.url));
+function orchCommand() { return `node "${orchPath}"`; }
 
 function reportLines(name, cwd, orchestrator, review, worktree) {
   // Different streams may launch workers with the same name.
@@ -73,6 +76,7 @@ function sanitizeForBatch(task) {
 // allow the same command prefixes for both.
 const shellRules = (cmds, suffix = ':*') => cmds.flatMap(c => [`Bash(${c}${suffix})`, `PowerShell(${c}${suffix})`]);
 const CLAUDE_READONLY = ['Read', 'Grep', 'Glob',
+  ...shellRules(['npm pack --dry-run'], ''),
   ...shellRules(['git log', 'git diff', 'git show', 'git status', 'git ls-files',
     'gh pr view', 'gh pr diff', 'gh pr checks', 'gh pr comment']),
   // A trailing space + wildcard after another wildcard requires an argument.
@@ -318,7 +322,7 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
     throw new Error(msg);
   };
 
-  let place = null;
+  let place = { tab: null };
   if (!a.hidden) {
     const l = runJson('herdr-app', ['ls'], { allowFail: true });
     if (!l) fail('herdr-app ls failed: is the Herdr window open? (or use --hidden)');
@@ -357,12 +361,14 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
   }
   if (readonly) task += `\n- Read-only task: write only under ${reports}. This overrides any other output location above.`;
   if (readonly === 'enforced' && agent === 'claude') {
-    task += '\n- Search and read with Read, Grep and Glob. Run pre-approved commands alone without pipes: git log/diff/show/status/ls-files, gh pr view/diff/checks/comment, gh pr review <n> --comment and the reporting commands.';
+    task += '\n- Search and read with Read, Grep and Glob. Create and update files with the Write/Edit tools only, never the shell (including heredocs and redirection).';
+    task += '\n- Run only these pre-approved shell commands, one at a time without pipes: git log/diff/show/status/ls-files, npm pack --dry-run, gh pr view/diff/checks/comment, gh pr review <n> --comment and the reporting commands.';
   }
 
   // Codex stops at a "Trust this folder?" dialog for repositories it has not trusted yet.
   // Do not answer it for the user: warn so the orchestrator can ask.
   const warnings = [];
+  if (place.warning) warnings.push(place.warning);
   if (tierWarning) warnings.push(tierWarning);
   const trustRoot = wt ? wt.repo : stateRoot(cwd);
   if (agent === 'codex' && !codexTrusted(trustRoot)) {
@@ -373,13 +379,13 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
   }
 
   const args = ['run', '--bg', '--json', '--name', name, '--cwd', cwd];
-  if (place) args.push('--label', `herdr.space=${place.space}`, '--label', `herdr.tab=${place.tab}`);
+  if (place.tab !== null) args.push('--label', `herdr.space=${place.space}`, '--label', `herdr.tab=${place.tab}`);
   args.push(...agentArgv(agent, model, effort, a['agent-arg'] || [], task, readonly && reports, role));
 
   const record = {
     owner: orchestrator,
     agent, role, model, tier: a.tier || null, effort, readonly, terminal: null, cwd,
-    worktree: wt, tab: place ? place.tab : null, started: new Date().toISOString(),
+    worktree: wt, tab: place.tab, started: new Date().toISOString(),
     ...(review && { review }),
   };
   const raw = run('hc', args, { allowFail: true });
