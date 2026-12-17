@@ -15,9 +15,16 @@ Codex, OpenCode, Claude Code 중 가용한 도구를 고른다. 역할은 작업
 ## 2. 준비
 
 Herdr 데스크톱 앱과 hc, Git, Node 18 이상, 사용할 에이전트 CLI, GitHub CLI를 준비한다.
-Herdr 터미널에서 저장소 루트로 이동한다. 처음 설치할 때만 설치 스크립트를 실행한다.
+npm 패키지 `herchestra`는 아직 배포되지 않았다. 지금은 Herdr 터미널에서 Git으로 설치한다. 이미 복제했다면 저장소 루트에서 설치 스크립트만 실행한다.
 ```sh
+git clone https://github.com/wlsdn020416/herdr-orchestra
+cd herdr-orchestra
 ./install.sh
+```
+Windows는 `git clone` 이후 `./install.sh` 대신 `.\install.ps1`을 실행한다는 점만 다르다. npm 배포 후에는 `npx herchestra install`로도 설치할 수 있다.
+
+메인 체크아웃에서 환경을 점검한다.
+```sh
 export PATH="$HOME/.herdr-orchestra/bin:$PATH"
 echo "$HC_TERMINAL_ID"
 orch doctor
@@ -25,7 +32,7 @@ gh auth status
 orch tier
 ```
 터미널 ID가 비면 Herdr 안에서 다시 시작한다. hc 연결, 승인 설정, OpenCode 상태 플러그인을 확인한다.
-Windows에서는 `.\install.ps1`로 설치한다. PATH에 없으면 `node "$HOME/.herdr-orchestra/bin/orch.mjs" doctor`처럼 호출한다.
+`orch`가 PATH에 없으면 `node "$HOME/.herdr-orchestra/bin/orch.mjs" doctor`처럼 호출한다.
 
 계정에서 쓸 수 있는 모델을 고른다. 다음 예시는 사용자 설정에 Codex 모델 하나를 고정하고 추론 노력만 바꾼다.
 ```sh
@@ -67,16 +74,18 @@ orch spawn codex resolver --worktree --tier medium '경로 해석 회귀 테스�
 orch spawn opencode tiers --worktree --tier medium '모델 조회 회귀 테스트 추가 후 커밋 | tests/tier-models.test.mjs | tier.mjs의 cmdTier가 resolveProgram을 쓰는 경로 소비 | 실계정·사용자 설정 변경 금지 | 임시 환경에서 가짜 opencode models 목록 밖 ID 거부 | node --test tests/tier-models.test.mjs'
 orch wait done
 ```
-- 종료 3이면 차단·QUESTION·STUCK부터 처리한다. 종료 2이면 `orch status`와 `orch read tiers --lines 30`으로 원인을 확인한다.
+- 종료 3이면 차단·QUESTION·STUCK부터 처리한다. 종료 2이면 `orch status --brief`와 `orch read tiers --lines 30`으로 원인을 확인한다.
 - 종료 0에도 보고 없이 멈춘 터미널이 섞일 수 있다. `orch status --json`에서 `report`가 null이면 보고 여부를 확인한다. 보고가 있으면 `report.path` 파일을 열어 헤더의 `terminal`과 `head`를 작업자 터미널 ID와 해당 worktree의 HEAD에 각각 대조한다.
 - 계약이 빠졌으면 한 번에 답한다. 예를 들어 `orch send tiers "임시 HOME만 사용하고 검사 후 다시 보고해."` 다음에 `orch wait done tiers`로 새 보고를 기다린다.
 
 ### 브랜치 검증과 통합
 ```sh
-orch diff resolver
-orch diff tiers
-git diff HEAD...orch/resolver -- tests/resolve.test.mjs
+orch status --brief
+orch diff resolver --brief
+orch diff tiers --brief
+orch diff resolver -- tests/resolve.test.mjs
 git -C "${ROOT}-wt-resolver" status --short
+git -C "${ROOT}-wt-tiers" status --short
 (cd "${ROOT}-wt-resolver" && node --test tests/resolve.test.mjs)
 (cd "${ROOT}-wt-tiers" && node --test tests/tier-models.test.mjs)
 ```
@@ -135,6 +144,9 @@ orch wait done "$RID-codex" "$RID-opencode"
 orch review list
 ```
 리뷰어는 고정된 패치를 검토하고 다른 리뷰어의 파일을 열지 않는다. 각자 지정된 JSON 파일에만 지적을 쓴다.
+Claude 읽기 전용 리뷰어는 `$ROOT/.orchestra/reports/` 아래에서만 Write 도구로 파일을 만들고 Write 또는 Edit로 수정한다. 셸로 파일을 쓰지 않는다.
+사전 허용된 `gh pr view`, `gh pr diff`, `gh pr checks`, `gh pr comment`(새 댓글), `gh pr review <n> --comment`, `npm pack --dry-run --ignore-scripts`는 파이프 없이 하나씩 실행한다. `gh pr review`의 `--approve`, `--request-changes`와 `gh pr comment`의 `--edit-last`, `--delete-last`는 허용되지 않는다.
+
 모두 보고할 때까지 판정을 공개하지 않는다. 두 결과 파일을 확인한 뒤 `orch review collect "$RID"`를 실행한다.
 `no result`는 미완료로 처리한다. `.orchestra/reviews/$RID/report.md`에서 공통 지적과 개별 지적 순으로 재현한다. 줄이 가까워도 다른 문제면 따로 다룬다.
 
@@ -169,7 +181,9 @@ orch cleanup resolver tiers
 
 ## 4. 토큰 절약 규칙
 
-- 최신 보고 한 줄과 `orch diff` 통계부터 읽는다. 계약 경계·권한·예상 밖 파일·설명과 다른 부분의 패치를 먼저 연다.
+- `orch status --brief`로 작업자별 상태·최신 보고 요약·짧은 브랜치 SHA를 한 줄씩 읽는다.
+- `orch diff <name> --brief`로 커밋된 파일별 상태와 추가·삭제 줄 수, 합계와 HEAD SHA를 확인한다. `orch diff <name>`의 기본 출력은 커밋 목록과 변경 통계(`--stat`)다.
+- `orch diff <name> -- <path>`로 필요한 파일의 패치만 연다. 계약 경계·권한·예상 밖 파일·설명과 다른 부분부터 확인한다.
 - 성공 로그, 보고 원문과 복사본, 이미 검토한 전체 diff를 반복해서 읽지 않는다. 실패 구간과 새 커밋만 추가로 읽는다.
 - DONE에는 결과와 미검증 범위, QUESTION에는 막힌 계약과 추천안, STUCK에는 실패한 검사와 재현 경로를 받는다.
 - 긴 지시는 `--task-file`로 전달해도 전문이 입력된다. 공통 규칙은 자동으로 붙는 지시에 맡긴다.
@@ -204,10 +218,10 @@ codex "$(git rev-parse --show-toplevel)/.orchestra/handoff.md를 읽고 최상�
 
 | 증상 | 대처 |
 |---|---|
-| 27열 pane에서 OpenCode 첫 턴이 시작되지 않음 | `orch read`로 화면을 확인하고 폭을 넓힌다. 기존 작업이 없음을 확인하고 정리한 뒤 `--tab new`로 다시 띄운다. |
-| worktree에서 상대 경로가 없음 | 메인 체크아웃에서 정한 ROOT를 지시문에 펼쳐 보낸다. |
-| Claude `--readonly`가 gh 권한 창에서 멈춤 | 소유자에게 알린다. PR 리뷰에는 Codex나 OpenCode도 쓸 수 있다. 두 도구의 읽기 전용은 권고 수준이다. |
-| OpenCode가 `--model`과 다른 모델로 실행됨 | 세션 설정에서 실제 모델을 확인한다. 요청값과 다르면 기록하고 리뷰 독립성을 다시 판단한다. |
+| 좁은 창에서 작업자 pane이 보이지 않음 | 분할되지 않은 탭에서 창 너비가 160열 미만으로 측정되면 `--tab auto`(기본값)와 `--tab new` 모두 작업자를 숨김 상태로 시작한다. `--tab here`는 숨김으로 바꾸지 않고 오류로 끝난다. `orch spawn` 결과 JSON의 `warning`을 확인하고 `orch read <name>`으로 화면을 읽는다. |
+| worktree에서 상대 경로가 없음 | 작업 지시 끝의 `Orchestrator checkout` 경로를 기준으로 `.orchestra/` 파일을 읽는다. |
+| Claude `--readonly`에서 승인 요청이 뜸 | `orch read <name>`으로 요청을 확인하고 소유자에게 알린다. Codex와 OpenCode의 읽기 전용은 권고 수준이다. |
+| OpenCode 모델 경고가 뜸 | 요청한 모델과 화면 표시가 다르거나 모델을 확인할 수 없으면 `orch spawn` 결과 JSON의 `warning`에 표시된다. 세션에서 실제 모델을 확인하고 요청값과 다르면 기록한 뒤 리뷰 독립성을 다시 판단한다. |
 | 로컬 통과 뒤 CI 실패 | shellcheck와 Windows 결과까지 기다린다. 새 커밋마다 CI를 다시 확인한 뒤 준비 완료를 알린다. |
 | 같은 위치에 import를 추가해 충돌 | 통합 담당자만 해당 위치를 고친다. 이미 갈라졌으면 한 브랜치씩 갱신하고 다시 검사한다. |
 
