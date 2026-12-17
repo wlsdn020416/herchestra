@@ -75,6 +75,14 @@ if (name === 'hc' || name === 'herdr-app') {
       }
     }
     const scripted = JSON.parse(process.env.ORCH_TEST_REPLIES)[args[0]];
+    if (args[0] === 'read' && Array.isArray(scripted)) {
+      const calls = fs.readFileSync(path.join(process.env.ORCH_TEST_LOG_DIR, 'calls'), 'utf8');
+      const index = calls.trim().split('\n').filter(line => JSON.parse(line)[0] === 'read').length - 1;
+      const screen = scripted[index] ?? scripted.at(-1);
+      if (screen === undefined) process.exit(1);
+      fs.writeSync(1, screen);
+      process.exit(0);
+    }
     if (scripted !== undefined) {
       fs.writeSync(1, typeof scripted === 'string' ? scripted : JSON.stringify(scripted));
       process.exit(0);
@@ -233,10 +241,24 @@ test('Claude --readonly limits built-ins and only permits report edits', (t) => 
   assert.equal(argv[argv.indexOf('--permission-mode') + 1], 'default');
   assert.equal(argv[argv.indexOf('--allowedTools') + 2], '--disallowedTools');
   // git diff/log/show --output would write anywhere despite the git inspection rules
-  assert.deepEqual(argv[argv.indexOf('--disallowedTools') + 1].split(','),
+  const denied = argv[argv.indexOf('--disallowedTools') + 1].split(',');
+  assert.deepEqual(denied.filter(rule => rule.includes('(git ')),
     ['Bash(git * --output *)', 'PowerShell(git * --output *)', 'Bash(git *--output=*)', 'PowerShell(git *--output=*)']);
   assert.equal(argv[argv.indexOf('--disallowedTools') + 2], '--permission-mode');
   const tools = argv[argv.indexOf('--allowedTools') + 1].split(',');
+  for (const shell of ['Bash', 'PowerShell']) {
+    // Exact set excludes generic gh, pr or review access, merge, approve, edit and api.
+    assert.deepEqual(tools.filter(rule => rule.startsWith(shell + '(gh')), [
+      'gh pr view:*', 'gh pr diff:*', 'gh pr checks:*', 'gh pr comment:*',
+      'gh pr review * --comment', 'gh pr review * --comment *',
+    ].map(rule => `${shell}(${rule})`));
+    for (const flag of ['--approve', '-a', '--request-changes', '-r']) {
+      assert.ok(denied.includes(`${shell}(gh pr review* ${flag}*)`));
+    }
+    for (const flag of ['--delete-last', '--edit-last']) {
+      assert.ok(denied.includes(`${shell}(gh pr comment* ${flag}*)`));
+    }
+  }
   for (const tool of ['Bash(hc send:*)', 'PowerShell(hc send:*)', 'Read', 'Grep', 'Glob', 'Bash(git diff:*)', 'PowerShell(git diff:*)']) {
     assert.ok(tools.includes(tool), `missing ${tool}`);
   }
@@ -584,11 +606,14 @@ function workerFixture(t) {
 
 test('linked checkouts share only the main repository reports directory for output', t => {
   const { main, worktree } = workerFixture(t);
+  const task = JSON.parse(readFileSync(main.hcLog)).at(-1);
+  assert.ok(task.includes(`Main checkout: "${main.cwd}". Read .orchestra/ files referenced by the task there.`));
   const result = JSON.parse(succeed(run([cli, 'spawn', 'claude', 'reviewer', '--hidden', '--readonly', 'task'], worktree)));
   assert.equal(result.readonly, 'enforced');
   const reports = path.join(main.cwd, '.orchestra', 'reports');
   assert.ok(existsSync(reports));
   assert.ok(JSON.parse(readFileSync(main.hcLog)).at(-1).includes('write only under ' + reports));
+  assert.doesNotMatch(JSON.parse(readFileSync(main.hcLog)).at(-1), /Main checkout:/);
   assert.equal(existsSync(path.join(worktree.cwd, '.orchestra', 'reports')), false);
 });
 
@@ -765,6 +790,7 @@ test('report validates input before writing and preserves results if sending fai
 test('cleanup saves legacy reports from nested workers in the main checkout', (t) => {
   const { main, sub } = orchestratorFixture(t);
   const w = JSON.parse(succeed(run([cli, 'spawn', 'opencode', 'w2', '--worktree', '--hidden', 'task'], sub)));
+  assert.ok(JSON.parse(readFileSync(main.hcLog)).at(-1).includes(`Main checkout: "${main.cwd}"`));
   const dir = path.join(w.cwd, '.orchestra');
   mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(dir, 'w2.md'), 'legacy result');
@@ -1090,10 +1116,40 @@ test('spawn opencode --tier warns when the tier has no model', (t) => {
   const fx = fixture(t);
   const out = JSON.parse(succeed(run([cli, 'spawn', 'opencode', 'demo', '--hidden', '--tier', 'large', 'task'], fx)));
   assert.match(out.warning, /opencode tiers are unset/);
-  const fx2 = fixture(t);
+  const fx2 = scriptedFixture(t, {}, { read: ['Loading', '┃  Build · a/b'] });
+  fx2.env.ORCH_TEST_POLL_MS = '1';
   succeed(run([cli, 'tier', 'set', 'opencode', 'large', 'a/b', '--no-check'], fx2));
   const ok = JSON.parse(succeed(run([cli, 'spawn', 'opencode', 'demo', '--hidden', '--tier', 'large', 'task'], fx2)));
   assert.equal(ok.warning, undefined);
+  assert.deepEqual(fx2.calls().slice(1), [['read', 't-worker'], ['read', 't-worker']]);
+});
+
+test('OpenCode compares the selected TUI model, even when the prompt contains the requested id', t => {
+  const model = 'opencode-go/kimi-k2.7-code';
+  const fx = scriptedFixture(t, {}, { read: `Use ${model}\n┃  Build · DeepSeek V4.1 Flash OpenCode Go · high\n╹▀▀` });
+  fx.env.ORCH_TEST_POLL_MS = '1';
+  const result = JSON.parse(succeed(run([cli, 'spawn', 'opencode', 'demo', '--hidden', '--model', model, 'task'], fx)));
+  assert.equal(result.warning, `opencode shows model DeepSeek V4.1 Flash OpenCode Go, requested ${model}`);
+  assert.equal(result.terminal, 't-worker');
+  assert.equal(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo.model, model);
+});
+
+test('OpenCode accepts a matching display name after a transient startup model', t => {
+  const fx = scriptedFixture(t, {}, { read: ['Build · Default', '┃ Plan auto · \x1b[1mKimi K2.7 Code\x1b[0m OpenCode Go · low'] });
+  fx.env.ORCH_TEST_POLL_MS = '1';
+  const result = run([cli, 'spawn', 'opencode', 'demo', '--hidden', '--model', 'opencode-go/kimi-k2.7-code', 'task'], fx);
+  assert.equal(JSON.parse(succeed(result)).warning, undefined);
+  assert.equal(fx.calls().length, 3);
+});
+
+test('OpenCode warns without failing when the model stays hidden or hc read fails', t => {
+  for (const read of ['prompt mentions a/b', []]) {
+    const fx = scriptedFixture(t, {}, { read });
+    fx.env.ORCH_TEST_POLL_MS = '1';
+    const result = run([cli, 'spawn', 'opencode', 'demo', '--hidden', '--model', 'a/b', 'task'], fx);
+    assert.equal(JSON.parse(succeed(result)).warning, 'opencode model not visible, requested a/b');
+    assert.equal(fx.calls().length, Array.isArray(read) ? 2 : 7);
+  }
 });
 
 // ---------- orch tier: review fixes ----------
