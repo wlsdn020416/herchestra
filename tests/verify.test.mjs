@@ -84,6 +84,48 @@ test('verification pins the patch and writes reproducible command and log eviden
   }
 });
 
+test('body refreshes only the first direct evidence block and all full SHA paths', t => {
+  const { cwd, run } = fixture(t);
+  const body = '.git/PR 본문.md';
+  const file = path.join(cwd, body);
+  const old = '.orchestra/verify/' + 'A'.repeat(40) + '.json';
+  const prefix = ['~~~~', '## 검증 증거', '```', 'example', '```', '~~~~',
+    '## 검증 증거', '', '```text'];
+  const suffix = ['```', '', '```', 'other', '```', '.orchestra/verify/abc.json'];
+  writeFileSync(file, [old, ...prefix, 'old', ...suffix, old].join('\r\n'));
+  for (let i = 0; i < 2; i++) {
+    const { json, markdown } = run(pass, { body, os: 'win32' });
+    const { head, checks } = JSON.parse(json);
+    const current = `.orchestra/verify/${head}.json`;
+    const seconds = checks.reduce((sum, c) => sum + c.durationMs, 0) / 1000;
+    assert.equal(markdown.trimEnd().split('\n').at(-1), `Total: ${seconds}s`);
+    assert.equal(readFileSync(file, 'utf8'),
+      [current, ...prefix, ...markdown.trimEnd().split('\n'), ...suffix, current].join('\r\n'));
+  }
+});
+
+test('missing evidence is appended before a trailing attribution or at EOF', t => {
+  const { cwd, run } = fixture(t);
+  const body = path.join(cwd, '.git/pr.md');
+  const attribution = '🤖 Generated with [Claude Code](https://claude.com/claude-code)';
+  for (const [prefix, footer] of [['Intro', ''], ['## 검증 증거\nNotes\n```\nkeep\n```', attribution]]) {
+    writeFileSync(body, prefix + (footer ? '\n\n' + footer + '\n' : '\n'));
+    const { markdown } = run(pass, { body });
+    assert.equal(readFileSync(body, 'utf8'),
+      prefix + '\n\n## 검증 증거\n\n```\n' + markdown + '```\n' + (footer ? '\n' + footer + '\n' : ''));
+  }
+});
+
+test('a body overlapping an evidence output cannot be overwritten by a failed check', t => {
+  const { cwd, git, run } = fixture(t);
+  const head = git('rev-parse', 'HEAD').toString().trim();
+  const body = path.join(cwd, '.orchestra/verify', head + '.md');
+  mkdirSync(path.dirname(body), { recursive: true });
+  writeFileSync(body, 'unchanged');
+  assert.throws(() => run(() => ({ status: 1 }), { body }), /verification output/);
+  assert.equal(readFileSync(body, 'utf8'), 'unchanged');
+});
+
 test('failures retain stderr and exit codes without suppressing later checks', t => {
   const { cwd, run } = fixture(t);
   const result = run(argv => argv[2] === 'bin/lib/b.mjs' || argv[0] === 'shellcheck'
@@ -251,6 +293,16 @@ test('CLI reports usage, JSON and exit codes through a symlink', t => {
   const usage = cli(0, '--out');
   assert.equal(usage.status, 1);
   assert.match(usage.stderr, /Usage: node scripts\/verify.mjs/);
+  assert.equal(cli(0, '--body').status, 1);
+  const body = path.join(cwd, '.git/body.md');
+  writeFileSync(body, 'unchanged');
+  const failed = cli(1, '--body', body, '--out', 'logs');
+  assert.equal(failed.status, 1);
+  assert.equal(readFileSync(body, 'utf8'), 'unchanged');
+  const passed = cli(0, '--body', body, '--out', 'logs');
+  assert.equal(passed.status, 0, passed.stderr);
+  assert.match(passed.stdout, /\nTotal: [\d.]+s\n$/);
+  assert.ok(readFileSync(body, 'utf8').includes(passed.stdout));
   for (const status of [0, 1]) {
     const result = cli(status, '--json', '--base', 'HEAD~1', '--out', 'logs');
     assert.equal(result.status, status, result.stderr);

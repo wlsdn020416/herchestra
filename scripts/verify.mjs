@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -60,10 +60,53 @@ function summary({ head, base, mergeBase, checks }) {
     `- node --check (${syntax.length} files): ${failed.length ? 'fail ' + failed.join(', ') : 'pass'}`,
     ...checks.filter(c => c.name !== 'syntax').map(c =>
       `- ${c.argv.join(' ')}: ${c.status}${c.skipReason ? ' (' + c.skipReason + ')' : ''}`),
+    `Total: ${checks.reduce((ms, check) => ms + check.durationMs, 0) / 1000}s`,
   ].join('\n') + '\n';
 }
 
-export function verify({ cwd = process.cwd(), base = 'main', out = '.orchestra/verify',
+function updateBody(file, head, markdown) {
+  const body = readFileSync(file, 'utf8').replace(/\.orchestra\/verify\/[\da-fA-F]{40}\.json\b/g,
+    `.orchestra/verify/${head}.json`);
+  const eol = body.includes('\r\n') ? '\r\n' : '\n';
+  const lines = body.split(eol);
+  const heading = '## 검증 증거';
+  const summaryLines = markdown.trimEnd().split('\n');
+  let underHeading = false;
+  let replaced = false;
+  for (let i = 0; i < lines.length; i++) {
+    const fence = lines[i].match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+    if (fence) {
+      // Skip entire unrelated blocks, including examples of the evidence heading.
+      const close = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}\\s*$`);
+      const start = i + 1;
+      while (++i < lines.length && !close.test(lines[i])) {}
+      if (underHeading && i < lines.length) {
+        lines.splice(start, i - start, ...summaryLines);
+        replaced = true;
+        break;
+      }
+    }
+    if (lines[i]?.trim()) underHeading = lines[i].trimEnd() === heading;
+  }
+  if (!replaced) {
+    let end = lines.length;
+    while (end && !lines[end - 1].trim()) end--;
+    const attribution = /^(?:🤖\s*)?Generated (?:with|by)\s/i.test(lines[end - 1]?.trim());
+    const at = attribution ? end - 1 : end;
+    const gap = at && lines[at - 1].trim() ? [''] : [];
+    lines.splice(at, 0, ...gap, heading, '', '```', ...summaryLines, '```', ...(attribution ? [''] : []));
+  }
+
+  const temp = path.join(path.dirname(file), `.verify-${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temp, lines.join(eol), { flag: 'wx', mode: statSync(file).mode });
+    renameSync(temp, file);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+export function verify({ cwd = process.cwd(), base = 'main', out = '.orchestra/verify', body,
   os = process.platform, exec = (argv, dir) => execute(argv, dir, os) } = {}) {
   const git = (...args) => execFileSync('git', args, { cwd, maxBuffer: Infinity, windowsHide: true, stdio: 'pipe' });
   const dir = path.resolve(cwd, out);
@@ -114,11 +157,18 @@ export function verify({ cwd = process.cwd(), base = 'main', out = '.orchestra/v
     timestamp: new Date().toISOString(), checks: results };
   const json = JSON.stringify(evidence, null, 2) + '\n';
   const markdown = summary(evidence);
+  const bodyFile = body && path.resolve(cwd, body);
+  if (bodyFile && [head + '.json', head + '.md', ...logs.keys()].some(file =>
+    path.relative(bodyFile, path.join(dir, file)) === '')) {
+    throw new Error('PR body cannot also be a verification output.');
+  }
   mkdirSync(path.join(dir, head), { recursive: true });
   for (const [file, log] of logs) writeFileSync(path.join(dir, file), log);
   writeFileSync(path.join(dir, head + '.json'), json);
   writeFileSync(path.join(dir, head + '.md'), markdown);
-  return { json, markdown, exitCode: results.some(c => c.status === 'fail') ? 1 : 0 };
+  const exitCode = results.some(c => c.status === 'fail') ? 1 : 0;
+  if (!exitCode && bodyFile) updateBody(bodyFile, head, markdown);
+  return { json, markdown, exitCode };
 }
 
 if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
@@ -128,9 +178,9 @@ if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpath
     while (argv.length) {
       const flag = argv.shift();
       if (flag === '--json') args.json = true;
-      else if (['--base', '--out'].includes(flag) && argv[0] && !argv[0].startsWith('--')) {
+      else if (['--base', '--out', '--body'].includes(flag) && argv[0] && !argv[0].startsWith('--')) {
         args[flag.slice(2)] = argv.shift();
-      } else throw new Error('Usage: node scripts/verify.mjs [--base main] [--out .orchestra/verify] [--json]');
+      } else throw new Error('Usage: node scripts/verify.mjs [--base main] [--out .orchestra/verify] [--body <file>] [--json]');
     }
     const result = verify(args);
     process.stdout.write(args.json ? result.json : result.markdown);
