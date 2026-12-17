@@ -10,7 +10,7 @@ function encodeText(value) {
   return text ? Buffer.from(text, "utf8").toString("base64") : ""
 }
 
-export function buildOsc({ state, kind, title, msg }) {
+function buildOsc({ state, kind, title, msg }) {
   const fields = [`state=${state}`]
   if (kind) fields.push(`kind=${kind}`)
   fields.push(`app=${APP}`)
