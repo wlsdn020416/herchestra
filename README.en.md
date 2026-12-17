@@ -135,7 +135,7 @@ flowchart LR
 | `herdr-app` skill | Panes and tabs, starting agents, sending messages, reading output |
 | `orchestrate` skill | Task splitting, tier choice, worktree isolation, waiting, verifying, merging, cleanup |
 | `orch` CLI | All of the above as one-line commands (`"$HOME/.herdr-orchestra/bin/orch.mjs"`) |
-| Slash commands | `/herdr-orchestra:orchestrate`, `:status`, `:cleanup` |
+| Slash commands | `/herdr-orchestra:orchestrate`, `:review`, `:status`, `:cleanup` |
 | OpenCode plugin | Reports OpenCode status to hc (`opencode-plugin/orch-status.js`) |
 
 The skills are installed for Claude Code (plugin), Codex (`~/.codex/skills`) and OpenCode (`~/.config/opencode/skills`), so **any agent can be the orchestrator.**
@@ -165,6 +165,9 @@ orch cleanup --all
 | `read <name>` | Read a worker's screen |
 | `wait any\|all` | Wait for worker reports or status changes |
 | `diff <name> [--full]` | Commits and changes on a worker's branch |
+| `review <range> [--agents a,b] [--tier T] [--id ID] [--focus "text"] [--hidden]` | Start independent read-only reviews of a pinned diff |
+| `review collect <id> [--json]` | Write the merged report and print a summary or grouped JSON |
+| `review list` | List reviews and available result files |
 | `merge <name> [--check "<cmd>"]` | `--no-ff` merge, abort on conflict, check after the merge |
 | `models` | Models per agent and tier, and where they are configured |
 | `cleanup <name...>\|--all` | Stop workers, remove clean worktrees (branches kept), close the orch tab |
@@ -189,6 +192,18 @@ orch cleanup --all
 
 State lives in the repository's `.orchestra/state.json` and is excluded from git through `.git/info/exclude`. Parallel `orch spawn` calls are serialized with a lock file.
 </details>
+
+## Independent review
+
+Pick at least two different agents who did not write the change. In Claude Code, run `/herdr-orchestra:review main...topic`. With the CLI, the defaults are `claude,codex` and `--tier large`.
+
+```sh
+orch review main...topic --agents claude,codex --id auth --focus "Token expiry"
+orch wait all
+orch review collect auth
+```
+
+Both commits are pinned at launch. `A...B` shows changes on B since the common ancestor. `A..B` compares the two tips. Reviewers share a workspace and are instructed to read the same patch and keep their verdicts private. `.orchestra/reviews/auth/report.md` shows agreement first, then findings unique to each agent. Check the scenarios yourself. Locations within three lines in one file can describe different bugs. A missing or invalid result appears as `no result`.
 
 ## Model tiers (`--tier`)
 

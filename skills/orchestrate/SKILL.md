@@ -26,6 +26,9 @@ If `HC_TERMINAL_ID` is empty you are not inside Herdr: say so and stop.
 | `orch read <name> [--lines N]` | its screen and history |
 | `orch wait any\|all [--timeout S]` | wait for children (`hc wait --children`) |
 | `orch diff <name> [--full]` | commits and changes on the worker's branch |
+| `orch review <range> --agents a,b [--focus "text"]` | start independent read-only reviewers on a pinned diff |
+| `orch review list` | check which review files exist |
+| `orch review collect <id> [--json]` | group findings and write the review report |
 | `orch merge <name> [--check "<cmd>"]` | merge its branch with `--no-ff`, abort on conflict, then run the check |
 | `orch models` | the model behind each agent and tier, and where to configure it |
 | `orch cleanup <name...>\|--all [--force]` | stop workers, remove clean worktrees (branches kept), close the orch tab |
@@ -68,7 +71,7 @@ Use this unless the user asks for something else:
 ```
 1. Plan        split by file ownership into 2-4 pieces; fix the contracts
 2. Build       one worker per piece, each --worktree, --tier by size, in parallel
-3. Review      a different AI than the builder, --readonly, results in .orchestra/review.md
+3. Review      orch review with two agents that did not build the piece
 4. Fix         only confirmed bugs, by the same worker (orch send) or a new one
 5. Merge       orch merge <name> --check "<tests>", one branch at a time
 6. Clean up    orch cleanup --all
@@ -84,7 +87,7 @@ Pick the shape that fits the task. Workers never talk to each other or start the
 |---|---|---|
 | Fan-out / fan-in (default) | independent pieces | one `--worktree` worker each, merge one by one |
 | Pipeline | later steps need earlier results (design, then build, then docs) | run in sequence; pass results as files under `.orchestra/` and name them in the next task |
-| Builder + reviewer | almost always for code | review by a different agent or model than the builder; a model misses its own mistakes |
+| Builder + reviewers | almost always for code | run `orch review` on the builder's branch |
 | Best-of-N | unclear design or a hard bug, worth double cost | same task to two workers with different names and agents; diff both, merge one, clean up the other |
 | Sub-orchestrators | only for large work with 2-3 big streams that share no files (for example backend, frontend, infra) | `orch spawn <agent> <name> --orchestrator --tier large`, see below |
 
@@ -110,8 +113,8 @@ orch spawn codex frontend --orchestrator --tier large --task-file .orchestra/str
 - **Split by file ownership**: give each piece folders or files that no other piece touches. If two pieces must touch the same file, run them one after the other.
 - **Fix the contracts first**: when pieces meet (a function one writes and another calls, a file path, a data format), write the exact names and shapes into both tasks.
 - For each piece decide: agent, tier (or model), name (`a-z0-9-_`, max 32), files it may change, what "done" means, and the check that proves it (for example "done when `npm test` passes, then commit").
-- Choose the reviewer now too: an agent or model that did not build the piece.
-- Tell the user the plan in a few lines (workers, agents, tiers, reviewer) before launching more than one worker.
+- Choose at least two distinct reviewers who did not build the piece. Ask the user if authorship is unclear.
+- Tell the user the plan in a few lines (workers, agents, tiers, reviewers) before launching more than one worker.
 
 ## 2. Launch
 
@@ -138,15 +141,19 @@ orch spawn codex landing-ui --worktree --tier small "Restyle web/landing.html an
 - Timeouts are check-ins. Before resending anything, `orch read <name>`.
 - A worker that is `blocked` or shows a dialog: read its screen and ask the user before answering.
 
-## 4. Review and fix
+## 4. Independent review and fixes
 
 - Never trust a report alone. Read the diff (`orch diff <name> --full`) and run the check yourself.
 - For visual work, take a screenshot (`herdr-app shot`) or open the page and look at it.
-- For code, spawn the reviewer chosen in the plan, from a different agent or model than the builder:
+- Run `orch review` for each committed branch. Use the actual base branch and the reviewers from the plan. For example, after OpenCode builds `orch/api-auth`, run these commands in separate calls.
   ```sh
-  orch spawn claude review --readonly --tier large "Review branch orch/api-auth (git diff main...orch/api-auth) for correctness bugs. Report only real bugs with a concrete failing scenario, ranked, in .orchestra/review.md."
+  orch review main...orch/api-auth --agents claude,codex --id auth-review
+  orch wait all
+  orch review collect auth-review
   ```
-- Check each finding yourself before acting on it; reviewers also report false positives.
+- Keep verdicts private until all reviewers report. Check `orch review list` for missing files. Treat `no result` as incomplete.
+- Read `.orchestra/reviews/auth-review/report.md`. Check agreed findings first, then each agent's unique findings. Verify each scenario yourself. Nearby lines can describe different bugs.
+- For a new revision, start a new review. Omit `--id` for a generated ID and collect with the printed ID.
 - Send confirmed fixes back to the builder (`orch send <name> "..."`), or spawn a new worker on the same branch's area after cleaning up the old one. Escalate the tier if the same worker failed twice.
 
 ## 5. Merge

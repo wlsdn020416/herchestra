@@ -135,7 +135,7 @@ flowchart LR
 | `herdr-app` 스킬 | pane·탭 조작, 에이전트 실행, 메시지 보내기, 화면 읽기 |
 | `orchestrate` 스킬 | 작업 분해, 모델 단계 판단, worktree 격리, 보고 대기, 검증, 병합, 정리 |
 | `orch` CLI | 위 과정을 한 줄 명령으로 (`"$HOME/.herdr-orchestra/bin/orch.mjs"`) |
-| 슬래시 명령 | `/herdr-orchestra:orchestrate`, `:status`, `:cleanup` |
+| 슬래시 명령 | `/herdr-orchestra:orchestrate`, `:review`, `:status`, `:cleanup` |
 | OpenCode 플러그인 | OpenCode 상태를 hc에 보고 (`opencode-plugin/orch-status.js`) |
 
 스킬은 Claude Code(플러그인), Codex(`~/.codex/skills`), OpenCode(`~/.config/opencode/skills`)에 모두 설치되어, **어떤 에이전트든 오케스트레이터가 될 수 있습니다.**
@@ -165,6 +165,9 @@ orch cleanup --all
 | `read <name>` | 작업자 화면 읽기 |
 | `wait any\|all` | 작업자 보고나 상태 변화 기다리기 |
 | `diff <name> [--full]` | 작업자 브랜치의 커밋과 변경 사항 |
+| `review <range> [--agents a,b] [--tier T] [--id ID] [--focus "text"] [--hidden]` | 커밋을 고정하고 읽기 전용 독립 리뷰 시작 |
+| `review collect <id> [--json]` | 통합 보고서를 작성하고 요약 또는 분류된 JSON 출력 |
+| `review list` | 리뷰 목록과 결과 파일 확인 |
 | `merge <name> [--check "<cmd>"]` | `--no-ff` 병합, 충돌 시 중단, 병합 후 검사 |
 | `models` | 에이전트·단계별 모델과 설정 위치 |
 | `cleanup <name...>\|--all` | 작업자 종료, 깨끗한 worktree 삭제(브랜치 유지), orch 탭 닫기 |
@@ -189,6 +192,18 @@ orch cleanup --all
 
 상태는 저장소의 `.orchestra/state.json`에 저장되고, `.git/info/exclude`로 git에서 자동 제외됩니다. 여러 `orch spawn`을 동시에 실행해도 잠금 파일로 안전하게 기록됩니다.
 </details>
+
+## 독립 리뷰
+
+코드 작성에 참여하지 않은 서로 다른 에이전트를 두 개 이상 고르세요. Claude Code에서는 `/herdr-orchestra:review main...topic`을 실행합니다. CLI 기본값은 `claude,codex`와 `--tier large`입니다.
+
+```sh
+orch review main...topic --agents claude,codex --id auth --focus "토큰 만료"
+orch wait all
+orch review collect auth
+```
+
+시작할 때 양쪽 커밋을 고정합니다. `A...B`는 공통 조상 이후 B에서 바뀐 내용만 보여 주고, `A..B`는 두 커밋을 직접 비교합니다. 리뷰어는 작업 폴더를 공유하며 같은 패치를 읽고 서로의 결과는 보지 않도록 지시받습니다. `.orchestra/reviews/auth/report.md`에는 여러 리뷰어가 함께 지적한 항목이 먼저 나오고, 각자만 찾은 항목이 뒤따릅니다. 같은 파일에서 세 줄 이내의 지적은 서로 다른 버그여도 묶일 수 있으니 재현 조건을 직접 확인하세요. 결과 파일이 없거나 형식이 잘못되면 `no result`로 표시됩니다.
 
 ## 모델 단계 (`--tier`)
 

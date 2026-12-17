@@ -31,6 +31,7 @@ if (name === 'hc' || name === 'herdr-app') {
   // Node resolves its script argument before the Windows preload runs.
   if (windows) args[0] = path.relative(process.cwd(), args[0]);
   fs.writeFileSync(path.join(process.env.ORCH_TEST_LOG_DIR, name + '-argv.json'), JSON.stringify(args));
+  if (args[0] === 'run' && args[4] === process.env.ORCH_TEST_FAIL_WORKER) process.exit(1);
   if (name === 'hc' && process.env.ORCH_TEST_REPLIES) {
     fs.appendFileSync(path.join(process.env.ORCH_TEST_LOG_DIR, 'calls'), JSON.stringify(args) + '\n');
     const scripted = JSON.parse(process.env.ORCH_TEST_REPLIES)[args[0]];
@@ -231,6 +232,160 @@ test('spawn rejects an invalid tier before launching hc', (t) => {
 function commit(repo, message, ...options) {
   gitOutput(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', ...options, '-m', message);
 }
+
+test('review pins both endpoints, saves the exact diff and launches independent readonly workers', t => {
+  const fx = fixture(t, { useGit: true });
+  fx.env.ORCH_TEST_REPLIES = '{}';
+  gitOutput(fx, 'init', '-b', 'list');
+  commit(fx, 'common', '--allow-empty');
+  gitOutput(fx, 'branch', 'collect');
+  writeFileSync(path.join(fx.cwd, 'left'), 'base only\n');
+  gitOutput(fx, 'add', 'left');
+  commit(fx, 'base');
+  const base = gitOutput(fx, 'rev-parse', 'HEAD');
+  gitOutput(fx, 'checkout', 'collect');
+  writeFileSync(path.join(fx.cwd, 'right'), 'head only  \n');
+  gitOutput(fx, 'add', 'right');
+  commit(fx, 'head');
+  const head = gitOutput(fx, 'rev-parse', 'HEAD');
+  const nested = path.join(fx.cwd, 'nested');
+  mkdirSync(nested);
+  const range = 'list...collect';
+  const focus = 'Check retries';
+  const result = run([cli, 'review', range, '--hidden', '--id', 'demo', '--focus', focus], { ...fx, cwd: nested });
+  const dir = path.join(fx.cwd, '.orchestra', 'reviews', 'demo');
+  const agents = ['claude', 'codex'];
+  const reviewers = ['demo-claude', 'demo-codex'];
+  assert.deepEqual(JSON.parse(succeed(result)), { id: 'demo', dir, base, head, reviewers });
+  assert.match(result.stderr, /orch wait all.*orch review collect demo/);
+  const meta = JSON.parse(readFileSync(path.join(dir, 'meta.json'), 'utf8'));
+  assert.deepEqual(meta, { id: 'demo', range, base, head, agents, focus, started: meta.started });
+  assert.ok(Date.parse(meta.started));
+  const patch = readFileSync(path.join(dir, 'diff.patch'), 'utf8');
+  assert.equal(patch, git(fx, 'diff', base + '...' + head).stdout);
+  assert.doesNotMatch(patch, /base only/);
+  const state = JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'), 'utf8'));
+  const calls = readFileSync(path.join(fx.root, 'calls'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.equal(calls.length, 2);
+  for (const [i, agent] of agents.entries()) {
+    const w = state.workers[reviewers[i]];
+    assert.equal(w.readonly, true);
+    assert.equal(w.review, 'demo');
+    assert.equal(w.tier, 'large');
+    assert.equal(w.worktree, null);
+    assert.deepEqual(calls[i].slice(0, 7), ['run', '--bg', '--json', '--name', reviewers[i], '--cwd', fx.cwd]);
+    const task = calls[i].at(-1);
+    for (const part of [head, base, focus, '.orchestra/reviews/demo/diff.patch', `.orchestra/reviews/demo/${agent}.json`,
+      'Do not open other reviewers', '[]', 'DONE', 'Read-only task']) assert.ok(task.includes(part), part);
+    assert.ok(!task.includes(agents[1 - i] + '.json'));
+  }
+  assert.equal(existsSync(path.join(fx.root, 'herdr-app-argv.json')), false);
+  assert.equal(gitOutput(fx, 'status', '--porcelain'), '');
+
+  const other = JSON.parse(succeed(run([cli, 'review', 'list..collect', '--hidden',
+    '--agents', 'opencode,claude', '--tier', 'medium'], fx)));
+  assert.match(other.id, /^r-\d{8}-\d{6}$/);
+  assert.deepEqual(other.reviewers, [other.id + '-opencode', other.id + '-claude']);
+  assert.equal(readFileSync(path.join(other.dir, 'diff.patch'), 'utf8'), git(fx, 'diff', base + '..' + head).stdout);
+  commit(fx, 'move head', '--allow-empty');
+  assert.equal(run([cli, 'review', range, '--hidden', '--id', 'demo'], fx).status, 1);
+  assert.equal(JSON.parse(readFileSync(path.join(dir, 'meta.json'), 'utf8')).head, head);
+});
+
+test('review validates the whole request before creating files or starting any worker', t => {
+  const fx = fixture(t, { useGit: true });
+  gitOutput(fx, 'init');
+  commit(fx, 'initial', '--allow-empty');
+  for (const args of [
+    ['HEAD'], ['HEAD..'], ['HEAD....HEAD'], ['HEAD..missing'], ['HEAD..HEAD..HEAD'],
+    ...[['--agents', 'claude'], ['--agents', 'codex,codex'], ['--agents', 'codex,other'],
+      ['--tier', 'huge'], ['--id', '../bad'], ['--id', 'a'.repeat(25), '--agents', 'codex,opencode']]
+      .map(opts => ['HEAD..HEAD', ...opts]),
+  ]) {
+    assert.equal(run([cli, 'review', ...args, '--hidden'], fx).status, 1, args.join(' '));
+  }
+  assert.equal(existsSync(fx.hcLog), false);
+  assert.equal(existsSync(path.join(fx.cwd, '.orchestra')), false);
+});
+
+function reviewFixture(t) {
+  const fx = fixture(t);
+  delete fx.env.HC_TERMINAL_ID;
+  const dir = path.join(fx.cwd, '.orchestra', 'reviews', 'sample');
+  mkdirSync(dir, { recursive: true });
+  const write = (key, value) => writeFileSync(path.join(dir, key + '.json'), JSON.stringify(value));
+  write('meta', { id: 'sample', range: 'main...topic', base: 'abc', head: 'def', agents: ['claude', 'codex', 'opencode'] });
+  return { fx, dir, write };
+}
+
+test('review collect groups by location and distinct agents, validates findings and orders sections', t => {
+  const { fx, dir, write } = reviewFixture(t);
+  const finding = (line, title, severity = 'low', file = 'x.js') =>
+    ({ file, line, severity, title, scenario: 'Input ' + title });
+  write('claude', [
+    finding(13, 'Crash', 'high'), finding(0, 'Bad config'), finding(0, 'Other'),
+    finding(2, 'Bad config'), finding(17, 'Solo'), finding(18, 'Still solo'),
+    finding(50, 'Later', 'medium'), finding(5, 'Elsewhere', 'medium', 'a.js'),
+    null, {}, finding(-1, 'Negative'), finding(1.5, 'Fraction'), finding(1, 'Bad', 'fatal'),
+    finding(1, 'Two\nlines'), { ...finding(1, 'Bad fix'), fix: 5 }, { ...finding(1, 'No scenario'), scenario: '' },
+  ]);
+  write('codex', [finding(10, 'Panic'), finding(0, 'BAD CONFIG'), finding(13, 'Different file', 'high', 'y.js')]);
+  write('opencode', [{ ...finding(12, 'Third'), scenario: 'input\n## Injected', fix: 'Reject input' }]);
+  const cmd = [cli, 'review', 'collect', 'sample'];
+  const result = run([...cmd, '--json'], fx);
+  const data = JSON.parse(succeed(result));
+  assert.match(result.stderr, /claude.*8 invalid/);
+  assert.deepEqual(data.counts, { claude: 8, codex: 3, opencode: 1 });
+  assert.deepEqual(data.agreed.map(g => [g.line, g.severity]), [[10, 'high'], [0, 'low']]);
+  assert.deepEqual(data.only.claude.map(g => [g.file, g.line]),
+    [['a.js', 5], ['x.js', 50], ['x.js', 0], ['x.js', 2], ['x.js', 17]]);
+  assert.equal(data.only.claude.at(-1).findings.length, 2);
+  assert.equal(data.only.codex[0].file, 'y.js');
+  const report = readFileSync(path.join(dir, 'report.md'), 'utf8');
+  assert.match(report, /main\.\.\.topic[\s\S]*abc[\s\S]*def[\s\S]*claude: 8, codex: 3, opencode: 1/);
+  assert.match(report, /input ## Injected\s+- Fix: Reject input/);
+  assert.match(report, /## Agreed[\s\S]*x.js:10 \[high\][\s\S]*Input Panic[\s\S]*Input Crash[\s\S]*## Only claude/);
+  const summary = succeed(run(cmd, fx));
+  assert.match(summary, /Agreed: 2, Only claude: 5, Only codex: 1, Only opencode: 0/);
+  assert.ok(summary.includes(path.join(dir, 'report.md')));
+  assert.equal(existsSync(fx.hcLog), false);
+});
+
+test('review list checks file existence, collect distinguishes absent or malformed results from []', t => {
+  const { fx, dir, write } = reviewFixture(t);
+  write('claude', {});
+  writeFileSync(path.join(dir, 'codex.json'), '[incomplete');
+  const list = succeed(run([cli, 'review', 'list'], fx));
+  assert.match(list, /sample.*main\.\.\.topic.*claude,codex,opencode.*claude.json.*codex.json/);
+  assert.doesNotMatch(list, /opencode.json/);
+  const cmd = [cli, 'review', 'collect', 'sample'];
+  assert.match(succeed(run(cmd, fx)), /claude: no result, codex: no result, opencode: no result/);
+  write('claude', []);
+  assert.deepEqual(JSON.parse(succeed(run([...cmd, '--json'], fx))).counts, { claude: 0, codex: null, opencode: null });
+  assert.match(readFileSync(path.join(dir, 'report.md'), 'utf8'), /claude: 0, codex: no result, opencode: no result/);
+  assert.equal(existsSync(fx.hcLog), false);
+});
+
+test('review releases failed reservations, permits retry and preserves an already started reviewer', t => {
+  const fx = fixture(t, { useGit: true });
+  gitOutput(fx, 'init');
+  commit(fx, 'initial', '--allow-empty');
+  const cmd = [cli, 'review', 'HEAD..HEAD', '--id', 'retry', '--hidden'];
+  const folder = path.join(fx.cwd, '.orchestra');
+  const dir = path.join(folder, 'reviews', 'retry');
+  const workers = () => Object.keys(JSON.parse(readFileSync(path.join(folder, 'state.json'), 'utf8')).workers);
+  fx.env.ORCH_TEST_FAIL_WORKER = 'retry-claude';
+  assert.equal(run(cmd, fx).status, 1);
+  assert.deepEqual(workers(), []);
+  assert.equal(existsSync(dir), false);
+  fx.env.ORCH_TEST_FAIL_WORKER = 'retry-codex';
+  const result = run(cmd, fx);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /partially started: retry-claude/);
+  assert.deepEqual(workers(), ['retry-claude']);
+  assert.equal(readFileSync(path.join(dir, 'diff.patch'), 'utf8'), '');
+  assert.equal(existsSync(path.join(dir, 'meta.json')), true);
+});
 
 function workerFixture(t) {
   const main = fixture(t, { useGit: true });

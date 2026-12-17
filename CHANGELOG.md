@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `orch review` and `/herdr-orchestra:review` start independent reviews of a pinned Git diff. `orch review list` shows available results, and `orch review collect` groups findings by file and line with agreement first.
 - `orch spawn --orchestrator`: a sub-orchestrator for a large work stream, with its own worktree, branch and Herdr tab. It runs and merges its own workers (one level only), asks questions through `hc send`, and `orch cleanup` removes it together with its workers. `orch status` marks it as `(orch)`.
 
 ## 0.4.2 (2026-12-17)
