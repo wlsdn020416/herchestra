@@ -108,6 +108,41 @@ claude plugin install herdr-orchestra@herdr-orchestra
 
 오케스트레이터가 `orch doctor`로 환경을 점검하고, 작업자 계획(에이전트·모델 단계·worktree)을 보여준 뒤, 확인을 받으면 실행합니다.
 
+## 사용 예시
+
+**슬래시 명령 (Claude Code)**
+
+```text
+/herdr-orchestra:orchestrate 로그인 API에 JWT 인증 추가하고 테스트까지
+/herdr-orchestra:review main...feature/login
+/herdr-orchestra:status
+/herdr-orchestra:cleanup
+```
+
+**자연어로 요청** (스킬이 자동으로 불러와집니다. Codex와 OpenCode에서도 같은 방식)
+
+```text
+Herdr에서 오른쪽에 pane 하나 열고 Codex 띄워줘
+이 작업 Claude랑 Codex 둘로 나눠서 병렬로 진행해줘
+이 브랜치 변경을 만든 AI 말고 다른 AI 두 개로 리뷰해줘
+큰 작업이니까 하위 오케스트레이터를 써서 진행해줘
+```
+
+**터미널에서 직접 (`orch`)**
+
+```sh
+O="$HOME/.herdr-orchestra/bin/orch.mjs"
+node "$O" spawn codex api --worktree --tier medium "JWT 미들웨어 구현"
+node "$O" spawn claude reviewer --readonly --tier large "최근 변경 리뷰"
+node "$O" wait done                      # 작업자들이 보고할 때까지 대기
+node "$O" status                         # 작업자 상태와 최신 보고
+node "$O" merge api --check "npm test"   # 테스트 통과 시에만 병합
+node "$O" review main...feature          # 독립 리뷰 시작
+node "$O" review collect <id>            # 리뷰 결과 합치기
+node "$O" tier                           # 크기별 모델 표 보기
+node "$O" cleanup api
+```
+
 ## 동작 방식
 
 ```mermaid

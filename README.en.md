@@ -108,6 +108,41 @@ Then, in Claude Code running inside a Herdr pane:
 
 The orchestrator runs `orch doctor`, shows a worker plan (agent, model tier, worktree), and starts the workers once you confirm.
 
+## Usage examples
+
+**Slash commands (Claude Code)**
+
+```text
+/herdr-orchestra:orchestrate Add JWT auth to the login API, with tests
+/herdr-orchestra:review main...feature/login
+/herdr-orchestra:status
+/herdr-orchestra:cleanup
+```
+
+**Plain requests** (the skills load on their own; the same works in Codex and OpenCode)
+
+```text
+Open a pane on the right in Herdr and start Codex there
+Split this work between Claude and Codex and run it in parallel
+Review this branch with two AIs that did not write it
+This is a big job: use sub-orchestrators
+```
+
+**From a terminal (`orch`)**
+
+```sh
+O="$HOME/.herdr-orchestra/bin/orch.mjs"
+node "$O" spawn codex api --worktree --tier medium "Implement the JWT middleware"
+node "$O" spawn claude reviewer --readonly --tier large "Review the recent changes"
+node "$O" wait done                      # wait until the workers report
+node "$O" status                         # workers and their latest reports
+node "$O" merge api --check "npm test"   # merge only if the tests pass
+node "$O" review main...feature          # start an independent review
+node "$O" review collect <id>            # merge the reviewers' findings
+node "$O" tier                           # model table per tier
+node "$O" cleanup api
+```
+
 ## How it works
 
 ```mermaid
