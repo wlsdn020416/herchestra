@@ -55,6 +55,16 @@ Run all of them before you report work as done. CI (`.github/workflows/ci.yml`) 
 - Change `README.md` and `README.en.md` together. No emoji in docs.
 - This is an unofficial project: keep the disclaimer and attribution sections.
 
+## Commits, PRs and merging
+
+Follow `CONTRIBUTING.md` (Korean). In short:
+
+- One large task is one PR from a `<type>/<name>` branch to `main`. Never commit or push to `main`.
+- Commit messages and PR titles: `<type>(<scope>): <Korean summary>`, types `feat|fix|refactor|test|docs|ci|chore`.
+- PR bodies use `.github/pull_request_template.md`. Tick only the checks you actually ran.
+- Agents talk through PR review comments (`gh pr review --comment`, `gh pr comment`). Start each comment with `[role/agent]`, for example `[reviewer/codex]`. Mark each finding `high`, `medium` or `low`.
+- Only the orchestrator merges, with `gh pr merge <n> --squash`, after CI passes, at least two reviewers who did not build the change have commented, and every `high` finding is fixed and confirmed.
+
 ## Releasing
 
 1. Bump `version` in `.claude-plugin/plugin.json` and `VERSION` in `bin/orch.mjs`.
