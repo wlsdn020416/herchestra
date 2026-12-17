@@ -21,7 +21,7 @@ git clone https://github.com/wlsdn020416/herdr-orchestra
 cd herdr-orchestra
 ./install.sh
 ```
-Windows에서는 `.\install.ps1`로 설치한다. npm 배포 후에는 `npx herchestra install`로도 설치할 수 있다.
+Windows는 `git clone` 이후 `./install.sh` 대신 `.\install.ps1`을 실행한다는 점만 다르다. npm 배포 후에는 `npx herchestra install`로도 설치할 수 있다.
 
 메인 체크아웃에서 환경을 점검한다.
 ```sh
@@ -145,7 +145,7 @@ orch review list
 ```
 리뷰어는 고정된 패치를 검토하고 다른 리뷰어의 파일을 열지 않는다. 각자 지정된 JSON 파일에만 지적을 쓴다.
 Claude 읽기 전용 리뷰어는 `$ROOT/.orchestra/reports/` 아래에서만 Write 도구로 파일을 만들고 Write 또는 Edit로 수정한다. 셸로 파일을 쓰지 않는다.
-사전 허용된 `gh pr view`, `gh pr diff`, `gh pr checks`, `gh pr comment`(새 댓글), `gh pr review <n> --comment`, `npm pack --dry-run --ignore-scripts`는 파이프 없이 하나씩 실행한다.
+사전 허용된 `gh pr view`, `gh pr diff`, `gh pr checks`, `gh pr comment`(새 댓글), `gh pr review <n> --comment`, `npm pack --dry-run --ignore-scripts`는 파이프 없이 하나씩 실행한다. `gh pr review`의 `--approve`, `--request-changes`와 `gh pr comment`의 `--edit-last`, `--delete-last`는 허용되지 않는다.
 
 모두 보고할 때까지 판정을 공개하지 않는다. 두 결과 파일을 확인한 뒤 `orch review collect "$RID"`를 실행한다.
 `no result`는 미완료로 처리한다. `.orchestra/reviews/$RID/report.md`에서 공통 지적과 개별 지적 순으로 재현한다. 줄이 가까워도 다른 문제면 따로 다룬다.
@@ -218,7 +218,7 @@ codex "$(git rev-parse --show-toplevel)/.orchestra/handoff.md를 읽고 최상�
 
 | 증상 | 대처 |
 |---|---|
-| 좁은 창에서 작업자 pane이 보이지 않음 | 분할 전 창 너비가 160열 미만으로 측정되면 `--tab auto`(기본값)와 `--tab new` 모두 작업자를 숨김 상태로 시작한다. `orch spawn` 결과 JSON의 `warning`을 확인하고 `orch read <name>`으로 화면을 읽는다. |
+| 좁은 창에서 작업자 pane이 보이지 않음 | 분할되지 않은 탭에서 창 너비가 160열 미만으로 측정되면 `--tab auto`(기본값)와 `--tab new` 모두 작업자를 숨김 상태로 시작한다. `--tab here`는 숨김으로 바꾸지 않고 오류로 끝난다. `orch spawn` 결과 JSON의 `warning`을 확인하고 `orch read <name>`으로 화면을 읽는다. |
 | worktree에서 상대 경로가 없음 | 작업 지시 끝의 `Orchestrator checkout` 경로를 기준으로 `.orchestra/` 파일을 읽는다. |
 | Claude `--readonly`에서 승인 요청이 뜸 | `orch read <name>`으로 요청을 확인하고 소유자에게 알린다. Codex와 OpenCode의 읽기 전용은 권고 수준이다. |
 | OpenCode 모델 경고가 뜸 | 요청한 모델과 화면 표시가 다르거나 모델을 확인할 수 없으면 `orch spawn` 결과 JSON의 `warning`에 표시된다. 세션에서 실제 모델을 확인하고 요청값과 다르면 기록한 뒤 리뷰 독립성을 다시 판단한다. |
