@@ -1,172 +1,265 @@
-[한국어](README.md)
+<div align="center">
 
 # herdr-orchestra
 
-A set of skills that launches Claude Code, Codex and OpenCode inside the Herdr desktop app (herdr-app + herdr-core's `hc`) and splits work between them.
+**Run Claude Code, Codex and OpenCode as one team, in one window: a multi-agent orchestration plugin**
 
-- `herdr-app` skill: control panes and tabs, start agents, send messages, read screens
-- `orchestrate` skill: split a task, isolate it in worktrees, launch workers, wait for reports, verify, merge, clean up
-- `orch` helper: launch workers, check status, send messages and clean up in one line (Node, no dependencies)
-- Slash commands (Claude Code plugin): `/herdr-orchestra:orchestrate <goal>`, `/herdr-orchestra:status`, `/herdr-orchestra:cleanup`
+On top of the Herdr desktop app: split the work, hand each piece to a model sized for it,<br>
+run workers in parallel git worktrees, then verify and merge.
 
-No role or model is fixed. Any agent can take any task, and you can pick a model per agent.
+[![Version](https://img.shields.io/github/v/tag/wlsdn020416/herdr-orchestra?label=version&color=7c3aed)](CHANGELOG.md)
+[![CI](https://github.com/wlsdn020416/herdr-orchestra/actions/workflows/ci.yml/badge.svg)](https://github.com/wlsdn020416/herdr-orchestra/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-22c55e)](LICENSE)
+[![Claude Code Plugin](https://img.shields.io/badge/Claude%20Code-plugin-d97757)](#quick-start)
+![Node](https://img.shields.io/badge/node-%E2%89%A518-339933?logo=node.js&logoColor=white)
+![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0ea5e9)
+![Dependencies](https://img.shields.io/badge/dependencies-0-111827)
 
-> This is an unofficial personal project. It is not an official project of Herdr, Anthropic (Claude Code), OpenAI (Codex) or OpenCode, and is not affiliated with or endorsed by them. All names and trademarks belong to their owners.
+[Quick start](#quick-start) · [How it works](#how-it-works) · [orch CLI](#orch-cli) · [Model tiers](#model-tiers---tier) · [Safety](#safety) · [한국어](README.md)
 
-## Requirements
+</div>
 
-- The Herdr desktop app (including herdr-core). This is not the older Herdr TUI (`herdr` CLI).
-- The agents you want: any of Claude Code, Codex, OpenCode
-- Each agent must run in a pane inside Herdr (with `HC_TERMINAL_ID` set)
-- Node 18 or later for `orch`
+---
 
-## Install
+## Why herdr-orchestra
 
-Clone the repository and run the install script.
+One agent on a big task is slow. Several agents at once overwrite each other's files, and you lose track of who did what. herdr-orchestra lets **one orchestrator agent direct the others**.
 
-```powershell
-# Windows
-git clone https://github.com/wlsdn020416/herdr-orchestra
-cd herdr-orchestra
-.\install.ps1                # skills only
-.\install.ps1 -FullAccess    # skills + run Codex/OpenCode without approval prompts
+```text
+You: "Refactor auth, clean up the README and add tests, in parallel"
+
+Claude (orchestrator)
+ ├─ OpenCode  --tier small   docs      → README cleanup        [worktree: orch/docs]
+ ├─ Codex     --tier medium  tests     → more tests            [worktree: orch/tests]
+ └─ Claude    --tier large   reviewer  → review (read-only)
+      ↓ each reports DONE with hc send
+ orch merge docs --check "npm test"  →  merged, tests pass
 ```
 
+> Versions 0.3.0 → 0.4.0 of this plugin were built this way. An Opus reviewer found 14 bugs, OpenCode and Codex workers fixed them in worktrees, and Codex cross-reviewed the result. ([CHANGELOG](CHANGELOG.md))
+
+## Features
+
+| | Feature | Description |
+|---|---|---|
+| **No fixed roles** | Any agent, any task | Claude Code, Codex and OpenCode have no fixed roles, and models are shared across agents. |
+| **Model tiers** | `--tier small\|medium\|large` | The orchestrator sizes the task and picks a matching model. For Codex, the tier sets reasoning effort. |
+| **Parallel worktrees** | `--worktree` | Each worker gets its own branch and folder, so they work at the same time without conflicts. |
+| **Verified merges** | `orch merge --check` | `--no-ff` merge, automatic abort on conflict, a check right after the merge, and the exact undo command if it fails. |
+| **Visible workers** | Herdr panes | Workers open as panes on screen. Look in or step in at any time. |
+| **Report protocol** | `hc send` | Workers send one `DONE` / `STUCK` line to the orchestrator when they finish. |
+| **Read-only reviewers** | `--readonly` | Review and research workers do not modify files, and Claude does not ask permission for every command. |
+| **Status tracking** | OpenCode plugin | OpenCode reports working/done/blocked too, so `hc wait` works with it. |
+| **Zero dependencies** | Just Node | `orch` is a single Node 18+ file. |
+
+## Quick start
+
+**Requirements:** the Herdr desktop app (with herdr-core's `hc`; a different program from the older `herdr` TUI), Node 18+, and the agents you want (Claude Code / Codex / OpenCode)
+
+<details open>
+<summary><b>Windows</b></summary>
+
+```powershell
+git clone https://github.com/wlsdn020416/herdr-orchestra
+cd herdr-orchestra
+.\install.ps1                # skills + plugin + orch
+.\install.ps1 -FullAccess    # + run Codex/OpenCode without approval prompts
+```
+</details>
+
+<details>
+<summary><b>macOS / Linux</b></summary>
+
 ```sh
-# macOS / Linux
 git clone https://github.com/wlsdn020416/herdr-orchestra
 cd herdr-orchestra
 ./install.sh
 ./install.sh --full-access
 ```
+</details>
 
-What the script does:
-
-| Target | Location | Method |
-|---|---|---|
-| Claude Code | plugin `herdr-orchestra` | `claude plugin marketplace add` + `claude plugin install` |
-| Codex | `~/.codex/skills/` | copies the skill folders |
-| OpenCode | `~/.config/opencode/skills/` | copies the skill folders |
-| OpenCode status plugin | `~/.config/opencode/plugin/` | copies `opencode-plugin/orch-status.js` |
-| orch | `~/.herdr-orchestra/bin/` | copies files (PATH is not changed) |
-
-If you only use Claude Code, you can skip the clone:
+<details>
+<summary><b>Claude Code plugin only</b></summary>
 
 ```sh
 claude plugin marketplace add wlsdn020416/herdr-orchestra
 claude plugin install herdr-orchestra@herdr-orchestra
 ```
+This does not install `orch`. Run an install script if you need it.
+</details>
 
-The plugin skills appear as `herdr-orchestra:herdr-app` and `herdr-orchestra:orchestrate`. This route does not install `orch`; run the install script if you need it.
+Then, in Claude Code running inside a Herdr pane:
 
-## Using orch
+```text
+/herdr-orchestra:orchestrate Add token refresh to the login API, and update the tests and docs
+```
 
-The orchestrator agent uses these commands, but you can also run them yourself in a Herdr terminal. Run them from the repository you are working on.
+The orchestrator runs `orch doctor`, shows a worker plan (agent, model tier, worktree), and starts the workers once you confirm.
+
+## How it works
+
+```mermaid
+flowchart LR
+    U([You]) --> O[Orchestrator<br/>Claude Code]
+    O -- "orch spawn --worktree --tier" --> W1[OpenCode worker<br/>orch/docs]
+    O -- "orch spawn --worktree --tier" --> W2[Codex worker<br/>orch/tests]
+    O -- "orch spawn --readonly" --> W3[Claude reviewer]
+    W1 -- "hc send DONE" --> O
+    W2 -- "hc send DONE" --> O
+    W3 -- "hc send DONE" --> O
+    O -- "orch merge --check" --> M[(main)]
+```
+
+1. **Plan**: split the task into pieces that do not overlap, and pick an agent and tier for each.
+2. **Spawn**: `orch spawn` opens each worker in a Herdr pane with its task and the report rules.
+3. **Wait**: `orch wait` waits for reports. A blocked worker (an approval prompt, say) shows up right away.
+4. **Verify and merge**: check with `orch diff`, merge with `orch merge --check "<tests>"`.
+5. **Clean up**: `orch cleanup` removes terminals and worktrees and keeps the branches.
+
+## What's inside
+
+| Component | What it does |
+|---|---|
+| `herdr-app` skill | Panes and tabs, starting agents, sending messages, reading output |
+| `orchestrate` skill | Task splitting, tier choice, worktree isolation, waiting, verifying, merging, cleanup |
+| `orch` CLI | All of the above as one-line commands (`~/.herdr-orchestra/bin/orch.mjs`) |
+| Slash commands | `/herdr-orchestra:orchestrate`, `:status`, `:cleanup` |
+| OpenCode plugin | Reports OpenCode status to hc (`opencode-plugin/orch-status.js`) |
+
+The skills are installed for Claude Code (plugin), Codex (`~/.codex/skills`) and OpenCode (`~/.config/opencode/skills`), so **any agent can be the orchestrator.**
+
+## orch CLI
 
 ```sh
-node ~/.herdr-orchestra/bin/orch.mjs doctor      # check the environment
-node ~/.herdr-orchestra/bin/orch.mjs spawn opencode api-auth --worktree --model opencode/claude-sonnet-5-5 "Add token refresh to src/auth. Only change src/auth and tests/auth. Done when npm test passes."
-node ~/.herdr-orchestra/bin/orch.mjs status
-node ~/.herdr-orchestra/bin/orch.mjs wait any
-node ~/.herdr-orchestra/bin/orch.mjs cleanup --all
+orch doctor                                                    # check the setup
+orch spawn opencode docs --worktree --tier small "Clean up the README. Only touch docs/ and README.md. Commit when done."
+orch spawn claude reviewer --readonly --tier large "Review the recent changes and write .orchestra/review.md"
+orch status                                                    # workers, models, status, branches
+orch wait any                                                  # wait for a report
+orch merge docs --check "npm test"                             # merge and verify
+orch cleanup --all
 ```
 
+> `orch` is not added to PATH. Run `node ~/.herdr-orchestra/bin/orch.mjs <command>`, or add an alias.
+
+<details>
+<summary><b>All commands</b></summary>
+
 | Command | What it does |
 |---|---|
-| `spawn <agent> <name> [options] <task>` | Starts a visible worker and gives it the first task plus the report rules. Options: `--worktree`, `--tier`, `--model`, `--branch`, `--tab`, `--hidden`, `--task-file`, `--allow-push`, `--readonly` |
-| `status` | Workers, terminals, state, branches |
-| `send <name> <text>` | Sends a message (presses Enter again if Codex misses it) |
-| `read <name>` | Reads the worker's screen |
-| `wait any\|all` | Waits for news or reports from child workers |
+| `spawn <agent> <name> [options] <task>` | Start a worker with its first task and the report rules |
+| `status` | Workers, tier, model, terminal, status, branch |
+| `send <name> <text>` | Send a message (presses Enter again if Codex missed it) |
+| `read <name>` | Read a worker's screen |
+| `wait any\|all` | Wait for worker reports or status changes |
 | `diff <name> [--full]` | Commits and changes on a worker's branch |
-| `merge <name> [--check "<cmd>"]` | Merges a worker's branch (`--no-ff`), aborts on conflict, then runs the check |
-| `models` | The model per agent and tier, and where to configure them |
-| `cleanup <name...>\|--all` | Stops workers, removes worktrees without changes (branches are kept), closes the orch tab |
-| `doctor` | Checks hc, the Herdr window, installed agents and approval settings |
+| `merge <name> [--check "<cmd>"]` | `--no-ff` merge, abort on conflict, check after the merge |
+| `models` | Models per agent and tier, and where they are configured |
+| `cleanup <name...>\|--all` | Stop workers, remove clean worktrees (branches kept), close the orch tab |
+| `doctor` | Check hc, the Herdr window, agents, approval settings and the plugin |
 
-State is stored in `.orchestra/state.json` in the repository. The folder is excluded from git automatically (`.git/info/exclude`).
+**spawn options**
 
-In a worker worktree created with `--worktree`, `git push` is blocked by a `pre-push` hook used only by that worktree (needs git's `extensions.worktreeConfig`). Pass `--allow-push` to disable it; `git push --no-verify` can still bypass it. The project's other hooks (husky, lefthook, `.git/hooks`) still run.
-
-Spawn review and research workers with `--readonly`: the task says not to modify files, and Claude workers get reading, searching, git inspection and `.orchestra/` writes pre-approved, so they do not stop at every command.
-
-## Slash commands
-
-Available when the plugin is installed in Claude Code:
-
-| Command | What it does |
+| Option | Description |
 |---|---|
-| `/herdr-orchestra:orchestrate <goal>` | Runs `orch doctor`, plans workers (agent, model, worktree), confirms the plan with you, then launches |
-| `/herdr-orchestra:status` | Runs `orch status` and summarizes each worker in one line |
-| `/herdr-orchestra:cleanup` | Shows `orch status`, asks before `orch cleanup --all`, then reports what was removed and which branches remain |
+| `--worktree` | Isolate in `../<repo>-wt-<name>` on branch `orch/<name>` |
+| `--tier small\|medium\|large` | Model by task size (`--model` wins) |
+| `--model <id>` | Pick a model directly |
+| `--readonly` | For reviews and research: no file changes; Claude gets read tools pre-approved |
+| `--branch <b>` | Branch name |
+| `--tab auto\|here\|new\|<id>` | Pane placement (default: this tab if it has fewer than 3 panes, else the `orch` tab) |
+| `--hidden` | No pane, run in the background |
+| `--task-file <f>` | Read the task from a file |
+| `--allow-push` | Do not block pushes in the worktree |
+| `--agent-arg <a>` | Extra argument for the agent (repeatable) |
+| `--no-footer` | Do not append the report rules |
 
-## Choosing models
+State lives in the repository's `.orchestra/state.json` and is excluded from git through `.git/info/exclude`. Parallel `orch spawn` calls are serialized with a lock file.
+</details>
 
-The agent (the tool doing the work) and the model are chosen separately.
+## Model tiers (`--tier`)
 
-| Agent | Models available | `--model` example |
-|---|---|---|
-| OpenCode | Many providers: Claude, GPT, Gemini, DeepSeek, GLM and more (check with `opencode models`) | `opencode/claude-sonnet-5-5` |
-| Codex | OpenAI models (other providers only if configured in Codex) | `gpt-6.2-sol` |
-| Claude Code | Claude models | `sonnet` |
+Agents (the tools) and models are chosen separately. The orchestrator sizes the task and moves up a tier if the result falls short.
 
-Which models you can actually use depends on your accounts and plans.
+| Tier | For | Claude | Codex | OpenCode |
+|---|---|---|---|---|
+| `small` | Typos, docs, renames, one-file changes | haiku | effort low | configure |
+| `medium` | One feature, writing tests, ordinary bugs | sonnet | effort medium | configure |
+| `large` | Design, several modules, hard debugging, reviews | opus | effort high | configure |
 
-### Model tiers by task size (`--tier`)
-
-Pick the model by task size with `orch spawn ... --tier small|medium|large`. An explicit `--model` wins over the tier. Run `orch models` to see the current mapping per agent and tier.
-
-Config files are `~/.herdr-orchestra/config.json` (user) and `orch.config.json` at the repository root (repo); the repo setting wins.
+Change them in `~/.herdr-orchestra/config.json` (user) or the repository's `orch.config.json` (wins).
 
 ```json
-{ "tiers": { "opencode": { "small": "opencode/deepseek-v4.1-flash", "medium": "opencode/claude-sonnet-5-5", "large": "opencode/claude-opus-5-5" },
-             "codex": { "large": { "model": "gpt-6.2-sol", "effort": "high" } } } }
+{
+  "tiers": {
+    "opencode": {
+      "small": "opencode/deepseek-v4.1-flash",
+      "medium": "opencode/claude-sonnet-5-5",
+      "large": "opencode/claude-opus-5-5"
+    },
+    "codex": { "large": { "model": "gpt-6.2-sol", "effort": "high" } }
+  }
+}
 ```
 
-Defaults: Claude uses haiku/sonnet/opus for small/medium/large, Codex uses reasoning effort low/medium/high, and OpenCode uses its own default until you configure it.
+`orch models` shows the current settings. `opencode models` lists what OpenCode can use (Claude, GPT, Gemini, DeepSeek, GLM and more). Which models you can actually use depends on your accounts and plans.
 
-## Full access option (-FullAccess / --full-access)
+## Safety
 
-Existing config files are backed up as `*.bak-<timestamp>`, then:
+- **Push guard**: `--worktree` workers cannot `git push`, through a `pre-push` hook used only by that worktree. The project's own hooks (husky, lefthook, `.git/hooks`) still run. (`git push --no-verify` can bypass it.)
+- **Merge checks**: merges are refused while the worker has uncommitted changes or the main checkout is dirty, and are aborted on conflict.
+- **Rollback**: if `spawn` fails partway, the worktree, branch and state entry it created are rolled back.
+- **Approvals stay with you**: the skill tells the orchestrator to ask you about prompts such as Codex's folder trust dialog instead of answering them.
+
+<details>
+<summary><b>Full access option (-FullAccess / --full-access)</b></summary>
+
+Backs up the existing config to `*.bak-<timestamp>`, then sets:
 
 - Codex `~/.codex/config.toml`: `approval_policy = "never"`, `sandbox_mode = "danger-full-access"`
 - OpenCode `~/.config/opencode/opencode.jsonc`: `"permission": "allow"` (OpenCode 1.x format)
 
-Workers in this mode never ask before acting: they can edit any file and run `git push`. The scope you write in the task is the only limit. OpenCode 2.x uses a different format; change it by hand to `"permissions": [{ "action": "*", "resource": "*", "effect": "allow" }]`.
+Workers then change any file without asking; the scope in the task is the only limit. For OpenCode 2.x, set `"permissions": [{ "action": "*", "resource": "*", "effect": "allow" }]` by hand.
+</details>
 
-## Update
+<details>
+<summary><b>Known behavior</b></summary>
+
+- Codex sometimes leaves a later `hc send` message in its input box. `orch send` presses Enter once more.
+- Codex stops at a folder trust dialog in repositories it has not trusted. `orch spawn` warns about it.
+- `hc send` to a shell pane wraps the text in `<hc>` tags, so the shell cannot run it. Start programs with `hc run`.
+- On Windows, npm-installed agents (`opencode.cmd` and so on) cannot take arguments with line breaks. `orch` finds the real `.exe` or node script and runs it directly.
+- Restart OpenCode after installing the status plugin.
+
+Tested on: Windows 10, herdr-core (hc) 0.1.23, Codex 0.178, OpenCode 1.19.6, Node 26.
+</details>
+
+## Updating
 
 ```sh
 git pull
-./install.sh                              # or .\install.ps1
+./install.sh                     # or .\install.ps1
+claude plugin marketplace update herdr-orchestra
 claude plugin update herdr-orchestra@herdr-orchestra
 ```
 
-Bump `version` in `plugin.json` so Claude Code recognizes the new version.
-
-## Known behavior
-
-- Codex: the first task passed at launch is submitted immediately, but messages sent later with `hc send` sometimes need a separate Enter (`hc keys <t> enter`).
-- OpenCode: the install script copies `opencode-plugin/orch-status.js` to `~/.config/opencode/plugin/`. With the plugin, hc sees OpenCode as working/done/blocked, so `hc wait` and `orch wait all` work for OpenCode too. Restart OpenCode after installing.
-- Sending a command to a shell pane with `hc send` adds an `<hc>` tag and it will not run. Start programs with `hc run`.
-- On Windows, agents installed via npm (such as `opencode.cmd`) cannot take arguments containing newlines. `orch` finds the `.exe` the batch file runs and launches it directly.
-- In a repository Codex does not trust yet, it stops at a folder-trust prompt. `orch spawn` prints a warning in that case.
-
-Tested on: Windows 10, herdr-core (hc) 0.1.23, Codex 0.178, OpenCode 1.19.6, Node 26.
-
-## Tests
+## Development
 
 ```sh
-node --test tests/
-sh tests/install.test.sh
+node --test tests/          # orch tests
+sh tests/install.test.sh    # installer tests
 ```
 
-CI runs on GitHub Actions (ubuntu and windows).
+CI runs on ubuntu and windows in GitHub Actions. Issues and PRs are welcome.
 
-## Sources
+## Attribution and notice
 
-The skill content was written from scratch, based on the built-in manuals of the Herdr desktop app and herdr-core (both Apache License 2.0; `herdr-app --skill`, `hc --skill`) plus our own testing. For exact usage of your installed version, run those two commands.
+The skills were written from the built-in manuals of the Herdr desktop app and herdr-core (both Apache License 2.0; `herdr-app --skill`, `hc --skill`), plus hands-on testing.
 
-## License
+> This is an **unofficial**, personal project. It is not an official project of Herdr, Anthropic (Claude Code), OpenAI (Codex) or OpenCode, and is not affiliated with or endorsed by them. All names and trademarks belong to their owners.
 
-[MIT](LICENSE)
+<div align="center">
+
+[MIT License](LICENSE) · Made with Claude Code, Codex & OpenCode
+
+</div>
