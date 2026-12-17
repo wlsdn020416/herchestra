@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { VERSION } from '../bin/lib/constants.mjs';
 
+const timeout = 60_000;
 const root = fileURLToPath(new URL('../', import.meta.url));
 const manifest = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 
@@ -28,19 +29,29 @@ test('npm entry installs from a package directory into a temporary home', t => {
 });
 
 test('npm tarball excludes development files and installs into a temporary home', t => {
-  const cwd = mkdtempSync(path.join(root, 'tests', '.pack-'));
+  const cwd = mkdtempSync(path.join(root, 'tests', '.pack test-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const args = ['pack', '--ignore-scripts', '--offline', '--json', '--pack-destination', cwd];
   // Windows Node distributions ship npm.cmd alongside node.exe. Run its JS entry directly.
   const windows = process.platform === 'win32';
   const npm = path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js');
   if (windows && !existsSync(npm)) return t.skip('npm unavailable');
+  const env = { ...process.env };
+  // Windows treats environment keys case-insensitively, including inherited NPM_CONFIG_*.
+  for (const key of Object.keys(env)) {
+    if (/^npm_config_(cache|userconfig|update_notifier)$/i.test(key)) delete env[key];
+  }
+  env.npm_config_cache = path.join(cwd, 'npm-cache');
+  env.npm_config_userconfig = path.join(cwd, '.npmrc');
+  env.npm_config_update_notifier = 'false';
   const pack = spawnSync(windows ? process.execPath : 'npm', windows ? [npm, ...args] : args,
-    { cwd: root, encoding: 'utf8' });
+    { cwd: root, env, timeout, encoding: 'utf8' });
   if (pack.error?.code === 'ENOENT') return t.skip('npm unavailable');
-  assert.equal(pack.status, 0, pack.stderr || pack.error?.message);
+  assert.equal(pack.status, 0, pack.error?.message || pack.stderr);
   const [{ filename }] = JSON.parse(pack.stdout);
-  execFileSync('tar', ['-xzf', filename], { cwd });
+  const tar = spawnSync('tar', ['-xzf', filename], { cwd, timeout, encoding: 'utf8' });
+  if (tar.error?.code === 'ENOENT') return t.skip('tar unavailable');
+  assert.equal(tar.status, 0, tar.error?.message || tar.stderr);
   const pkg = path.join(cwd, 'package');
   for (const dir of ['tests', '.github', '.orchestra']) {
     assert.ok(!existsSync(path.join(pkg, dir)), `Unexpected tarball entry: ${dir}`);
@@ -55,8 +66,8 @@ function checkPackage(cwd, pkg) {
   const { bin } = JSON.parse(readFileSync(path.join(pkg, 'package.json'), 'utf8'));
   const entry = path.join(pkg, bin.herchestra);
   function run(script, args, status = 0) {
-    const result = spawnSync(process.execPath, [script, ...args], { cwd, env, encoding: 'utf8' });
-    assert.equal(result.status, status, result.stderr || result.error?.message);
+    const result = spawnSync(process.execPath, [script, ...args], { cwd, env, timeout, encoding: 'utf8' });
+    assert.equal(result.status, status, result.error?.message || result.stderr);
     return (status === 0 ? result.stdout : result.stderr).trim();
   }
   assert.equal(run(entry, ['--version']), VERSION);

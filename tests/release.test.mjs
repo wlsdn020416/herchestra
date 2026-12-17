@@ -11,11 +11,15 @@ const workflow = readFileSync(new URL('../.github/workflows/release.yml', import
 test('CI runs on main pushes, pull requests and release workflow calls', () => {
   const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8')
     .replaceAll('\r\n', '\n');
-  const triggers = ci.split(/^on:\n/m)[1].split(/^\S/m)[0].trimEnd();
-  assert.equal(triggers, `  push:
-    branches: [main]
-  pull_request:
-  workflow_call:`);
+  // Ignore comments and event ordering, but reject extra triggers and PR filters.
+  const triggers = ci.replace(/[ \t]*#.*$/gm, '').replace(/[ \t]+$/gm, '').replace(/^\n/gm, '')
+    .match(/^on:\n((?: .*(?:\n|$))+)/m);
+  assert.ok(triggers, 'Expected a CI on: block');
+  const events = triggers[1].trimEnd().split(/\n(?=  \S)/).sort();
+  assert.equal(events.length, 3);
+  assert.equal(events[0].trim(), 'pull_request:');
+  assert.match(events[1], /^  push:\n    branches:\s*\[\s*(['"]?)main\1\s*\]$/);
+  assert.equal(events[2].trim(), 'workflow_call:');
   assert.match(workflow, /^  checks:\n    uses: \.\/\.github\/workflows\/ci\.yml$/m);
 });
 
