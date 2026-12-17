@@ -21,7 +21,7 @@ Herdr 데스크톱 앱(herdr-app + herdr-core의 `hc`) 안에서 Claude Code, Co
 
 ```powershell
 # Windows
-git clone <this-repo> herdr-orchestra
+git clone https://github.com/wlsdn020416/herdr-orchestra
 cd herdr-orchestra
 .\install.ps1                # 스킬만 설치
 .\install.ps1 -FullAccess    # 스킬 + Codex/OpenCode 승인 없이 실행
@@ -29,7 +29,7 @@ cd herdr-orchestra
 
 ```sh
 # macOS / Linux
-git clone <this-repo> herdr-orchestra
+git clone https://github.com/wlsdn020416/herdr-orchestra
 cd herdr-orchestra
 ./install.sh
 ./install.sh --full-access
@@ -43,10 +43,10 @@ cd herdr-orchestra
 | Codex | `~/.codex/skills/` | 스킬 폴더 복사 |
 | OpenCode | `~/.config/opencode/skills/` | 스킬 폴더 복사 |
 
-Claude Code만 쓸 때는 스크립트 없이 이렇게 설치해도 됩니다. GitHub에 올렸다면 경로 대신 `owner/repo`를 씁니다.
+Claude Code만 쓸 때는 저장소를 받지 않고 이렇게 설치해도 됩니다.
 
 ```sh
-claude plugin marketplace add ./herdr-orchestra
+claude plugin marketplace add wlsdn020416/herdr-orchestra
 claude plugin install herdr-orchestra@herdr-orchestra
 ```
 
