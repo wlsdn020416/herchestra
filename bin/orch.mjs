@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { AGENTS, NAME_RE, OPENCODE_HINT, ORCH_TAB, TIERS, VERSION } from './lib/constants.mjs';
-import { die, findOnPath, me, parseArgs, passthrough, run, runJson, sleep } from './lib/util.mjs';
+import { die, findOnPath, me, parseArgs, passthrough, readText, run, runJson, sleep } from './lib/util.mjs';
 import { loadState, reportsDir, statePath, stateRoot, stripBom, updateState, withStateLock } from './lib/state.mjs';
 import {
   loadConfig, opencodeTiersUnset, readJsonFile, readJsonSafe, repoConfigPath, resolveTier,
@@ -813,8 +813,6 @@ function cmdCleanup(argv) {
   }
   if (closed.length || gone.length) updateState(s => { for (const id of [...closed, ...gone]) delete s.tabs[id]; });
 }
-
-function readText(p) { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } }
 
 function cmdDiff(argv) {
   const a = parseArgs(argv, { flags: ['full'] });

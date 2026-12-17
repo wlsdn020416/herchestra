@@ -83,3 +83,5 @@ export function me() {
   if (!id) die('HC_TERMINAL_ID is not set: run orch inside a Herdr terminal');
   return id;
 }
+
+export function readText(p) { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } }
