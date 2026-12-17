@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Split `orch` into a CLI entry point and dependency-free modules under `bin/lib/` (#2).
+- Defined review tiers and when reviewers can reuse verification results (#3).
+- Added `node scripts/verify.mjs` to record checks, logs and the exact commit tested (#4).
+- Added the [Korean orchestration manual](https://github.com/wlsdn020416/herdr-orchestra/blob/main/docs/manual.md) (#5).
+- Allowed limited GitHub PR commands for read-only Claude reviewers, clarified worktree paths, avoided narrow panes and added warnings when the selected OpenCode model cannot be confirmed (#6).
+- Added the npm installer and global `orch` command. The npm name is a placeholder pending resolution of a registry conflict.
+- Added SemVer release instructions and a tag workflow that runs CI, creates GitHub Releases from these notes and optionally publishes to npm with provenance.
+
 ## 0.7.0 (2026-12-17)
 
 - `orch wait done [<name>...]` blocks until the workers report (a new report file), block, or exit, without consuming the `hc send` messages that already reach the orchestrator's chat. It returns early on blocked, STUCK or QUESTION (exit 3), lists pending workers on timeout (exit 2), and is now the recommended way to wait. Each wake-up costs the orchestrator a full re-read of its context, so fewer wake-ups save tokens.
