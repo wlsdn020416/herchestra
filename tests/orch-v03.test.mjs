@@ -55,6 +55,14 @@ if (name === 'hc' || name === 'herdr-app') {
   if (args[0] === 'send' && process.env.ORCH_TEST_FAIL_SEND) process.exit(1);
   if (name === 'hc' && process.env.ORCH_TEST_REPLIES) {
     fs.appendFileSync(path.join(process.env.ORCH_TEST_LOG_DIR, 'calls'), JSON.stringify(args) + '\n');
+    if (args[0] === 'ls' && process.env.ORCH_TEST_REPORTS) {
+      const calls = fs.readFileSync(path.join(process.env.ORCH_TEST_LOG_DIR, 'calls'), 'utf8');
+      if (calls.trim().split('\n').length === 2) {
+        for (const [file, body] of Object.entries(JSON.parse(process.env.ORCH_TEST_REPORTS))) {
+          fs.writeFileSync(path.join('.orchestra', 'reports', file), body);
+        }
+      }
+    }
     const scripted = JSON.parse(process.env.ORCH_TEST_REPLIES)[args[0]];
     if (scripted !== undefined) {
       fs.writeSync(1, typeof scripted === 'string' ? scripted : JSON.stringify(scripted));
@@ -799,6 +807,86 @@ function scriptedFixture(t, workers, replies) {
   fx.env.ORCH_TEST_REPLIES = JSON.stringify(replies);
   fx.calls = () => readFileSync(path.join(fx.root, 'calls'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
   return fx;
+}
+
+function waitFixture(t, status = 'working') {
+  const fx = scriptedFixture(t, {
+    a: { owner: 't-test', terminal: 't1', agent: 'codex', started: '2026-01-01' },
+    b: { owner: 'missing', terminal: 't2', agent: 'claude' },
+    other: { owner: 't-owner', terminal: 't3', agent: 'opencode' },
+  }, { ls: { terminals: [
+    { address: 't1', state: 'live', status, turn: 1 },
+    { address: 't2', state: 'live', status: 'working' },
+    { address: 't3', state: 'live', status: 'blocked' },
+    { address: 't-owner', state: 'live' },
+  ] } });
+  fx.dir = path.join(fx.cwd, '.orchestra', 'reports');
+  mkdirSync(fx.dir);
+  fx.env.ORCH_TEST_POLL_MS = '10';
+  fx.wait = (...args) => run([cli, 'wait', 'done', '--timeout', '8', ...args], fx);
+  return fx;
+}
+
+const waitReport = 'name: a\noutcome: DONE\nterminal: t1\ntime: 2026-02-01\nsummary: ok\n';
+
+test('wait done walks back to the new matching report without consuming messages', t => {
+  const fx = waitFixture(t);
+  writeFileSync(path.join(fx.dir, 'a-1.md'), waitReport);
+  fx.env.ORCH_TEST_REPORTS = JSON.stringify({
+    'a-2.md': waitReport, 'a-3.md': waitReport.replace('t1', 't9'),
+  });
+  assert.deepEqual(JSON.parse(succeed(fx.wait('a', '--json'))), [
+    { name: 'a', outcome: 'DONE', detail: path.join(fx.dir, 'a-2.md') },
+  ]);
+  assert.deepEqual(fx.calls(), Array(2).fill(['ls', '--json', '--all']));
+});
+
+test('wait done ignores existing, foreign and pre-start reports and lists pending on timeout', t => {
+  const fx = waitFixture(t);
+  writeFileSync(path.join(fx.dir, 'a-1.md'), waitReport);
+  fx.env.ORCH_TEST_REPORTS = JSON.stringify({
+    'a-2.md': waitReport.replace('t1', 't9'), 'a-3.md': waitReport.replace('2026', '2025'),
+  });
+  const r = fx.wait('a', 'b', '--timeout', '1');
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stdout, /pending: a, b/);
+  assert.ok(fx.calls().length >= 2);
+});
+
+test('wait done defaults to outstanding workers including orphans and stops on blocked', t => {
+  const fx = waitFixture(t, 'blocked');
+  const r = fx.wait();
+  assert.equal(r.status, 3);
+  assert.match(r.stdout.trim(), /^a  blocked  t1\r?\nb  pending  t2\r?\npending: b$/);
+  writeFileSync(path.join(fx.dir, 'a-1.md'), waitReport);
+  assert.equal(fx.wait('--timeout', '0.1').stdout.trim(), 'b  pending  t2\npending: b');
+});
+
+for (const outcome of ['STUCK', 'QUESTION']) {
+  test('wait done returns early for ' + outcome, t => {
+    const fx = waitFixture(t);
+    fx.env.ORCH_TEST_REPORTS = JSON.stringify({ 'a-1.md': waitReport.replace('DONE', outcome) });
+    const r = fx.wait('--json');
+    assert.equal(r.status, 3);
+    assert.deepEqual(JSON.parse(r.stdout).map(row => row.outcome), [outcome, 'pending']);
+  });
+}
+
+test('wait done settles named finished and gone terminals', t => {
+  const fx = waitFixture(t);
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify({ ls: { terminals: [
+    { address: 't1', state: 'finished', exit_code: 0 },
+  ] } });
+  assert.deepEqual(JSON.parse(succeed(fx.wait('a', 'b', '--json'))).map(r => r.outcome), ['finished', 'gone']);
+});
+
+for (const status of ['idle', 'done']) {
+  test('wait done gives ' + status + ' workers time to report', t => {
+    const fx = waitFixture(t, status);
+    fx.env.ORCH_TEST_IDLE_GRACE_MS = '100';
+    assert.match(succeed(fx.wait('a')), /a  idle-no-report/);
+    assert.ok(fx.calls().length > 1);
+  });
 }
 
 test('status and cleanup respect ownership, legacy records and --any', (t) => {

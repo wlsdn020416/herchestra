@@ -124,7 +124,7 @@ flowchart LR
 
 1. **Plan**: split the task into pieces that do not overlap, and pick an agent and tier for each.
 2. **Spawn**: `orch spawn` opens each worker in a Herdr pane with its task and the report rules.
-3. **Wait**: `orch wait` waits for reports. A blocked worker (an approval prompt, say) shows up right away.
+3. **Wait** with `orch wait done` by default. Messages still arrive in chat. A blocked worker, STUCK or QUESTION returns control immediately.
 4. **Verify and merge**: check with `orch diff`, merge with `orch merge --check "<tests>"`.
 5. **Clean up**: `orch cleanup` removes terminals and worktrees and keeps the branches.
 
@@ -149,7 +149,7 @@ orch doctor                                                    # check the setup
 orch spawn opencode docs --worktree --tier small "Clean up the README. Only touch docs/ and README.md. Commit when done."
 orch spawn claude reviewer --readonly --require-enforced --tier large "Review the recent changes and write review.md in the reports directory"
 orch status                                                    # workers, models, status, branches, latest reports
-orch wait any                                                  # wait for a report
+orch wait done                                                 # wait for a report
 orch merge docs --check "npm test"                             # merge and verify
 orch cleanup --all
 ```
@@ -164,7 +164,8 @@ orch cleanup --all
 | `status [--json]` | Workers, tier, model, terminal, status, branch, latest report |
 | `send <name> <text>` | Send a message (presses Enter again if Codex missed it) |
 | `read <name>` | Read a worker's screen |
-| `wait any\|all` | Wait for worker reports or status changes |
+| `wait done [<name>...] [--timeout S] [--json]` | Defaults to outstanding workers in scope. Name workers to wait for fresh reports. Exits 0 when settled, 2 on timeout (540 s by default), 3 when action is needed. |
+| `wait any\|all` | Wait for the next event or for all children to stop working |
 | `diff <name> [--full]` | Commits and changes on a worker's branch |
 | `review <range> [--agents a,b] [--tier T] [--id ID] [--focus "text"] [--hidden]` | Start independent read-only reviews of a pinned diff |
 | `review collect <id> [--json]` | Write the merged report and print a summary or grouped JSON |
@@ -209,7 +210,7 @@ Pick at least two different agents who did not write the change. In Claude Code,
 
 ```sh
 orch review main...topic --agents claude,codex --id auth --focus "Token expiry"
-orch wait all
+orch wait done
 orch review collect auth
 ```
 

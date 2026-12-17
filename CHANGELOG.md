@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added `orch wait done` to wait for worker reports without consuming chat messages. It returns early for blocked workers, STUCK or QUESTION and lists pending workers on early return or timeout.
+
 ## 0.6.0 (2026-12-17)
 
 - `orch report <name> <DONE|STUCK|QUESTION> <summary>`: workers save each result as a numbered file in the main checkout's `.orchestra/reports/` (shared by all worktrees and streams, kept by cleanup) and send its path through `hc send`. `orch status` shows the latest outcome per worker (`DONE#2`), matched to the worker's terminal and start time.
