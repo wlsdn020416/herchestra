@@ -13,6 +13,7 @@ A Claude Opus worker (`--tier large`, read-only) reviewed 0.3.0 and found 14 iss
 - `orch cleanup` checks all names first and saves state before touching the window.
 - Config and task files with a UTF-8 BOM parse; the Codex trust check matches the whole path.
 - OpenCode plugin exports only its plugin; install.sh keeps symlinked configs and survives an already registered Claude plugin.
+- A second review by a Codex worker (`--readonly`): spawn rolls back a half-created worktree and thrown errors, the state lock is token-owned, cleanup stops when hc cannot list terminals, hook wrappers quote paths, a literal `--` in the task is kept.
 
 ## 0.3.0 (2026-12-17)
 

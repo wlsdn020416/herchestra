@@ -204,6 +204,13 @@ test('task words after the task starts are not parsed as options', (t) => {
   assert.ok(!args.includes('--model'), 'task --model must not become an option');
 });
 
+test('a literal -- inside the task text is kept', (t) => {
+  const fx = fixture(t);
+  succeed(run([cli, 'spawn', 'claude', 'demo', '--hidden', '--no-footer', 'explain', '--', 'file.txt'], fx));
+  const args = JSON.parse(readFileSync(fx.hcLog, 'utf8'));
+  assert.equal(args.at(-1), 'explain -- file.txt');
+});
+
 test('spawn rejects an invalid tier before launching hc', (t) => {
   const fx = fixture(t);
   const result = run([cli, 'spawn', 'codex', 'demo', '--hidden', '--tier', 'invalid', 'task'], fx);

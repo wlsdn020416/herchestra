@@ -83,8 +83,8 @@ function parseArgs(argv, spec) {
   for (const m of spec.multi || []) out[m] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--') { out._.push(...argv.slice(i + 1)); break; }
     if (spec.stopAfter !== undefined && out._.length > spec.stopAfter) { out._.push(...argv.slice(i)); break; }
+    if (a === '--') { out._.push(...argv.slice(i + 1)); break; }
     if (a.startsWith('--')) {
       const key = a.slice(2);
       if ((spec.flags || []).includes(key)) { out[key] = true; continue; }
@@ -138,12 +138,13 @@ function withStateLock(fn) {
   const lock = statePath() + '.lock';
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   const deadline = Date.now() + 15000;
+  const token = `${process.pid}-${Date.now()}-${Math.random()}`;
   let fd = null;
   while (fd === null) {
-    try { fd = fs.openSync(lock, 'wx'); }
+    try { fd = fs.openSync(lock, 'wx'); fs.writeSync(fd, token); }
     catch (e) {
       if (e.code !== 'EEXIST') throw e;
-      try { if (Date.now() - fs.statSync(lock).mtimeMs > 60000) fs.unlinkSync(lock); } catch { /* gone */ }
+      try { if (Date.now() - fs.statSync(lock).mtimeMs > 300000) fs.unlinkSync(lock); } catch { /* gone */ }
       if (Date.now() > deadline) die(`state is locked by another orch (${lock}); remove it if no orch is running`);
       sleep(100);
     }
@@ -153,7 +154,7 @@ function withStateLock(fn) {
     if (released) return;
     released = true;
     try { fs.closeSync(fd); } catch { /* ok */ }
-    try { fs.unlinkSync(lock); } catch { /* ok */ }
+    try { if (fs.readFileSync(lock, 'utf8') === token) fs.unlinkSync(lock); } catch { /* ok */ }
   };
   process.once('exit', release); // die() inside fn exits the process
   try { return fn(); } finally { release(); }
@@ -241,8 +242,7 @@ function locate(l, terminal) {
   return null;
 }
 
-function chooseTab(tabOpt, cwd, state) {
-  const l = layout();
+function chooseTab(tabOpt, cwd, state, l = layout()) {
   const here = locate(l, me());
   const space = here ? here.space : (l.spaces || []).find(s => s.active) || (l.spaces || [])[0];
   if (!space) throw new Error('no Herdr space found');
@@ -293,7 +293,7 @@ function resolveProgram(name) {
     const quoted = [...text.matchAll(/"(%~?dp0%?[^"]*?)"/gi)].map(m => m[1]);
     // a native executable; skip node.exe, which npm shims reference as the interpreter
     for (const q of quoted) {
-      if (/\.exe$/i.test(q) && !/(^|[\\/])node\.exe$/i.test(q) && fs.existsSync(abs(q))) {
+      if (/\.exe$/i.test(q) && path.basename(abs(q)).toLowerCase() !== 'node.exe' && fs.existsSync(abs(q))) {
         return { prefix: [abs(q)], batch: false };
       }
     }
@@ -358,7 +358,7 @@ function blockPush(repo, wtPath) {
   };
   write('pre-push', '#!/bin/sh\necho "orch: git push is blocked in worker worktrees (spawn with --allow-push to permit)" >&2\nexit 1\n');
   for (const n of CHAINED_HOOKS) {
-    write(n, `#!/bin/sh\n# orch: run the project's own ${n} hook\nh="${original}/${n}"\nif [ -x "$h" ]; then exec "$h" "$@"; fi\nexit 0\n`);
+    write(n, `#!/bin/sh\n# orch: run the project's own ${n} hook\nh='${(original + '/' + n).replace(/'/g, "'\\''")}'\nif [ -x "$h" ]; then exec "$h" "$@"; fi\nexit 0\n`);
   }
   run('git', ['-C', repo, 'config', 'extensions.worktreeConfig', 'true'], { allowFail: true });
   run('git', ['-C', wtPath, 'config', '--worktree', 'core.hooksPath', hooks.replace(/\\/g, '/')], { allowFail: true });
@@ -423,10 +423,12 @@ function cmdSpawn(argv) {
 
   let wt = null;
   let createdTab = null;
+  let worktreeTried = false;
   const fail = (msg) => {
-    if (wt) {
-      run('git', ['-C', wt.repo, 'worktree', 'remove', '--force', wt.path], { allowFail: true });
-      run('git', ['-C', wt.repo, 'branch', '-D', wt.branch], { allowFail: true });
+    if (plan && worktreeTried) { // the branch did not exist before (checked above), so it is ours
+      if (fs.existsSync(plan.path)) run('git', ['-C', plan.repo, 'worktree', 'remove', '--force', plan.path], { allowFail: true });
+      run('git', ['-C', plan.repo, 'worktree', 'prune'], { allowFail: true });
+      run('git', ['-C', plan.repo, 'branch', '-D', plan.branch], { allowFail: true });
     }
     updateState(s => {
       delete s.workers[name];
@@ -440,18 +442,22 @@ function cmdSpawn(argv) {
     const l = runJson('herdr-app', ['ls'], { allowFail: true });
     if (!l) fail('herdr-app ls failed: is the Herdr window open? (or use --hidden)');
     const tabs = {};
-    try { place = chooseTab(a.tab || 'auto', baseCwd, { tabs }); }
+    try { place = chooseTab(a.tab || 'auto', baseCwd, { tabs }, l); }
     catch (e) { fail(String(e.message || e)); }
     const id = Object.keys(tabs)[0];
     if (id) createdTab = { tab: id, info: tabs[id] };
   }
 
   if (plan) {
+    worktreeTried = true;
     const r = run('git', ['-C', plan.repo, 'worktree', 'add', plan.path, '-b', plan.branch], { allowFail: true });
     if (!r.ok) fail(`git worktree add failed: ${r.err || r.out}`);
     wt = { ...plan, pushBlocked: false };
     cwd = wt.path;
-    if (!a['allow-push']) wt.pushBlocked = blockPush(wt.repo, wt.path);
+    if (!a['allow-push']) {
+      try { wt.pushBlocked = blockPush(wt.repo, wt.path); }
+      catch (e) { fail(`could not install the push guard: ${e.message}`); }
+    }
   }
 
   if (!a['no-footer']) task += '\n' + footer(name, cwd, orchestrator);
@@ -488,8 +494,10 @@ function cmdSpawn(argv) {
   console.log(JSON.stringify({ name, ...record, ...(warnings.length ? { warning: warnings.join(' | ') } : {}) }, null, 2));
 }
 
-function liveStatus() {
-  const ls = runJson('hc', ['ls', '--json', '--all'], { allowFail: true }) || { terminals: [] };
+function liveStatus(strict = false) {
+  let ls = runJson('hc', ['ls', '--json', '--all'], { allowFail: true });
+  if (!ls && strict) die('hc ls failed: cannot see worker terminals, nothing was changed');
+  ls = ls || { terminals: [] };
   const map = {};
   for (const t of ls.terminals || []) map[t.address] = t;
   return map;
@@ -551,7 +559,7 @@ function cmdCleanup(argv) {
   if (!names.length) die('usage: orch cleanup <name...> | --all [--force] [--keep-worktree]');
   const unknown = names.filter(n => !state.workers[n]);
   if (unknown.length) die(`no worker named ${unknown.join(', ')} in ${statePath()}; nothing was changed`);
-  const live = liveStatus();
+  const live = liveStatus(true);
   const removed = [];
   for (const name of names) {
     const w = state.workers[name];
