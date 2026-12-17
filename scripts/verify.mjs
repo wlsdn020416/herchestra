@@ -64,11 +64,47 @@ function summary({ head, base, mergeBase, checks }) {
   ].join('\n') + '\n';
 }
 
-function updateBody(file, evidence, markdown, jsonPath) {
-  const { head, mergeBase, patchHash, os, node, checks } = evidence;
+function parseBody(file) {
   const body = readFileSync(file, 'utf8');
   const eol = body.match(/\r?\n/)?.[0] ?? '\n';
   const lines = body.split(/\r?\n/);
+  const section = [];
+  let heading = -1;
+  let block;
+  let end = lines.length;
+  for (let i = 0; i < lines.length; i++) {
+    const fence = lines[i].match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+    if (fence) {
+      const close = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}\\s*$`);
+      const start = i + 1;
+      while (++i < lines.length && !close.test(lines[i])) {}
+      if (i === lines.length) throw new Error('Unclosed code fence in PR body.');
+      if (heading >= 0 && i < end && !block && lines[start].startsWith('# Verification ')) {
+        block = { start, length: i - start };
+      }
+      continue;
+    }
+    if (i >= end) continue;
+    if (heading < 0) {
+      if (/^ {0,3}##[ \t]+검증(?: 증거)?(?:[ \t]+#+)?\s*$/.test(lines[i])) heading = i;
+      continue;
+    }
+    if (/^ {0,3}#{1,2}(?:\s|$)/.test(lines[i])) {
+      end = i;
+      continue;
+    }
+    section.push(i);
+  }
+  if (heading < 0) throw new Error('Missing PR body section: expected ## 검증 or ## 검증 증거.');
+  while (end && !lines[end - 1].trim()) end--;
+  const attribution = /^(?:🤖\s*)?Generated (?:with|by)\s/i.test(lines[end - 1]?.trim());
+  if (attribution) end--;
+  return { lines, eol, heading, section, block, end };
+}
+
+function updateBody(file, evidence, markdown, jsonPath) {
+  const { head, mergeBase, patchHash, os, node, checks } = evidence;
+  const { lines, eol, heading, section, block, end } = parseBody(file);
   const fields = new Map([
     ['증거 JSON 경로', jsonPath],
     ['검증 요약', ['pass', 'fail', 'skipped'].map(status =>
@@ -79,53 +115,26 @@ function updateBody(file, evidence, markdown, jsonPath) {
     ['OS / Node 버전', `${os} / ${node}`],
   ]);
   const summaryLines = markdown.trimEnd().split('\n');
-  let heading = -1;
-  let block;
-  let hasPath = false;
+  // Older bodies use a bare path as the entire evidence field.
+  const prefix = jsonPath.slice(0, jsonPath.lastIndexOf('/') + 1);
+  const hasLabel = section.some(i => lines[i].startsWith('- 증거 JSON 경로:'));
   let lastField = -1;
-  let end = lines.length;
-  for (let i = 0; i < lines.length; i++) {
-    const fence = lines[i].match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
-    if (fence) {
-      const close = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}\\s*$`);
-      const start = i + 1;
-      while (++i < lines.length && !close.test(lines[i])) {}
-      if (i === lines.length) throw new Error('Unclosed code fence in PR body.');
-      if (heading >= 0 && !block) block = { start, length: i - start };
-      continue;
-    }
-    if (heading < 0) {
-      if (/^ {0,3}##[ \t]+검증(?: 증거)?(?:[ \t]+#+)?\s*$/.test(lines[i])) heading = i;
-      continue;
-    }
-    if (/^ {0,3}#{1,2}(?:\s|$)/.test(lines[i])) {
-      end = i;
-      break;
-    }
+  for (const i of section) {
     const label = lines[i].match(/^- ([^:]+):/)?.[1];
-    if (fields.has(label)) {
-      lines[i] = `- ${label}: ${fields.get(label)}`;
+    if (label === '증거 JSON 경로' || fields.has(label)) {
+      lines[i] = `- ${label}: ${fields.get(label) ?? jsonPath}`;
       fields.delete(label);
       lastField = i;
-    } else {
-      lines[i] = lines[i].replace(/(?<![\w.])\.orchestra\/verify\/[\da-f]{40}\.json\b/gi, () => {
-        hasPath = true;
-        return jsonPath;
-      });
+    } else if (!hasLabel && lines[i].startsWith(prefix) && /^[\da-f]{40}\.json$/i.test(lines[i].slice(prefix.length))) {
+      lines[i] = jsonPath;
+      fields.delete('증거 JSON 경로');
+      lastField = i;
     }
   }
-  while (end && !lines[end - 1].trim()) end--;
-  const attribution = /^(?:🤖\s*)?Generated (?:with|by)\s/i.test(lines[end - 1]?.trim());
-  if (attribution) end--;
-  if (heading < 0) {
-    const gap = end && lines[end - 1].trim() ? [''] : [];
-    lines.splice(end, 0, ...gap, '## 검증 증거', '', ...(attribution ? [''] : []));
-    end += gap.length + 2;
-  }
   const missing = [];
-  if (heading >= 0 && !/검증 증거/.test(lines[heading])) {
+  if (!/검증 증거/.test(lines[heading])) {
     for (const [label, value] of fields) missing.push(`- ${label}: ${value}`);
-  } else if (!hasPath && fields.has('증거 JSON 경로')) {
+  } else if (fields.has('증거 JSON 경로')) {
     missing.push(`- 증거 JSON 경로: ${jsonPath}`);
   }
   const at = lastField >= 0 ? lastField + 1 : block ? block.start - 1 : end;
@@ -181,6 +190,7 @@ export function verify({ cwd = process.cwd(), base = 'main', out = '.orchestra/v
         throw new Error('PR body cannot also be a verification output.');
       }
     }
+    parseBody(bodyFile);
   }
 
   const results = plan.map(({ name, argv, skip, optional }, i) => {
