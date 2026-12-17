@@ -162,7 +162,7 @@ flowchart LR
 1. **Plan**: split the task into pieces that do not overlap, and pick an agent and tier for each.
 2. **Spawn**: `orch spawn` opens each worker in a Herdr pane with its task and the report rules.
 3. **Wait** with `orch wait done` by default. Messages still arrive in chat. A blocked worker, STUCK or QUESTION returns control immediately.
-4. **Verify and merge**: check with `orch diff`, merge with `orch merge --check "<tests>"`.
+4. **Verify and merge**: start with `orch status --brief` and `orch diff <name> --brief`, inspect selected files with `orch diff <name> -- <path>`, merge with `orch merge --check "<tests>"`.
 5. **Clean up**: `orch cleanup` removes terminals and worktrees and keeps the branches.
 
 ## What's inside
@@ -198,12 +198,12 @@ orch cleanup --all
 |---|---|
 | `spawn <agent> <name> [options] <task>` | Start a worker with its first task and the report rules |
 | `report <name> <DONE\|STUCK\|QUESTION> <summary...> [--to <terminal>] [--body-file <file>]` | Save a worker report and notify the orchestrator |
-| `status [--json]` | Workers, tier, model, terminal, status, branch, latest report |
+| `status [--brief] [--json]` | Workers, tier, model, terminal, status, branch, latest report. Use `--brief` for one line per worker with a report summary and short SHA. |
 | `send <name> <text>` | Send a message (presses Enter again if Codex missed it) |
 | `read <name>` | Read a worker's screen |
 | `wait done [<name>...] [--timeout S] [--json]` | Defaults to outstanding workers in scope. Name workers to wait for fresh reports. Exits 0 when settled, 2 on timeout (540 s by default), 3 when action is needed. |
 | `wait any\|all` | Wait for the next event or for all children to stop working |
-| `diff <name> [--full]` | Commits and changes on a worker's branch |
+| `diff <name> [--brief] [--json] [-- <path>...]` | Full patch by default (`--full`). `--brief` or `--json` shows committed file statuses, line counts, totals and head SHA. |
 | `review <range> [--agents a,b] [--tier T] [--id ID] [--focus "text"] [--hidden]` | Start independent read-only reviews of a pinned diff |
 | `review collect <id> [--json]` | Write the merged report and print a summary or grouped JSON |
 | `review list` | List reviews and available result files |

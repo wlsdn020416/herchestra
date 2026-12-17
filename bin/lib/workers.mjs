@@ -79,19 +79,19 @@ export function cmdReport(argv) {
   run('hc', ['send', to, `[${name}] ${outcome}: ${summary} (report: ${file})`]);
 }
 
-function latestReport(dir, name, attempt, w = {}) {
+function latestReport(dir, name, attempt, w = {}, brief = false) {
   if (!attempt) return null;
   const file = path.join(dir, `${name}-${attempt}.md`);
-  // Status only needs the first two lines, even for a long report.
+  // Read only the header, even for a long report.
   // The header holds a cwd: leave room for the longest paths.
   const header = Buffer.alloc(16384);
-  let fd;
+  let fd, size;
   try {
     fd = fs.openSync(file, 'r');
-    fs.readSync(fd, header);
+    size = fs.readSync(fd, header);
   } catch { return null; }
   finally { if (fd !== undefined) fs.closeSync(fd); }
-  const text = header.toString();
+  const text = header.toString('utf8', 0, size);
   const match = /^name: (.+)\r?\noutcome: (DONE|STUCK|QUESTION)\r?\n/.exec(text);
   if (!match || match[1] !== name) return null;
   // Names are reused after cleanup and shared across streams: the report must come from
@@ -100,11 +100,17 @@ function latestReport(dir, name, attempt, w = {}) {
   if (w.terminal && field('terminal') !== w.terminal) return null;
   const time = Date.parse(field('time')), started = Date.parse(w.started);
   if (!Number.isNaN(started) && !(time >= started)) return null;
-  return { path: file, outcome: match[2], attempt };
+  const report = { path: file, outcome: match[2], attempt };
+  if (brief) {
+    const summary = /^summary: (.*)$/m.exec(text.split(/\r?\n\r?\n/, 1)[0])?.[1] || '';
+    const chars = Array.from(summary.replace(/\s+/g, ' ').trim());
+    report.summary = chars.length > 100 ? chars.slice(0, 99).join('') + '…' : chars.join('');
+  }
+  return report;
 }
 
 export function cmdStatus(argv) {
-  const a = parseArgs(argv, { flags: ['json', 'any'] });
+  const a = parseArgs(argv, { flags: ['json', 'any', 'brief'] });
   const state = loadState();
   const live = liveStatus();
   const reports = new Map();
@@ -117,13 +123,24 @@ export function cmdStatus(argv) {
     const { dir, attempts } = reports.get(root);
     // The newest attempt can belong to another worker with this name: walk back to ours.
     let report = null;
-    for (let n = attempts.get(name) || 0; n > 0 && !report; n--) report = latestReport(dir, name, n, w);
+    for (let n = attempts.get(name) || 0; n > 0 && !report; n--) report = latestReport(dir, name, n, w, a.brief);
     const t = live[w.terminal];
     const st = !t ? 'gone' : t.state === 'finished' ? `finished(${t.exit_code ?? '?'})` : (t.status || 'running(no status)');
-    return { name, owner: w.owner ?? null, agent: w.role === 'orchestrator' ? `${w.agent} (orch)` : w.agent, role: w.role || 'worker', tier: w.tier || '-', model: w.model || (w.effort ? `effort=${w.effort}` : '-'), terminal: w.terminal, status: st, branch: w.worktree ? w.worktree.branch : '-', cwd: w.cwd, report };
+    const agent = w.role === 'orchestrator' ? `${w.agent} (orch)` : w.agent;
+    if (a.brief) {
+      const head = w.worktree && run('git', ['-C', root, 'rev-parse', '--short', '--verify',
+        `refs/heads/${w.worktree.branch}`], { allowFail: true });
+      return { name, agent, status: st.state ?? st, outcome: report?.outcome ?? null,
+        summary: report?.summary || '', head: head?.ok ? head.out : null };
+    }
+    return { name, owner: w.owner ?? null, agent, role: w.role || 'worker', tier: w.tier || '-', model: w.model || (w.effort ? `effort=${w.effort}` : '-'), terminal: w.terminal, status: st, branch: w.worktree ? w.worktree.branch : '-', cwd: w.cwd, report };
   });
   if (a.json) { console.log(JSON.stringify(rows, null, 2)); return; }
   if (!rows.length) { console.log(`no workers (${statePath()})`); return; }
+  if (a.brief) {
+    for (const r of rows) console.log([r.name, r.agent, r.status, r.outcome || '-', r.summary || '-', r.head || '-'].join('  '));
+    return;
+  }
   for (const r of rows) r.report = r.report ? `${r.report.outcome}#${r.report.attempt}` : '-';
   const cols = ['name', 'agent', 'tier', 'model', 'terminal', 'status', 'branch', 'report'];
   const width = c => Math.max(c.length, ...rows.map(r => String(r[c]).length));
@@ -142,7 +159,7 @@ export function cmdSend(argv) {
   if (!res) die(`hc send to ${w.terminal} failed`);
   if (w.agent === 'codex' && res.started === false) {
     sleep(1500);
-    const terminal = runJson('hc', ['get', w.terminal], { allowFail: true });
+    const terminal = runJson('hc', ['get', w.terminal, '--json'], { allowFail: true });
     res.enter_sent = false;
     if (!terminal) res.reason = 'cannot check worker status';
     else if ((terminal.status?.state ?? terminal.status) === 'blocked') res.reason = 'worker is blocked';
@@ -411,17 +428,53 @@ export function cmdCleanup(argv) {
   if (closed.length || gone.length) updateState(s => { for (const id of [...closed, ...gone]) delete s.tabs[id]; });
 }
 
+function briefDiff(repo, range, paths, head, json) {
+  // Git emits all raw records first, then numstat records in the same order.
+  // NUL separators preserve tabs, newlines and both sides of a rename.
+  const fields = run('git', ['-C', repo, 'diff', '--raw', '--numstat', '-z', range, '--', ...paths],
+    { maxBuffer: 64 * 1024 * 1024 }).out.split('\0');
+  const files = [];
+  let i = 0;
+  while (fields[i].startsWith(':')) {
+    const status = fields[i++].split(' ').at(-1);
+    const oldPath = /^[RC]/.test(status) ? fields[i++] : undefined;
+    files.push({ status, oldPath, path: fields[i++] });
+  }
+  const total = { files: files.length, added: 0, removed: 0 };
+  for (const file of files) {
+    const [added, removed] = fields[i++].split('\t', 2);
+    if (file.oldPath !== undefined) i += 2;
+    file.added = added === '-' ? null : Number(added);
+    file.removed = removed === '-' ? null : Number(removed);
+    total.added += file.added ?? 0;
+    total.removed += file.removed ?? 0;
+  }
+  if (json) return console.log(JSON.stringify({ head, files, total }));
+  const display = p => /[\x00-\x1f]/.test(p) ? JSON.stringify(p) : p;
+  for (const file of files) {
+    const from = file.oldPath === undefined ? '' : display(file.oldPath) + ' -> ';
+    const counts = file.added === null ? 'binary' : `+${file.added}/-${file.removed}`;
+    console.log(`${file.status}  ${from}${display(file.path)}  ${counts}`);
+  }
+  console.log(`total ${total.files} files  +${total.added}/-${total.removed}  HEAD ${head}`);
+}
+
 export function cmdDiff(argv) {
-  const a = parseArgs(argv, { flags: ['full'] });
-  const [name] = a._;
-  if (!name) die('usage: orch diff <name> [--full]');
-  const w = worker(loadState(), name);
-  if (!w.worktree) die(`${name} has no worktree`);
-  const range = `${w.worktree.base || 'main'}...${w.worktree.branch}`;
-  console.log(run('git', ['-C', w.worktree.repo, 'log', '--oneline', range.replace('...', '..')], { allowFail: true }).out || '(no commits yet)');
-  const uncommitted = run('git', ['-C', w.worktree.path, 'status', '--porcelain'], { allowFail: true }).out;
+  const a = parseArgs(argv, { flags: ['full', 'brief', 'json'] });
+  const [name, ...paths] = a._;
+  if (!name || (a.full && (a.brief || a.json))) die('usage: orch diff <name> [--full | --brief [--json]] [-- <path>...]');
+  const { worktree } = worker(loadState(), name);
+  if (!worktree) die(`${name} has no worktree`);
+  const { repo, branch } = worktree;
+  const base = worktree.base || 'main';
+  if (a.brief || a.json) {
+    const head = run('git', ['-C', repo, 'rev-parse', '--verify', `refs/heads/${branch}`]).out;
+    return briefDiff(repo, `${base}...${head}`, paths, head, a.json);
+  }
+  console.log(run('git', ['-C', repo, 'log', '--oneline', `${base}..${branch}`, '--', ...paths], { allowFail: true }).out || '(no commits yet)');
+  const uncommitted = run('git', ['-C', worktree.path, 'status', '--porcelain', '--', ...paths], { allowFail: true }).out;
   if (uncommitted) console.log(`uncommitted in worktree:\n${uncommitted}`);
-  passthrough('git', ['-C', w.worktree.repo, 'diff', a.full ? range : '--stat', ...(a.full ? [] : [range])]);
+  passthrough('git', ['-C', repo, 'diff', `${base}...${branch}`, '--', ...paths]);
 }
 
 export function cmdMerge(argv) {
