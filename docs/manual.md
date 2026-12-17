@@ -1,0 +1,218 @@
+# herdr-orchestra 운영 매뉴얼
+
+Herdr에서 최상위 오케스트레이터 한 명에게 계획·검증·병합을 맡긴다.
+Codex, OpenCode, Claude Code 중 가용한 도구를 고른다. 역할은 작업마다 정한다. 아래 명령은 이 저장소의 메인 체크아웃과 macOS·Linux 셸을 기준으로 한다.
+
+## 1. 언제 멀티 에이전트를 쓰는가
+
+- 독립 작업의 예상 시간을 더하고 가장 긴 작업 시간을 뺀다. 이 값이 병렬로 줄일 수 있는 시간의 상한이다.
+- 여기서 기동·폴더 신뢰 대기·인계·충돌 처리·추가 검증 시간을 뺀다. 여유가 남을 때만 병렬로 구현한다.
+- 20분과 15분짜리 작업은 조율에 15분 이상 들면 혼자 구현한다.
+- 한 파일 수정, 불명확한 계약, 순서가 고정된 작업은 혼자 처리한다. 독립 리뷰 요건은 그대로 지킨다.
+- PR마다 총 경과 시간, 대기 시간, 재시도, 토큰 수, 두 번째 리뷰어만 찾은 결함을 기록한다. 비슷한 단독 작업과 비교한다. 토큰 수를 모르면 전달한 바이트를 따로 기록한다.
+- PR #1의 절차 문서에서는 중복을 뺀 유효 지적이 10건이었다. PR #2의 코드 이동에서는 두 리뷰어가 같은 검사를 반복하고 low 2건을 찾았다. 검사는 공유하고 실패 가설은 나눈다.
+
+## 2. 준비
+
+Herdr 데스크톱 앱과 hc, Git, Node 18 이상, 사용할 에이전트 CLI, GitHub CLI를 준비한다.
+Herdr 터미널에서 저장소 루트로 이동한다. 처음 설치할 때만 설치 스크립트를 실행한다.
+```sh
+./install.sh
+export PATH="$HOME/.herdr-orchestra/bin:$PATH"
+echo "$HC_TERMINAL_ID"
+orch doctor
+gh auth status
+orch tier
+```
+터미널 ID가 비면 Herdr 안에서 다시 시작한다. hc 연결, 승인 설정, OpenCode 상태 플러그인을 확인한다.
+Windows에서는 `.\install.ps1`로 설치한다. PATH에 없으면 `node "$HOME/.herdr-orchestra/bin/orch.mjs" doctor`처럼 호출한다.
+
+계정에서 쓸 수 있는 모델을 고른다. 다음 예시는 사용자 설정에 Codex 모델 하나를 고정하고 추론 노력만 바꾼다.
+```sh
+orch tier set codex small gpt-6.3-astra --effort low
+orch tier set codex medium gpt-6.3-astra --effort medium
+orch tier set codex large gpt-6.3-astra --effort high
+orch tier
+```
+저장소의 `orch.config.json`이 사용자 설정에 우선한다. `--model`은 단계별 모델보다 우선한다.
+기계적 수정은 small, 일반 구현은 medium, 잠금·권한·설계는 large로 시작한다.
+새 worktree마다 신뢰 창을 확인한다. 에이전트는 경로와 중단 상태를 알린다. 소유자가 직접 경로를 확인하고 승인 여부를 결정한다.
+
+## 3. 한 작업(PR) 사이클
+
+### 작업 브랜치와 계약
+
+큰 작업 하나를 PR 하나로 묶는다. 변경이 없는 메인 체크아웃에서 먼저 작업 브랜치를 만든다.
+```sh
+git status --short
+git switch main && git pull --ff-only
+git switch -c test/program-resolution main
+ROOT=$(git rev-parse --show-toplevel)
+mkdir -p "$ROOT/.orchestra/reports"
+```
+1. 독립된 조각 2~4개에 이름, 도구, 단계, 허용 파일, 검사, 담당자를 배정한다. 구현에 참여하지 않을 리뷰어도 정한다.
+2. 함수마다 제공 파일, 이름, 입력, 반환값, 실패 동작, 소비자를 양쪽 지시에 적는다. 중복·누락을 없앤다.
+3. 예를 들어 `bin/lib/util.mjs`가 `resolveProgram(name) → { prefix, batch }`를 제공한다. `spawn.mjs`와 `tier.mjs`가 소비한다. 각 호출 경로를 검사한다.
+4. 공용 함수가 없으면 먼저 구현하고 작업 브랜치에 합친다. 그 커밋에서 소비자 작업을 시작한다.
+5. 진입점 `bin/orch.mjs`의 원본 삭제와 import 연결은 통합 담당 한 명에게만 맡긴다. 파일을 공유하면 순차 실행한다.
+
+### 작업 지시와 대기
+
+여섯 칸을 채운다. 작업자는 자기 브랜치에 커밋하고 지시 끝에 붙은 명령으로 한 번 보고한다.
+`목표 | 허용 파일 | 제공·소비 심벌 | 금지 변경 | 합격 예시 | 검사`
+```sh
+orch spawn codex resolver --worktree --tier medium '경로 해석 회귀 테스트 추가 후 커밋 | tests/resolve.test.mjs | util.mjs의 resolveProgram(name) 소비 | 구현 변경 금지 | Unix에서 foo는 prefix가 ["foo"], batch가 false | node --test tests/resolve.test.mjs'
+orch spawn opencode tiers --worktree --tier medium '모델 조회 회귀 테스트 추가 후 커밋 | tests/tier-models.test.mjs | tier.mjs의 cmdTier가 resolveProgram을 쓰는 경로 소비 | 실계정·사용자 설정 변경 금지 | 임시 환경에서 가짜 opencode models 목록 밖 ID 거부 | node --test tests/tier-models.test.mjs'
+orch wait done
+```
+- 종료 3이면 차단·QUESTION·STUCK부터 처리한다. 종료 2이면 `orch status`와 `orch read tiers --lines 30`으로 원인을 확인한다.
+- 종료 0에도 보고 없이 멈춘 터미널이 섞일 수 있다. `orch status --json`에서 최신 보고의 터미널·HEAD를 실제 작업과 대조한다.
+- 계약이 빠졌으면 한 번에 답한다. 예를 들어 `orch send tiers "임시 HOME만 사용하고 검사 후 다시 보고해."` 다음에 `orch wait done tiers`로 새 보고를 기다린다.
+
+### 브랜치 검증과 통합
+```sh
+orch diff resolver
+orch diff tiers
+git diff HEAD...orch/resolver -- tests/resolve.test.mjs
+git -C "${ROOT}-wt-resolver" status --short
+(cd "${ROOT}-wt-resolver" && node --test tests/resolve.test.mjs)
+(cd "${ROOT}-wt-tiers" && node --test tests/tier-models.test.mjs)
+```
+허용 파일, 미커밋 변경, 계약, 반례를 대조한다. 필요하면 `orch diff tiers --full`로 패치를 확인한다.
+새 모듈은 export를 직접 호출한다. 진입점 연결 후에는 기존 CLI 예시도 실행한다.
+검토가 끝난 브랜치만 하나씩 합친다. 매번 결과를 보고 다음 명령을 실행한다.
+```sh
+orch merge resolver --check "node --test"
+orch merge tiers --check "node --test"
+```
+충돌하면 자동으로 병합이 중단된다. 담당자에게 최신 작업 브랜치 위에서 충돌을 풀도록 요청하고 다시 검증한다.
+`--check` 실패 시 병합 커밋은 이미 생겼다. 다음 병합을 멈추고 HEAD와 변경을 확인한 뒤 수정하거나 안내된 복구 절차를 따른다.
+
+### 최종 증거와 PR
+
+PR #4 병합 전에는 다음 검사를 직접 실행한다. 실패하면 고치고 새 HEAD에서 다시 검사한다.
+```sh
+node --check bin/orch.mjs
+for file in bin/lib/*.mjs; do node --check "$file" || break; done
+node --test
+sh tests/install.test.sh
+if command -v claude >/dev/null; then claude plugin validate .; fi
+```
+**PR #4 병합 후**에는 깨끗한 통합 HEAD에서 `node scripts/verify.mjs --base main`을 한 번 실행한다.
+`.orchestra/verify/<HEAD SHA>.md` 요약과 같은 이름의 JSON 경로를 공유한다.
+리뷰어는 HEAD·공통 조상·패치 해시·OS·Node·검사 목록을 대조한다. 일치하면 의심한 사례만 재현한다.
+SHA나 환경이 달라지면 다시 검사한다. skipped는 사유를 적고 필수 검사 누락을 해소한다.
+
+push와 PR 게시 권한을 확인한다. 아래 양식을 복사한 뒤 편집기로 열어 요약, 변경점, 실제 검사 결과와 미검증 항목을 채운다.
+```sh
+cp .github/pull_request_template.md "$ROOT/.orchestra/pr.md"
+${EDITOR:-vi} "$ROOT/.orchestra/pr.md"
+git push -u origin HEAD
+gh pr create --base main --title 'test(orch): 실행 경로와 모델 조회 회귀 검사 추가' --body-file "$ROOT/.orchestra/pr.md"
+PR=$(gh pr view --json number --jq .number)
+SHA=$(git rev-parse HEAD)
+```
+### 독립 리뷰와 섀도 모드
+
+**PR #3 병합 전**에는 모든 PR에 구현하지 않은 리뷰어 두 명 이상의 코멘트를 받는다.
+**PR #3 병합 후**에는 [기여 규칙](../CONTRIBUTING.md)의 전환 기록을 확인한다. 다음 등급 중 가장 높은 등급과 근거를 리뷰 전에 PR에 적는다.
+
+| 등급 | 판정 기준 |
+|---|---|
+| R0 | 일반 산문 20줄 이하에서 단어·기호·줄바꿈을 보존한 공백 정리만 포함한다. 목록·들여쓰기·코드는 제외한다. |
+| R1 | 설명·오탈자·참조 정정 또는 검사를 약화하지 않는 테스트 추가다. 사용자·에이전트 동작과 실행 코드가 같은 이유를 한 문장으로 쓴다. |
+| R2 | 명령·인자·인용·경로·삭제 범위·승인·병합·보고·릴리스 순서·설치 대상·CI·실행 코드 변경 또는 영향 불명이다. 코드 이동과 동작이 바뀌는 300줄 이상 또는 6파일 이상 변경도 포함한다. |
+
+- 섀도 모드에서는 모든 PR에 오케스트레이터를 제외한 비작성자 두 명 이상을 유지한다.
+- R0·R1은 리뷰 전에 한 명만 남긴다면 누구인지 정한다. 이후 다른 한 명만 찾은 유효 high·medium, 줄일 수 있었던 대기 시간, 반복 검사를 결정 기록에 남긴다.
+- R0·R1 합계 5건을 기록하고 전환 여부를 확인한다. 누락 유형과 R2는 계속 두 명 이상을 둔다.
+- 전환한 유형은 필수 검사와 CI 통과를 전제로 R0은 리뷰 생략, R1은 독립 리뷰 한 명을 적용한다. R0·R1 합산 매 다섯 번째는 두 명으로 감사한다.
+- 전환 후 R1 한 명 자리에만 오케스트레이터를 셀 수 있다. 구현·수정·수동 충돌 해결에 참여하지 않고 작업자와 다른 모델이어야 한다.
+  다른 리뷰를 읽기 전에 SHA, 깨질 계약, 구체적 실패 입력, 확인 방법·결과, 미검증 범위를 기록한다. 검사 실행만으로는 부족하다.
+
+리뷰어에게 같은 SHA와 증거 경로를 준다. 서로의 결론을 보기 전에 각자 판단하게 한다. 예시는 새 리뷰어 두 명을 쓴다.
+```sh
+orch spawn codex rv-a --readonly --tier medium "PR $PR ($SHA) 경로 해석 반례 검토. 증거는 $ROOT/.orchestra/verify/$SHA.json, 없으면 PR 검사 기록 참조. $ROOT/.orchestra/reports/a.md에 리뷰 작성 후 보고."
+orch spawn opencode rv-b --readonly --tier medium "PR $PR ($SHA) 테스트 격리 검토. 증거는 $ROOT/.orchestra/verify/$SHA.json, 없으면 PR 검사 기록 참조. $ROOT/.orchestra/reports/b.md에 리뷰 작성 후 보고."
+orch wait done
+```
+첫 줄은 `[reviewer/codex]`처럼 쓰고 지적은 `- high: 파일:줄 문제와 수정안` 형식으로 한 줄씩 쓴다.
+두 보고를 확인한 뒤 각 리뷰어에게 자기 파일로 게시하도록 지시한다. 각 셸에 PR 번호와 ROOT를 실제 값으로 전달한다. 작성자는 항목별 수정 커밋이나 미수정 사유를 답한다.
+```sh
+gh pr review "$PR" --comment --body-file "$ROOT/.orchestra/reports/a.md"
+gh pr review "$PR" --comment --body-file "$ROOT/.orchestra/reports/b.md"
+gh pr comment "$PR" --body-file "$ROOT/.orchestra/reports/reply.md"
+```
+high는 고치고 해당 리뷰어의 확인을 받는다. medium은 고치거나 미수정 사유에 오케스트레이터가 동의해야 한다.
+low는 작성자가 한 댓글로 일괄 답한다. PR #3 병합 후에는 low만 남으면 재검토를 요청하지 않는다.
+수정 후 push하면 `SHA=$(git rev-parse HEAD)`로 갱신하고 증거를 다시 만든다. 해당 리뷰어에게 변경 범위만 다시 보낸다.
+
+### 스쿼시 병합과 정리
+
+최종 PR HEAD와 검증한 SHA가 같은지 확인한다. CI가 모두 통과하면 리뷰 인원과 지적 처리 결과를 `[orchestrator/도구명]`으로 시작하는 파일에 쓴다.
+병합 권한을 위임받은 오케스트레이터만 조건 확인 댓글을 남기고 병합한다.
+```sh
+gh pr view "$PR" --json headRefOid
+gh pr checks "$PR" --watch
+gh pr comment "$PR" --body-file "$ROOT/.orchestra/reports/merge.md"
+gh pr merge "$PR" --squash --match-head-commit "$SHA"
+git switch main && git pull --ff-only
+orch cleanup resolver tiers
+```
+정리하면 작업자와 깨끗한 worktree가 사라지고 브랜치가 남는다. 리뷰어도 재사용이 끝나면 `orch cleanup rv-a rv-b`로 정리한다.
+
+## 4. 토큰 절약 규칙
+
+- 최신 보고 한 줄과 `orch diff` 통계부터 읽는다. 계약 경계·권한·예상 밖 파일·설명과 다른 부분의 패치를 먼저 연다.
+- 성공 로그, 보고 원문과 복사본, 이미 검토한 전체 diff를 반복해서 읽지 않는다. 실패 구간과 새 커밋만 추가로 읽는다.
+- DONE에는 결과와 미검증 범위, QUESTION에는 막힌 계약과 추천안, STUCK에는 실패한 검사와 재현 경로를 받는다.
+- 긴 지시는 `--task-file`로 전달해도 전문이 입력된다. 공통 규칙은 자동으로 붙는 지시에 맡긴다.
+- 독립성이 유지되면 리뷰어와 토의자를 재사용한다. 예를 들어 `orch send rv-a "PR $PR의 $SHA에서 앞선 high 반례만 재검증하고 보고해."`로 보낸다.
+- 메인 체크아웃에서 확장한 `"$ROOT/.orchestra/…"` 절대 경로를 준다. 작업자에게 전체 대화를 다시 읽히지 않는다.
+
+## 5. 토의 진행법
+
+1. 메인 체크아웃에서 `ROOT=$(git rev-parse --show-toplevel)`과 `mkdir -p "$ROOT/.orchestra/discussion"`을 실행한다. `context.md`에 결정할 질문, 측정값, 제약, 관련 파일만 적는다.
+2. 토의자 두 명에게 서로의 제안을 보여 주지 않고 같은 질문을 준다. 구현과 커밋은 금지한다.
+```sh
+TOPIC="$ROOT/.orchestra/discussion/context.md 읽기. 한국어 180줄 이내. 아이디어 10~20개, 리뷰 병목, 토큰 비용, 병렬화 경계, 우선순위 5개와 성공 지표, 예상 이견 2~3개 순으로 작성 후 보고."
+orch spawn codex think-a --readonly --tier large "$TOPIC 결과 파일은 $ROOT/.orchestra/reports/think-a-r1.md"
+orch spawn opencode think-b --readonly --tier large "$TOPIC 결과 파일은 $ROOT/.orchestra/reports/think-b-r1.md"
+orch wait done
+```
+3. 합의점은 닫는다. 이견만 `disputes.md`에 요약한다. 이견이 없으면 2차를 생략한다.
+4. `orch send think-a "$ROOT/.orchestra/discussion/disputes.md의 쟁점별 반례와 양보 조건만 30줄 이내로 보고해."`를 보낸다. think-b에도 보내고 `orch wait done think-a think-b`로 기다린다.
+5. 오케스트레이터가 결정한다. `.orchestra/discussion/decision.md`에 날짜, 참여자, 근거, 채택안, 기각 이유, 보류 항목, 재평가 기준을 남긴다.
+
+## 6. 인수인계
+
+컨텍스트가 약 10% 남으면 새 배정을 멈춘다. `.orchestra/handoff.md`에 목표·권한 범위, 브랜치·SHA, PR, 작업자·터미널, 확정 계약, 미해결 질문, 최신 증거 경로, 다음 한 단계를 쓴다.
+기존 오케스트레이터의 지시를 중단한다. Herdr의 새 터미널에서 같은 메인 체크아웃으로 이동해 새 최상위 세션을 시작한다.
+```sh
+codex "$(git rev-parse --show-toplevel)/.orchestra/handoff.md를 읽고 최상위 오케스트레이터로 이어가. 먼저 실제 상태와 대조해."
+```
+`--orchestrator`는 별도 worktree의 하위 담당자를 만든다. 인계에는 쓰지 않는다.
+새 세션은 `git status -sb`, `git rev-parse HEAD`, `orch status --json`과 최신 보고를 대조한다. 기존 보고가 이전 터미널로 갈 수 있으니 새 보고 대상 ID를 작업자에게 알린다.
+
+## 7. 알려진 함정과 대처
+
+| 증상 | 대처 |
+|---|---|
+| 27열 pane에서 OpenCode 첫 턴이 시작되지 않음 | `orch read`로 화면을 확인하고 폭을 넓힌다. 기존 작업이 없음을 확인하고 정리한 뒤 `--tab new`로 다시 띄운다. |
+| worktree에서 상대 경로가 없음 | 메인 체크아웃에서 정한 ROOT를 지시문에 펼쳐 보낸다. |
+| Claude `--readonly`가 gh 권한 창에서 멈춤 | 소유자에게 알린다. PR 리뷰에는 Codex나 OpenCode도 쓸 수 있다. 두 도구의 읽기 전용은 권고 수준이다. |
+| OpenCode가 `--model`과 다른 모델로 실행됨 | 세션 설정에서 실제 모델을 확인한다. 요청값과 다르면 기록하고 리뷰 독립성을 다시 판단한다. |
+| 로컬 통과 뒤 CI 실패 | shellcheck와 Windows 결과까지 기다린다. 새 커밋마다 CI를 다시 확인한 뒤 준비 완료를 알린다. |
+| 같은 위치에 import를 추가해 충돌 | 통합 담당자만 해당 위치를 고친다. 이미 갈라졌으면 한 브랜치씩 갱신하고 다시 검사한다. |
+
+## 8. 한 장 체크리스트
+
+- [ ] 단독 대비 예상 절감 시간과 독립 검토의 목적을 적었다.
+- [ ] Herdr, doctor, 실제 모델, 신뢰 창을 확인했다.
+- [ ] 작업 브랜치에서 파일 소유자와 함수별 제공자·소비자, 진입점 담당자를 정했다.
+- [ ] 여섯 칸 지시와 절대 경로를 보냈다. 최신 보고와 커밋을 대조했다.
+- [ ] 브랜치별 반례를 검사했다. 하나씩 합치고 통합 HEAD의 증거를 남겼다.
+- [ ] PR #3·#4 적용 여부, 등급, 섀도·감사 순서, 독립 리뷰 인원을 확인했다.
+- [ ] high 확인, medium 처리, low 일괄 답변과 최종 SHA의 CI 통과를 확인했다.
+- [ ] 병합 조건을 게시하고 스쿼시 병합했다. 사용이 끝난 작업자를 정리했다.
+- [ ] 시간·토큰·고유 결함을 기록했다. 이어갈 일이 있으면 인수인계 파일을 갱신했다.
