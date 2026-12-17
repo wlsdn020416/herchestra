@@ -17,6 +17,10 @@ run workers in parallel git worktrees, then verify and merge.
 
 [Quick start](#quick-start) · [How it works](#how-it-works) · [orch CLI](#orch-cli) · [Model tiers](#model-tiers---tier) · [Safety](#safety) · [한국어](README.md)
 
+<img src="docs/demo.gif" alt="A Claude Code orchestrator starts OpenCode and Codex workers in worktrees, collects their reports, merges and cleans up" width="860">
+
+<sub>Claude Code (orchestrator) starts OpenCode (--tier small) and Codex (--tier medium) in their own worktrees, collects their DONE reports, merges with orch merge --check, then cleans up. 1 min 13 s in real time, shown at 2x.</sub>
+
 </div>
 
 ---

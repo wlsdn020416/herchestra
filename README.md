@@ -17,6 +17,10 @@ git worktree로 병렬 작업시킨 뒤 검증하고 병합합니다.
 
 [빠른 시작](#빠른-시작) · [동작 방식](#동작-방식) · [orch CLI](#orch-cli) · [모델 단계](#모델-단계---tier) · [안전장치](#안전장치) · [English](README.en.md)
 
+<img src="docs/demo.gif" alt="Claude Code 오케스트레이터가 OpenCode와 Codex 작업자를 worktree에 띄우고, 보고를 받아 병합하고 정리하는 데모" width="860">
+
+<sub>Claude Code(오케스트레이터)가 OpenCode(--tier small)와 Codex(--tier medium)를 각자의 worktree에 띄우고, DONE 보고를 받아 orch merge --check로 병합한 뒤 정리합니다. 실제 1분 13초, 2배속.</sub>
+
 </div>
 
 ---
