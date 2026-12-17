@@ -65,7 +65,11 @@ Follow `CONTRIBUTING.md` (Korean). In short:
 - Commit messages and PR titles: `<type>(<scope>): <Korean summary>`, types `feat|fix|refactor|test|docs|ci|chore`.
 - PR bodies use `.github/pull_request_template.md`. Tick only the checks you actually ran.
 - Agents talk through PR comments (`gh pr review <n> --comment --body-file <f>`, `gh pr comment <n> --body-file <f>`; avoid `--body "..."`, the shell expands backticks). Start each comment with `[role/agent]`, for example `[reviewer/codex]`. Write one finding per line: `- high|medium|low: <file>:<line> <problem and fix>`.
-- Only the orchestrator merges, with `gh pr merge <n> --squash`, after CI passes, at least two reviewers who did not build the change have commented, and every `high` finding is fixed and confirmed.
+- Use the highest [review tier](docs/decisions/0001-review-tiers-and-evidence.md) by effect. R0 covers prose spacing only (up to 20 lines), R1 leaves executable code, commands and rules untouched and requires a sentence explaining unchanged behavior, and R2 includes pure refactoring, code moves and changed or unclear behavior. Use the higher tier until the orchestrator resolves a dispute.
+- In shadow mode every PR needs at least two reviewers who did not make the change (그 변경을 만들지 않은 리뷰어 두 명 이상). Exclude every worker who committed to it and always exclude the orchestrator. For five R0/R1 PRs, preselect the reviewer to keep and record unique valid `high`/`medium` misses, time saved and repeated checks in decision 0001. Apply the switch and audit rules in `CONTRIBUTING.md`. Only after the switch may the orchestrator count as the sole independent R1 reviewer, subject to all independence and documentation conditions there.
+- Run checks with `node scripts/verify.mjs` (PR #4). Include the evidence JSON path and summary in the PR. Reviewers compare the SHA and check list. Reuse evidence for the same SHA and environment, reproducing only suspected issues. Rerun checks if either changes.
+- Authors answer all `low` findings in one reply. Skip re-review for `low` alone.
+- Only the orchestrator merges with `gh pr merge <n> --squash` after checks, CI and required reviews pass, all `high` findings are fixed and confirmed, and `medium` findings are fixed or justified to the orchestrator.
 
 ## Releasing
 
