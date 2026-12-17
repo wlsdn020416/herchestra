@@ -3,6 +3,7 @@
 // No dependencies. Node 18+. Run `orch help` for usage.
 
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -113,10 +114,9 @@ function stateRoot(cwd = process.cwd()) {
   return r.ok && r.out ? path.resolve(r.out) : path.resolve(cwd);
 }
 
-// Worktrees have separate state, but all streams share the main checkout's reports.
 function reportsDir(cwd = process.cwd()) {
-  const r = run('git', ['-C', cwd, 'rev-parse', '--git-common-dir'], { allowFail: true });
-  const root = r.ok && r.out ? path.dirname(path.resolve(cwd, r.out)) : path.resolve(cwd);
+  const common = run('git', ['-C', cwd, 'rev-parse', '--git-common-dir'], { allowFail: true });
+  const root = common.ok && common.out ? path.dirname(path.resolve(cwd, common.out)) : stateRoot(cwd);
   return path.join(root, '.orchestra', 'reports');
 }
 
@@ -353,28 +353,37 @@ function sanitizeForBatch(task) {
 }
 
 // Claude asks before shell commands. Always pre-allow the report command; --readonly also
-// pre-allows reading, searching, git inspection and writing under .orchestra/ (reviews, research).
+// pre-allows reading, searching, git inspection and writing reports.
 // Claude Code on Windows runs shell commands through its PowerShell tool, elsewhere through Bash:
 // allow the same command prefixes for both.
 const shellRules = cmds => cmds.flatMap(c => [`Bash(${c}:*)`, `PowerShell(${c}:*)`]);
 const CLAUDE_REPORT = shellRules(['hc send', reportCommand]);
 const CLAUDE_READONLY = ['Read', 'Grep', 'Glob',
-  ...shellRules(['git log', 'git diff', 'git show', 'git status', 'git ls-files']),
-  'Edit(.orchestra/**)'];
+  ...shellRules(['git log', 'git diff', 'git show', 'git status', 'git ls-files'])];
+
+function claudeReportRule(dir) {
+  // Claude anchors / at the project and // at the filesystem root (//c/... on Windows).
+  const absolute = dir.replace(/\\/g, '/').replace(/^([a-z]):/i, (_, drive) => '/' + drive.toLowerCase());
+  return `Edit(/${absolute}/**)`;
+}
 
 // A sub-orchestrator runs orch, git, tests and merges unattended: it gets the tools a
 // full-access Codex or OpenCode worker has.
 const CLAUDE_ORCHESTRATOR = ['Bash', 'PowerShell', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Skill'];
 
-function agentArgv(agent, model, effort, extra, task, readonly = false, role = 'worker') {
+function agentArgv(agent, model, effort, extra, task, readOnlyReports, role = 'worker') {
   const { prefix, batch } = resolveProgram(agent);
   if (batch) task = sanitizeForBatch(task);
   switch (agent) {
-    case 'claude': return [...prefix, ...(model ? ['--model', model] : []),
-      '--allowedTools', (role === 'orchestrator' ? CLAUDE_ORCHESTRATOR
-        : [...CLAUDE_REPORT, ...(readonly ? CLAUDE_READONLY : [])]).join(','), ...extra,
-      // --allowedTools takes several values: end the options so the task is read as the prompt
-      '--', task];
+    case 'claude': {
+      const allowed = role === 'orchestrator' ? CLAUDE_ORCHESTRATOR : [...CLAUDE_REPORT];
+      if (readOnlyReports) allowed.push(...CLAUDE_READONLY, claudeReportRule(readOnlyReports));
+      return [...prefix, ...(model ? ['--model', model] : []),
+        ...(readOnlyReports ? ['--tools', 'Read,Grep,Glob,Edit,Write,Bash,PowerShell'] : []),
+        '--allowedTools', allowed.join(','),
+        // End the variadic allowlist before any extra arguments can become permissions.
+        ...(readOnlyReports ? ['--permission-mode', 'default'] : []), ...extra, '--', task];
+    }
     case 'codex': return [...prefix, '--no-daemon', ...(model ? ['-m', model] : []),
       ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), ...extra, task];
     case 'opencode': return [...prefix, ...(model ? ['-m', model] : []), ...extra, '--prompt', task];
@@ -420,7 +429,7 @@ function codexTrusted(repo) {
 
 function cmdSpawn(argv) {
   const a = parseArgs(argv, {
-    flags: ['worktree', 'hidden', 'no-footer', 'allow-push', 'readonly', 'orchestrator'],
+    flags: ['worktree', 'hidden', 'no-footer', 'allow-push', 'readonly', 'require-enforced', 'orchestrator'],
     opts: ['model', 'tier', 'cwd', 'tab', 'task-file', 'branch'],
     multi: ['agent-arg'],
     stopAfter: 2,
@@ -434,6 +443,15 @@ function prepareSpawn(a, review) {
   const [agent, name, ...rest] = a._;
   if (!agent || !name) die('usage: orch spawn <agent> <name> [options] <task...>');
   if (!AGENTS.includes(agent)) die(`unknown agent ${agent} (use ${AGENTS.join(', ')})`);
+  // Codex workspace-write with -C reports blocks hc's Windows named pipe.
+  // Keep reporting available until the sandbox can reliably reach hc.
+  const readonly = !a.readonly ? false : agent === 'claude' ? 'enforced' : 'advisory';
+  if (a['require-enforced'] && !readonly) die('--require-enforced needs --readonly');
+  if (a['require-enforced'] && readonly === 'advisory') die(`${agent} --readonly is advisory; cannot satisfy --require-enforced`);
+  if (readonly === 'enforced' && a['agent-arg']?.some(arg =>
+    /^--(tools|allowed-?tools|permission-mode|dangerously-skip-permissions|settings)(=|$)/i.test(arg))) {
+    die('--agent-arg cannot override Claude permissions with --readonly');
+  }
   if (!NAME_RE.test(name)) die('name must be 1-32 of a-z 0-9 - _ and start with a letter or digit');
   const orchestrator = me();
 
@@ -469,17 +487,38 @@ function prepareSpawn(a, review) {
       die(`branch ${branch} already exists (kept from an earlier worker?): delete it if merged (git branch -d ${branch}), or pass --branch <other>`);
     }
     const base = run('git', ['-C', repo, 'rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true }).out || 'HEAD';
-    plan = { path: wtPath, branch, repo, base };
+    const baseSha = run('git', ['-C', repo, 'rev-parse', '--verify', 'HEAD']).out;
+    plan = { path: wtPath, branch, repo, base, baseSha };
   }
 
-  return { a, agent, name, task, orchestrator, model, effort, cwd, parentInfo, role, plan, review };
+  return { a, agent, name, task, orchestrator, model, effort, cwd, parentInfo, role, plan, review, readonly, reports: reportsDir(cwd) };
 }
 
-function spawnWorker({ a, agent, name, task, orchestrator, model, effort, cwd, parentInfo, role, plan, review }) {
+// A lost hc run reply is not proof that the terminal never started.
+function checkLaunch(name, wt) {
+  const ls = runJson('hc', ['ls', '--json', '--all'], { allowFail: true });
+  if (!Array.isArray(ls?.terminals)) return { unknown: 'could not list terminals' };
+  const matches = ls.terminals.filter(t => t?.name === name);
+  const terminal = matches.find(t => t.state === 'live') || matches.find(t => t.state === 'finished');
+  if (terminal?.address) return { address: terminal.address };
+  if (matches.length) return { unknown: 'could not identify the terminal' };
+  if (wt) {
+    const git = (...args) => run('git', ['-C', wt.path, ...args], { allowFail: true });
+    const tips = git('rev-parse', 'HEAD', `refs/heads/${wt.branch}`);
+    const status = git('status', '--porcelain', '--untracked-files=all');
+    if (!tips.ok || !status.ok) return { unknown: 'could not inspect the worktree' };
+    if (tips.out.split(/\r?\n/).some(sha => sha !== wt.baseSha) || status.out) {
+      return { unknown: 'worktree has commits or uncommitted changes' };
+    }
+  }
+  return {};
+}
+
+function spawnWorker({ a, agent, name, task, orchestrator, model, effort, cwd, parentInfo, role, plan, review, readonly, reports }) {
   // reserve the name under the state lock (parallel spawns)
   const taken = updateState(s => {
     if (s.workers[name]) return true;
-    s.workers[name] = { agent, owner: orchestrator, reserved: true, started: new Date().toISOString() };
+    s.workers[name] = { agent, owner: orchestrator, reserved: true, worktree: plan, readonly, started: new Date().toISOString() };
     return false;
   });
   if (taken) throw new Error(`worker ${name} already exists; pick another name or run orch cleanup ${name}`);
@@ -487,16 +526,25 @@ function spawnWorker({ a, agent, name, task, orchestrator, model, effort, cwd, p
   let wt = null;
   let createdTab = null;
   let worktreeTried = false;
-  const fail = (msg) => {
+  const saveWorker = record => updateState(s => {
+    if (record) s.workers[name] = record;
+    else delete s.workers[name];
+    if (createdTab) s.tabs[createdTab.tab] = createdTab.info;
+  });
+  const fail = (msg, uncertainRecord = null) => {
+    if (uncertainRecord) {
+      saveWorker({ ...uncertainRecord, status: 'launch-unknown' });
+      const check = wt ? ` and git -C "${wt.path}" status (branch ${wt.branch})` : '';
+      const error = new Error(`${msg}. Kept ${name} as launch-unknown. Check hc ls --json --all${check} before cleanup.`);
+      error.launchUnknown = true;
+      throw error;
+    }
     if (plan && worktreeTried) { // the branch did not exist before (checked above), so it is ours
       if (fs.existsSync(plan.path)) run('git', ['-C', plan.repo, 'worktree', 'remove', '--force', plan.path], { allowFail: true });
       run('git', ['-C', plan.repo, 'worktree', 'prune'], { allowFail: true });
       run('git', ['-C', plan.repo, 'branch', '-D', plan.branch], { allowFail: true });
     }
-    updateState(s => {
-      delete s.workers[name];
-      if (createdTab) s.tabs[createdTab.tab] = createdTab.info;
-    });
+    saveWorker(null);
     throw new Error(msg);
   };
 
@@ -515,7 +563,7 @@ function spawnWorker({ a, agent, name, task, orchestrator, model, effort, cwd, p
 
   if (plan) {
     worktreeTried = true;
-    const r = run('git', ['-C', plan.repo, 'worktree', 'add', plan.path, '-b', plan.branch], { allowFail: true });
+    const r = run('git', ['-C', plan.repo, 'worktree', 'add', '-b', plan.branch, plan.path, plan.baseSha], { allowFail: true });
     if (!r.ok) fail(`git worktree add failed: ${r.err || r.out}`);
     wt = { ...plan, pushBlocked: false };
     cwd = wt.path;
@@ -532,10 +580,12 @@ function spawnWorker({ a, agent, name, task, orchestrator, model, effort, cwd, p
     }
   }
 
+  try { fs.mkdirSync(reports, { recursive: true }); }
+  catch (e) { fail(`could not prepare reports directory: ${e.message}`); }
   if (!a['no-footer']) {
     task += '\n' + (a.orchestrator ? orchestratorFooter(name, cwd, wt.branch, orchestrator) : footer(name, cwd, orchestrator, review));
   }
-  if (a.readonly) task += `\n- Read-only task: do not modify files, except writing your results under ${path.join(cwd, '.orchestra')}.`;
+  if (readonly) task += `\n- Read-only task: write only under ${reports}. This overrides any other output location above.`;
 
   // Codex stops at a "Trust this folder?" dialog for repositories it has not trusted yet.
   // Do not answer it for the user: warn so the orchestrator can ask.
@@ -550,23 +600,40 @@ function spawnWorker({ a, agent, name, task, orchestrator, model, effort, cwd, p
 
   const args = ['run', '--bg', '--json', '--name', name, '--cwd', cwd];
   if (place) args.push('--label', `herdr.space=${place.space}`, '--label', `herdr.tab=${place.tab}`);
-  args.push(...agentArgv(agent, model, effort, a['agent-arg'] || [], task, !!a.readonly, role));
-
-  const raw = run('hc', args, { allowFail: true });
-  let res = null;
-  try { res = JSON.parse(raw.out); } catch { /* handled below */ }
-  if (!raw.ok || !res || !res.address) fail(`hc run failed; nothing was started: ${raw.err || raw.out}`);
+  args.push(...agentArgv(agent, model, effort, a['agent-arg'] || [], task, readonly && reports, role));
 
   const record = {
     owner: orchestrator,
-    agent, role, model, tier: a.tier || null, effort, readonly: !!a.readonly, terminal: res.address, cwd,
+    agent, role, model, tier: a.tier || null, effort, readonly, terminal: null, cwd,
     worktree: wt, tab: place ? place.tab : null, started: new Date().toISOString(),
     ...(review && { review }),
   };
-  updateState(s => {
-    s.workers[name] = record;
-    if (createdTab) s.tabs[createdTab.tab] = createdTab.info;
-  });
+  const raw = run('hc', args, { allowFail: true });
+  let res = null;
+  try { res = JSON.parse(raw.out); } catch { /* check the terminal list below */ }
+  if (raw.ok && typeof res?.address === 'string' && res.address.trim()) {
+    record.terminal = res.address;
+  } else {
+    const msg = `hc run failed: ${raw.err || raw.out || 'missing terminal address'}`;
+    const notStarted = /^(?:hc: )?(?:not started|nothing was started|failed to start|could not start)(?:[.:]|$)/i;
+    if (raw.code && !raw.out && notStarted.test(raw.err)) fail(msg);
+    const launch = checkLaunch(name, wt);
+    if (launch.unknown) fail(`${msg}. ${launch.unknown}`, record);
+    if (!launch.address) {
+      // Guard against writes racing the inspection. Never force-remove a possibly running worker.
+      if (wt) {
+        const remove = run('git', ['-C', wt.repo, 'worktree', 'remove', wt.path], { allowFail: true });
+        if (!remove.ok) fail(`${msg}. ${remove.err}`, record);
+        worktreeTried = false;
+        const drop = run('git', ['-C', wt.repo, 'update-ref', '-d', `refs/heads/${wt.branch}`, wt.baseSha], { allowFail: true });
+        if (!drop.ok) fail(`${msg}. ${drop.err}`, record);
+      }
+      fail(msg);
+    }
+    record.terminal = launch.address;
+    warnings.push(`${msg}. Recovered ${name} from hc ls as ${launch.address}`);
+  }
+  saveWorker(record);
   return { name, ...record, ...(warnings.length ? { warning: warnings.join(' | ') } : {}) };
 }
 
@@ -899,7 +966,7 @@ function cmdMerge(argv) {
 
 // ---------- independent review ----------
 
-function reviewTask({ id, head, focus }, pinned, agent) {
+function reviewTask({ id, head, focus }, pinned, agent, results) {
   const folder = `.orchestra/reviews/${id}`;
   return [
     `Independently review only the changes in ${folder}/diff.patch.`,
@@ -908,7 +975,7 @@ function reviewTask({ id, head, focus }, pinned, agent) {
     "Do not open other reviewers' files, list the review folder, consult other agents or read their verdicts.",
     ...(focus ? ['Focus: ' + focus] : []),
     'Keep only bugs introduced by the diff with a concrete failing input or state. Discard speculation and style nits.',
-    `Write only ${folder}/${agent}.json as a UTF-8 JSON array, without Markdown.`,
+    `Write only ${path.join(results, agent + '.json')} as a UTF-8 JSON array, without Markdown.`,
     'Each finding: { "file": string (repo-relative path), "line": number (new version line, 0 if not applicable),',
     '"severity": "high"|"medium"|"low", "title": string (one line), "scenario": string (concrete failing input/state), "fix": string (optional) }.',
     'Write [] if nothing survives. Then report DONE with the count.',
@@ -932,10 +999,12 @@ function startReview(argv, root, reviews) {
   }
   const started = new Date().toISOString();
   const id = a.id ?? 'r-' + started.slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
-  const meta = { id, range, base, head, agents, focus: a.focus ?? '', started };
+  // The shared reports directory can contain other worktrees' reviews with the same id.
+  const meta = { id, range, base, head, agents, focus: a.focus ?? '', started, results: `review-${randomUUID()}` };
+  const results = path.join(reportsDir(root), meta.results);
   const tier = a.tier ?? 'large';
   const plans = agents.map(agent => prepareSpawn({
-    _: [agent, `${id}-${agent}`, reviewTask(meta, pinned, agent)],
+    _: [agent, `${id}-${agent}`, reviewTask(meta, pinned, agent, results)],
     tier, readonly: true, hidden: a.hidden, cwd: root,
   }, id));
   const state = loadState();
@@ -950,6 +1019,7 @@ function startReview(argv, root, reviews) {
   } catch (e) { die(e.code === 'EEXIST' ? 'review already exists: ' + id : e.message); }
   const reviewers = [];
   try {
+    fs.mkdirSync(results, { recursive: true });
     // Let git write the exact patch, including whitespace and diffs larger than spawnSync's buffer.
     const diff = run('git', ['diff', '--no-color', '--no-ext-diff', '--output=' + path.join(dir, 'diff.patch'),
       pinned, '--'], { cwd: root, allowFail: true });
@@ -962,7 +1032,9 @@ function startReview(argv, root, reviews) {
     }
   } catch (e) {
     // Once a reviewer has started it may already be writing a result.
+    if (e.launchUnknown) die(e.message);
     if (reviewers.length) die(`${e.message}\nReview ${id} partially started: ${reviewers.join(', ')}. Check orch status.`);
+    try { fs.rmdirSync(results); } catch { /* absent or already in use */ }
     fs.rmSync(dir, { recursive: true, force: true });
     die(e.message);
   }
@@ -1022,12 +1094,18 @@ function reviewMeta(dir) {
   return Array.isArray(meta?.agents) && meta.agents.every(agent => AGENTS.includes(agent)) ? meta : null;
 }
 
+function reviewResults(dir, meta) {
+  // Older reviews stored the verdicts beside diff.patch.
+  return /^review-[a-f0-9-]{36}$/.test(meta.results) ? path.join(reportsDir(dir), meta.results) : dir;
+}
+
 function collectReview(dir, meta, json) {
   const { id, range, base, head, agents } = meta;
+  const resultsDir = reviewResults(dir, meta);
   const findings = [];
   const counts = {};
   for (const agent of agents) {
-    const rows = readReviewJson(dir, agent);
+    const rows = readReviewJson(resultsDir, agent);
     if (!Array.isArray(rows)) {
       counts[agent] = null;
       continue;
@@ -1078,7 +1156,8 @@ function cmdReview(argv) {
       const dir = path.join(reviews, entry.name);
       const meta = reviewMeta(dir);
       if (!meta) continue;
-      const files = meta.agents.map(agent => agent + '.json').filter(file => fs.existsSync(path.join(dir, file)));
+      const results = reviewResults(dir, meta);
+      const files = meta.agents.map(agent => agent + '.json').filter(file => fs.existsSync(path.join(results, file)));
       console.log(`${entry.name}  ${meta.range}  ${meta.agents.join(',')}  results: ${files.join(',') || '-'}`);
     }
     return;
@@ -1151,8 +1230,9 @@ usage:
       --hidden           no pane (background worker)
       --orchestrator     start a sub-orchestrator for a large work stream: own worktree, own tab,
                          may run its own workers and merge them into its branch (one level only)
-      --readonly         review/research task: tells the worker not to modify files; for
-                         Claude also pre-approves reading, git inspection and .orchestra/ writes
+      --readonly         write only in the main repo's .orchestra/reports/
+                         Claude uses tool permissions; Codex and OpenCode are advisory
+      --require-enforced refuse advisory --readonly workers before launch
       --task-file <f>    read the task from a file
       --agent-arg <a>    extra argument for the agent (repeatable)
       --no-footer        do not append the report protocol

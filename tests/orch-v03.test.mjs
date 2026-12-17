@@ -32,6 +32,18 @@ if (name === 'hc' || name === 'herdr-app') {
   // Node resolves its script argument before the Windows preload runs.
   if (windows) args[0] = path.relative(process.cwd(), args[0]);
   fs.writeFileSync(path.join(process.env.ORCH_TEST_LOG_DIR, name + '-argv.json'), JSON.stringify(args));
+  const failure = process.env.ORCH_TEST_LAUNCH;
+  if (args[0] === 'run' && failure) {
+    const root = process.env.ORCH_TEST_LOG_DIR;
+    fs.copyFileSync(path.join(root, 'repo', '.orchestra', 'state.json'), path.join(root, 'reservation.json'));
+    if (failure === 'dirty') fs.writeFileSync(path.join(args[6], 'partial.txt'), 'worker output');
+    if (failure === 'commit') require('node:child_process').execFileSync('git',
+      ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-m', 'worker commit'],
+      { cwd: args[6], windowsHide: true });
+    if (failure === 'conflict') fs.writeSync(1, '{"address":"t2"}');
+    fs.writeSync(2, ['clean', 'conflict'].includes(failure) ? 'not started: invalid program' : 'lost reply');
+    process.exit(1);
+  }
   if (args[0] === 'run' && args[4] === process.env.ORCH_TEST_FAIL_WORKER) process.exit(1);
   if (args[0] === 'ls' && process.cwd() === process.env.ORCH_TEST_FAIL_LS_IN) process.exit(1);
   if (args[0] === 'send' && process.env.ORCH_TEST_FAIL_SEND) process.exit(1);
@@ -188,17 +200,49 @@ test('Claude allows the exact report prefix and hc send fallback in both shells'
   assert.deepEqual(spawnArgv(fx, 'claude'), ['claude', '--allowedTools', rules, '--']);
 });
 
-test('Claude --readonly spawn pre-approves read-only tools and .orchestra writes', (t) => {
+test('Claude --readonly limits built-ins and only permits report edits', (t) => {
   const fx = fixture(t);
-  const argv = spawnArgv(fx, 'claude', '--readonly');
+  const argv = spawnArgv(fx, 'claude', '--readonly', '--require-enforced', '--agent-arg', '--verbose');
   assert.equal(argv[0], 'claude');
-  assert.equal(argv[1], '--allowedTools');
-  const tools = argv[2].split(',');
-  for (const tool of ['Bash(hc send:*)', 'PowerShell(hc send:*)', 'Read', 'Grep', 'Bash(git diff:*)', 'PowerShell(git diff:*)', 'Edit(.orchestra/**)']) {
+  assert.equal(argv[argv.indexOf('--tools') + 1], 'Read,Grep,Glob,Edit,Write,Bash,PowerShell');
+  assert.equal(argv[argv.indexOf('--permission-mode') + 1], 'default');
+  assert.equal(argv[argv.indexOf('--allowedTools') + 2], '--permission-mode');
+  const tools = argv[argv.indexOf('--allowedTools') + 1].split(',');
+  for (const tool of ['Bash(hc send:*)', 'PowerShell(hc send:*)', 'Read', 'Grep', 'Glob', 'Bash(git diff:*)', 'PowerShell(git diff:*)']) {
     assert.ok(tools.includes(tool), `missing ${tool}`);
   }
-  assert.ok(!tools.includes('Write(.orchestra/**)'));
-  assert.ok(!tools.some(tool => ['Write', 'Edit', 'Bash'].includes(tool)));
+  const reports = path.join(fx.cwd, '.orchestra', 'reports');
+  const absolute = windows ? '/' + reports[0].toLowerCase() + reports.slice(2).replaceAll('\\', '/') : reports;
+  assert.deepEqual(tools.filter(t => /^(Edit|Write)/.test(t)), [`Edit(/${absolute}/**)`]);
+  assert.ok(!tools.some(tool => ['Bash', 'PowerShell'].includes(tool)));
+  assert.ok(JSON.parse(readFileSync(fx.hcLog, 'utf8')).at(-1).includes('write only under ' + reports));
+  assert.equal(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo.readonly, 'enforced');
+});
+
+for (const agent of ['opencode', 'codex']) {
+  test(`${agent} --readonly is advisory and --require-enforced refuses before reservation`, t => {
+    const fx = fixture(t);
+    const args = [cli, 'spawn', agent, 'demo', '--hidden', '--readonly'];
+    const failure = run([...args, '--require-enforced', '--worktree', 'task'], fx);
+    assert.equal(failure.status, 1);
+    assert.match(failure.stderr, /advisory/);
+    assert.equal(existsSync(fx.hcLog), false);
+    assert.equal(existsSync(path.join(fx.cwd, '.orchestra')), false);
+    const result = JSON.parse(succeed(run([...args, 'task'], fx)));
+    assert.equal(result.readonly, 'advisory');
+    assert.equal(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo.readonly, result.readonly);
+    const argv = JSON.parse(readFileSync(fx.hcLog));
+    assert.ok(argv.at(-1).includes(path.join(fx.cwd, '.orchestra', 'reports')));
+    assert.ok(!argv.includes('-s'), 'do not break hc send with a sandbox');
+  });
+}
+
+test('refuse missing --readonly and Claude permission overrides before reservation', t => {
+  const fx = fixture(t);
+  for (const flags of [['--require-enforced'], ['--readonly', '--agent-arg', '--dangerously-skip-permissions']]) {
+    assert.equal(run([cli, 'spawn', 'claude', 'demo', '--hidden', ...flags, 'task'], fx).status, 1);
+  }
+  assert.equal(existsSync(path.join(fx.cwd, '.orchestra')), false);
 });
 
 test('a config file with a UTF-8 BOM still parses', (t) => {
@@ -263,7 +307,8 @@ test('review pins both endpoints, saves the exact diff and launches independent 
   assert.deepEqual(JSON.parse(succeed(result)), { id: 'demo', dir, base, head, reviewers });
   assert.match(result.stderr, /orch wait all.*orch review collect demo/);
   const meta = JSON.parse(readFileSync(path.join(dir, 'meta.json'), 'utf8'));
-  assert.deepEqual(meta, { id: 'demo', range, base, head, agents, focus, started: meta.started });
+  assert.deepEqual(meta, { id: 'demo', range, base, head, agents, focus, started: meta.started, results: meta.results });
+  const results = path.join(fx.cwd, '.orchestra', 'reports', meta.results);
   assert.ok(Date.parse(meta.started));
   const patch = readFileSync(path.join(dir, 'diff.patch'), 'utf8');
   assert.equal(patch, git(fx, 'diff', base + '...' + head).stdout);
@@ -273,18 +318,21 @@ test('review pins both endpoints, saves the exact diff and launches independent 
   assert.equal(calls.length, 2);
   for (const [i, agent] of agents.entries()) {
     const w = state.workers[reviewers[i]];
-    assert.equal(w.readonly, true);
+    assert.equal(w.readonly, agent === 'claude' ? 'enforced' : 'advisory');
     assert.equal(w.review, 'demo');
     assert.equal(w.tier, 'large');
     assert.equal(w.worktree, null);
     assert.deepEqual(calls[i].slice(0, 7), ['run', '--bg', '--json', '--name', reviewers[i], '--cwd', fx.cwd]);
     const task = calls[i].at(-1);
-    for (const part of [head, base, focus, '.orchestra/reviews/demo/diff.patch', `.orchestra/reviews/demo/${agent}.json`,
+    for (const part of [head, base, focus, '.orchestra/reviews/demo/diff.patch', path.join(results, agent + '.json'),
       'Do not open other reviewers', '[]', 'DONE', 'Read-only task']) assert.ok(task.includes(part), part);
     assert.ok(!task.includes(agents[1 - i] + '.json'));
   }
   assert.equal(existsSync(path.join(fx.root, 'herdr-app-argv.json')), false);
   assert.equal(gitOutput(fx, 'status', '--porcelain'), '');
+  writeFileSync(path.join(results, 'claude.json'), '[]');
+  assert.match(succeed(run([cli, 'review', 'list'], fx)), /demo.*claude.json/);
+  assert.deepEqual(JSON.parse(succeed(run([cli, 'review', 'collect', 'demo', '--json'], fx))).counts, { claude: 0, codex: null });
 
   const other = JSON.parse(succeed(run([cli, 'review', 'list..collect', '--hidden',
     '--agents', 'opencode,claude', '--tier', 'medium'], fx)));
@@ -391,6 +439,76 @@ test('review releases failed reservations, permits retry and preserves an alread
   assert.equal(existsSync(path.join(dir, 'meta.json')), true);
 });
 
+function launchFixture(t, failure, replies = {}) {
+  const fx = fixture(t, { useGit: true });
+  gitOutput(fx, 'init', '-b', 'main');
+  commit(fx, 'base', '--allow-empty');
+  fx.env.ORCH_TEST_LAUNCH = failure;
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify(replies);
+  const result = run([cli, 'spawn', 'opencode', 'demo', '--hidden', '--worktree', 'task'], fx);
+  const record = JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo;
+  const wt = path.join(fx.root, 'repo-wt-demo');
+  return { fx, result, record, wt };
+}
+
+for (const state of ['live', 'finished']) {
+  test(`recover a ${state} terminal by name after hc run fails`, t => {
+    const ls = { terminals: [{ name: 'other', address: 't1', state: 'live' }, { name: 'demo', address: 't2', state }] };
+    const { fx, result, record, wt } = launchFixture(t, 'started', { ls });
+    const reservation = JSON.parse(readFileSync(path.join(fx.root, 'reservation.json'))).workers.demo;
+    assert.equal(reservation.reserved, true);
+    assert.deepEqual(reservation.worktree, {
+      path: wt, branch: 'orch/demo', repo: fx.cwd, base: 'main', baseSha: gitOutput(fx, 'rev-parse', 'HEAD'),
+    });
+    const spawned = JSON.parse(succeed(result));
+    assert.match(spawned.warning, /Recovered.*t2/);
+    assert.equal(spawned.terminal, 't2');
+    assert.equal(record.terminal, 't2');
+    assert.equal(record.readonly, false);
+    assert.equal(record.reserved, undefined);
+    assert.equal(gitOutput({ ...fx, cwd: wt }, 'branch', '--show-current'), 'orch/demo');
+    assert.deepEqual(JSON.parse(readFileSync(fx.hcLog)), ['ls', '--json', '--all']);
+  });
+}
+
+test('stdout makes even a not-started error ambiguous', t => {
+  const { result } = launchFixture(t, 'conflict', { ls: { terminals: [{ name: 'demo', address: 't2', state: 'live' }] } });
+  assert.equal(JSON.parse(succeed(result)).terminal, 't2');
+});
+
+for (const failure of ['clean', 'empty']) {
+  test(`roll back when there is no worker output (${failure})`, t => {
+    const { fx, result, record, wt } = launchFixture(t, failure);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /hc run failed/);
+    assert.equal(record, undefined);
+    assert.equal(existsSync(wt), false);
+    assert.equal(gitOutput(fx, 'branch', '--list', 'orch/demo'), '');
+    assert.equal(JSON.parse(readFileSync(fx.hcLog))[0], failure === 'clean' ? 'run' : 'ls');
+  });
+}
+
+for (const failure of ['dirty', 'commit', 'unreadable-list']) {
+  test(`preserve worktree and record launch-unknown on ${failure}`, t => {
+    const { fx, result, record, wt } = launchFixture(t, failure, failure === 'unreadable-list' ? { ls: 'broken' } : {});
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /launch-unknown.*hc ls.*git -C/);
+    assert.equal(record.status, 'launch-unknown');
+    assert.equal(record.terminal, null);
+    assert.equal(record.worktree.path, wt);
+    assert.equal(gitOutput({ ...fx, cwd: wt }, 'branch', '--show-current'), 'orch/demo');
+    if (failure === 'dirty') assert.equal(readFileSync(path.join(wt, 'partial.txt'), 'utf8'), 'worker output');
+    if (failure === 'commit') assert.equal(gitOutput(fx, 'log', '-1', '--format=%s', 'orch/demo'), 'worker commit');
+  });
+}
+
+test('recover missing address and malformed launch JSON even on zero exit', t => {
+  for (const reply of [{}, 'invalid']) {
+    const { result } = launchFixture(t, '', { run: reply, ls: { terminals: [{ name: 'demo', address: 't3', state: 'live' }] } });
+    assert.equal(JSON.parse(succeed(result)).terminal, 't3');
+  }
+});
+
 function workerFixture(t) {
   const main = fixture(t, { useGit: true });
   gitOutput(main, 'init', '-b', 'fixture-base');
@@ -402,6 +520,16 @@ function workerFixture(t) {
   const worktree = { ...main, cwd: path.join(main.root, 'repo-wt-w1') };
   return { main, worktree, spawned };
 }
+
+test('linked checkouts share only the main repository reports directory for output', t => {
+  const { main, worktree } = workerFixture(t);
+  const result = JSON.parse(succeed(run([cli, 'spawn', 'claude', 'reviewer', '--hidden', '--readonly', 'task'], worktree)));
+  assert.equal(result.readonly, 'enforced');
+  const reports = path.join(main.cwd, '.orchestra', 'reports');
+  assert.ok(existsSync(reports));
+  assert.ok(JSON.parse(readFileSync(main.hcLog)).at(-1).includes('write only under ' + reports));
+  assert.equal(existsSync(path.join(worktree.cwd, '.orchestra', 'reports')), false);
+});
 
 test('worktree spawn creates the sibling checkout and installs its push-blocking hook', (t) => {
   const { main, worktree, spawned } = workerFixture(t);

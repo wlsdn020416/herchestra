@@ -52,7 +52,7 @@ Claude (오케스트레이터)
 | **검증 후 병합** | `orch merge --check` | `--no-ff` 병합, 충돌 시 자동 중단, 병합 직후 테스트, 실패 시 정확한 되돌리기 명령을 알려줍니다. |
 | **보이는 작업자** | Herdr pane | 작업자가 화면의 pane으로 뜹니다. 언제든 들여다보고 끼어들 수 있습니다. |
 | **보고 프로토콜** | `orch report` | 작업자가 시도별로 결과를 저장하고 `hc send`로 한 줄 요약과 파일 경로를 보냅니다. |
-| **읽기 전용 리뷰어** | `--readonly` | 리뷰·조사 작업자는 파일을 고치지 않고, Claude는 명령마다 권한을 묻지 않습니다. |
+| **읽기 전용 리뷰어** | `--readonly` | Claude는 도구 권한을 제한합니다. Codex와 OpenCode에는 작업 지시로만 전달합니다. |
 | **상태 추적** | OpenCode 플러그인 | OpenCode도 working/done/blocked 상태를 보고해 `hc wait`이 동작합니다. |
 | **의존성 0** | Node 하나 | `orch`는 Node 18+ 단일 파일입니다. |
 
@@ -147,7 +147,7 @@ flowchart LR
 ```sh
 orch doctor                                                    # 환경 점검
 orch spawn opencode docs --worktree --tier small "README 정리. docs/ 와 README.md 만 수정. 끝나면 커밋."
-orch spawn claude reviewer --readonly --tier large "최근 변경을 리뷰하고 결과 보고"
+orch spawn claude reviewer --readonly --require-enforced --tier large "최근 변경을 리뷰하고 보고서 폴더의 review.md에 정리"
 orch status                                                    # 작업자 · 모델 · 상태 · 브랜치 · 최신 보고
 orch wait any                                                  # 보고 대기
 orch merge docs --check "npm test"                             # 병합 + 검증
@@ -181,7 +181,8 @@ orch cleanup --all
 | `--worktree` | `../<repo>-wt-<name>`에 `orch/<name>` 브랜치로 격리 |
 | `--tier small\|medium\|large` | 작업 크기별 모델 (`--model`이 우선) |
 | `--model <id>` | 모델 직접 지정 |
-| `--readonly` | 리뷰·조사용. 파일 수정 금지, Claude는 읽기 도구 사전 허용 |
+| `--readonly` | 기본 저장소의 `.orchestra/reports/` 아래에만 결과를 씁니다. 실행 결과 JSON과 상태 파일의 `readonly` 값은 Claude가 `"enforced"`, Codex와 OpenCode가 `"advisory"`, 옵션을 생략하면 `false`입니다. Claude는 내장 도구를 제한하고 읽기, Git 조회, 보고서 작성과 보고 명령을 미리 허용합니다. 다른 작업은 창에서 승인을 요청할 수 있습니다. Windows에서 Codex 샌드박스가 `hc send`를 차단했습니다. |
+| `--require-enforced` | `--readonly`와 함께 쓰면 읽기 전용이 권고에 그치는 작업자를 이름 예약, 워크트리 생성, 창 열기 전에 거부합니다. |
 | `--orchestrator` | 큰 작업 흐름을 맡는 하위 오케스트레이터. 자기 worktree·탭에서 작업자를 띄우고 자기 브랜치로 병합 (한 단계까지만) |
 | `--branch <b>` | 브랜치 이름 지정 |
 | `--tab auto\|here\|new\|<id>` | pane 위치 (기본: 오케스트레이터 자신의 탭. 오케스트레이터 하나가 탭 하나를 쓰고 작업자는 그 탭에 모입니다. `new`는 `orch` 탭) |

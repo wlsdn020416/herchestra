@@ -52,7 +52,7 @@ Claude (orchestrator)
 | **Verified merges** | `orch merge --check` | `--no-ff` merge, automatic abort on conflict, a check right after the merge, and the exact undo command if it fails. |
 | **Visible workers** | Herdr panes | Workers open as panes on screen. Look in or step in at any time. |
 | **Report protocol** | `orch report` | Workers save each attempt and send a one-line summary and file path via `hc send`. |
-| **Read-only reviewers** | `--readonly` | Review and research workers do not modify files, and Claude does not ask permission for every command. |
+| **Read-only reviewers** | `--readonly` | Claude uses tool permissions. Codex and OpenCode follow task instructions only. |
 | **Status tracking** | OpenCode plugin | OpenCode reports working/done/blocked too, so `hc wait` works with it. |
 | **Zero dependencies** | Just Node | `orch` is a single Node 18+ file. |
 
@@ -147,7 +147,7 @@ The skills are installed for Claude Code (plugin), Codex (`~/.codex/skills`) and
 ```sh
 orch doctor                                                    # check the setup
 orch spawn opencode docs --worktree --tier small "Clean up the README. Only touch docs/ and README.md. Commit when done."
-orch spawn claude reviewer --readonly --tier large "Review the recent changes and report your findings"
+orch spawn claude reviewer --readonly --require-enforced --tier large "Review the recent changes and write review.md in the reports directory"
 orch status                                                    # workers, models, status, branches, latest reports
 orch wait any                                                  # wait for a report
 orch merge docs --check "npm test"                             # merge and verify
@@ -181,7 +181,8 @@ orch cleanup --all
 | `--worktree` | Isolate in `../<repo>-wt-<name>` on branch `orch/<name>` |
 | `--tier small\|medium\|large` | Model by task size (`--model` wins) |
 | `--model <id>` | Pick a model directly |
-| `--readonly` | For reviews and research: no file changes; Claude gets read tools pre-approved |
+| `--readonly` | Write only under the main repository’s `.orchestra/reports/`. Spawn JSON and state show `readonly` as `"enforced"` for Claude, `"advisory"` for Codex and OpenCode, or `false` without this flag. Claude limits built-in tools and pre-approves reads, Git inspection, report writes and reporting commands. Other actions can prompt in the pane. The Codex sandbox blocked `hc send` on Windows. |
+| `--require-enforced` | Use with `--readonly` to reject advisory workers before creating a reservation, worktree or pane. |
 | `--orchestrator` | Sub-orchestrator for a large work stream: runs its own workers in its own worktree and tab, merges them into its branch (one level only) |
 | `--branch <b>` | Branch name |
 | `--tab auto\|here\|new\|<id>` | Pane placement (default: the orchestrator's own tab. One orchestrator uses one tab and its workers join it; `new` uses the `orch` tab) |
