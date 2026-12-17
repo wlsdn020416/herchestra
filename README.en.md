@@ -240,7 +240,19 @@ Change them in `"$HOME/.herdr-orchestra/config.json"` (user) or the repository's
 }
 ```
 
-`orch models` shows the current settings. `opencode models` lists what OpenCode can use (Claude, GPT, Gemini, DeepSeek, GLM and more). Which models you can actually use depends on your accounts and plans.
+Or use commands instead of editing the file:
+
+```sh
+orch tier                                         # model per tier and its source (default, user, repo)
+orch tier set opencode large opencode-go/kimi-k3.1-pro
+orch tier set codex large - --effort xhigh        # keep the default model, set only effort
+orch tier set claude small haiku --repo           # write to the repo's orch.config.json
+orch tier unset opencode large                    # remove the entry (model none: agent default)
+```
+
+OpenCode model ids are checked against `opencode models` (`--no-check` skips). While every OpenCode tier is unset, `--tier` runs OpenCode's default model; `orch doctor` and `orch spawn` say so.
+
+`orch models` also shows the current settings. `opencode models` lists what OpenCode can use (Claude, GPT, Gemini, DeepSeek, GLM and more). Which models you can actually use depends on your accounts and plans.
 
 ## Safety
 

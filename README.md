@@ -240,7 +240,19 @@ orch review collect auth
 }
 ```
 
-`orch models`로 현재 설정을 확인합니다. OpenCode는 `opencode models`로 쓸 수 있는 모델(Claude, GPT, Gemini, DeepSeek, GLM 등)을 볼 수 있습니다. 실제로 쓸 수 있는 모델은 계정과 요금제에 따라 다릅니다.
+파일을 직접 고치는 대신 명령으로 바꿀 수 있습니다.
+
+```sh
+orch tier                                         # 단계별 모델과 출처(default, user, repo)
+orch tier set opencode large opencode-go/kimi-k3.1-pro
+orch tier set codex large - --effort xhigh        # 모델은 기본값, effort만 지정
+orch tier set claude small haiku --repo           # 저장소의 orch.config.json에 저장
+orch tier unset opencode large                    # 항목 삭제 (none: 에이전트 기본값으로)
+```
+
+OpenCode 모델 id는 `opencode models` 출력과 대조해 확인합니다(`--no-check`로 건너뜀). OpenCode 단계가 모두 비어 있으면 `--tier`는 OpenCode의 기본 모델을 쓰며, `orch doctor`와 `orch spawn`이 알려 줍니다.
+
+`orch models`로도 현재 설정을 확인합니다. OpenCode는 `opencode models`로 쓸 수 있는 모델(Claude, GPT, Gemini, DeepSeek, GLM 등)을 볼 수 있습니다. 실제로 쓸 수 있는 모델은 계정과 요금제에 따라 다릅니다.
 
 ## 안전장치
 

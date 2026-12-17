@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFile, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, spawn, spawnSync } from 'node:child_process';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -27,6 +27,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const windows = process.platform === 'win32';
 const name = windows ? path.basename(process.execPath, '.exe') : process.argv[2];
+if (name === 'opencode') {
+  const models = process.env.ORCH_TEST_OPENCODE_MODELS;
+  if (models === undefined) process.exit(1);
+  fs.writeSync(1, models);
+  process.exit(0);
+}
 if (name === 'hc' || name === 'herdr-app') {
   const args = process.argv.slice(windows ? 1 : 3);
   // Node resolves its script argument before the Windows preload runs.
@@ -61,7 +67,7 @@ if (name === 'hc' || name === 'herdr-app') {
   process.exit(0);
 }
 `);
-  for (const name of ['hc', 'herdr-app']) {
+  for (const name of ['hc', 'herdr-app', 'opencode']) {
     if (windows) {
       // spawnSync without a shell needs an executable, so preload the stub into a renamed Node binary.
       copyFileSync(process.execPath, path.join(tools, `${name}.exe`));
@@ -825,3 +831,172 @@ for (const [scenario, status, screen, enter] of [
     }
   });
 }
+
+// ---------- orch tier ----------
+
+function tierEnv(fx, extra = {}) { return { ...fx.env, ...extra }; }
+function tierRun(fx, ...args) { return run([cli, 'tier', ...args], { cwd: fx.cwd, env: fx.env }); }
+function userConfig(fx) { return JSON.parse(readFileSync(path.join(fx.home, '.herdr-orchestra', 'config.json'), 'utf8')); }
+
+test('tier prints the table with sources and set/unset edit the user config', (t) => {
+  const fx = fixture(t, { useGit: true });
+  gitOutput(fx, 'init');
+  const rows = () => succeed(tierRun(fx)).split(/\r?\n/).slice(1).map((r) => r.replace(/\s+/g, ' '));
+  assert.equal(rows()[0], 'claude small haiku (default)');
+  assert.equal(rows()[3], 'codex small default effort=low (default)');
+  assert.match(succeed(tierRun(fx, 'set', 'claude', 'small', 'my-haiku')), /effective: my-haiku \(user\)/);
+  assert.equal(rows()[0], 'claude small my-haiku (user)');
+  assert.deepEqual(userConfig(fx), { tiers: { claude: { small: 'my-haiku' } } });
+  succeed(tierRun(fx, 'set', 'codex', 'large', '-', '--effort', 'xhigh'));
+  assert.deepEqual(userConfig(fx).tiers.codex, { large: { effort: 'xhigh' } });
+  assert.equal(rows()[5], 'codex large default effort=xhigh (user)');
+  succeed(tierRun(fx, 'set', 'claude', 'large', 'none'));
+  assert.equal(rows()[2], 'claude large default (user)');
+  succeed(tierRun(fx, 'unset', 'claude', 'large'));
+  assert.equal(rows()[2], 'claude large opus (default)');
+  succeed(tierRun(fx, 'unset', 'claude', 'small'));
+  assert.equal(userConfig(fx).tiers.claude, undefined);
+  assert.equal(tierRun(fx, 'set', 'claude', 'small', 'm', '--effort', 'high').status, 1);
+  assert.equal(tierRun(fx, 'set', 'codex', 'small', 'm', '--effort', 'max').status, 1);
+});
+
+test('tier set --repo writes orch.config.json, keeps other content and wins over the user', (t) => {
+  const fx = fixture(t, { useGit: true });
+  gitOutput(fx, 'init');
+  writeFileSync(path.join(fx.cwd, 'orch.config.json'), JSON.stringify({ other: 1, tiers: { codex: { small: 'keep' } } }));
+  succeed(tierRun(fx, 'set', 'claude', 'medium', 'user-m'));
+  succeed(tierRun(fx, 'set', 'claude', 'medium', 'repo-m', '--repo'));
+  const repo = JSON.parse(readFileSync(path.join(fx.cwd, 'orch.config.json'), 'utf8'));
+  assert.deepEqual(repo, { other: 1, tiers: { codex: { small: 'keep' }, claude: { medium: 'repo-m' } } });
+  assert.match(succeed(tierRun(fx)), /claude\s+medium\s+repo-m\s+\(repo\)/);
+  succeed(tierRun(fx, 'unset', 'claude', 'medium', '--repo'));
+  assert.match(succeed(tierRun(fx)), /claude\s+medium\s+user-m\s+\(user\)/);
+});
+
+test('tier set validates OpenCode ids against opencode models', (t) => {
+  const fx = fixture(t);
+  const env = tierEnv(fx, { ORCH_TEST_OPENCODE_MODELS: 'opencode-go/kimi-k3.1-pro\nopencode/other\n' });
+  const go = (...args) => run([cli, 'tier', ...args], { cwd: fx.cwd, env });
+  succeed(go('set', 'opencode', 'large', 'opencode-go/kimi-k3.1-pro'));
+  assert.equal(userConfig(fx).tiers.opencode.large, 'opencode-go/kimi-k3.1-pro');
+  const bad = go('set', 'opencode', 'small', 'nope/model');
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /unknown OpenCode model nope\/model/);
+  assert.equal(userConfig(fx).tiers.opencode.small, undefined);
+  succeed(go('set', 'opencode', 'small', 'nope/model', '--no-check'));
+  assert.equal(userConfig(fx).tiers.opencode.small, 'nope/model');
+});
+
+test('tier set only warns when opencode cannot run', (t) => {
+  const fx = fixture(t);
+  const r = tierRun(fx, 'set', 'opencode', 'large', 'a/b');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /model id not checked/);
+  assert.equal(userConfig(fx).tiers.opencode.large, 'a/b');
+});
+
+test('doctor hints when all OpenCode tiers are unset and stops when one is set', (t) => {
+  const fx = fixture(t, { useGit: true });
+  gitOutput(fx, 'init');
+  const hint = /opencode tiers are unset: --tier uses OpenCode's default model; set them with orch tier set opencode <tier> <provider\/model>/;
+  assert.match(run([cli, 'doctor'], fx).stdout, hint);
+  succeed(tierRun(fx, 'set', 'opencode', 'medium', 'a/b', '--no-check'));
+  assert.doesNotMatch(run([cli, 'doctor'], fx).stdout, hint);
+});
+
+test('spawn opencode --tier warns when the tier has no model', (t) => {
+  const fx = fixture(t);
+  const out = JSON.parse(succeed(run([cli, 'spawn', 'opencode', 'demo', '--hidden', '--tier', 'large', 'task'], fx)));
+  assert.match(out.warning, /opencode tiers are unset/);
+  const fx2 = fixture(t);
+  succeed(run([cli, 'tier', 'set', 'opencode', 'large', 'a/b', '--no-check'], fx2));
+  const ok = JSON.parse(succeed(run([cli, 'spawn', 'opencode', 'demo', '--hidden', '--tier', 'large', 'task'], fx2)));
+  assert.equal(ok.warning, undefined);
+});
+
+// ---------- orch tier: review fixes ----------
+
+test('tier set refuses array or non-object sections and leaves the file alone', (t) => {
+  const fx = fixture(t);
+  const file = path.join(fx.home, '.herdr-orchestra', 'config.json');
+  mkdirSync(path.dirname(file));
+  for (const body of ['{"tiers":[]}', '{"tiers":{"claude":[]}}', '[]']) {
+    writeFileSync(file, body);
+    const r = tierRun(fx, 'set', 'claude', 'small', 'custom');
+    assert.equal(r.status, 1, body);
+    assert.match(r.stderr, /must (be|contain) an? (JSON )?object/);
+    assert.equal(readFileSync(file, 'utf8'), body);
+  }
+});
+
+test('tier edit fails before writing when the other scope is unparseable', (t) => {
+  const fx = fixture(t, { useGit: true });
+  gitOutput(fx, 'init');
+  succeed(tierRun(fx, 'set', 'claude', 'large', 'mine'));
+  writeFileSync(path.join(fx.cwd, 'orch.config.json'), '{ broken');
+  const r = tierRun(fx, 'unset', 'claude', 'large');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /cannot parse .*orch\.config\.json/);
+  assert.equal(userConfig(fx).tiers.claude.large, 'mine');
+});
+
+test('tier unset of a missing entry writes nothing', (t) => {
+  const fx = fixture(t, { useGit: true });
+  gitOutput(fx, 'init');
+  assert.match(succeed(tierRun(fx, 'unset', 'claude', 'small')), /nothing to unset/);
+  assert.match(succeed(tierRun(fx, 'unset', 'claude', 'small', '--repo')), /nothing to unset/);
+  assert.equal(existsSync(path.join(fx.home, '.herdr-orchestra', 'config.json')), false);
+  assert.equal(existsSync(path.join(fx.cwd, 'orch.config.json')), false);
+});
+
+test('tier set keeps the file mode and leaves no temp files', { skip: windows }, (t) => {
+  const fx = fixture(t);
+  const dir = path.join(fx.home, '.herdr-orchestra');
+  const file = path.join(dir, 'config.json');
+  mkdirSync(dir);
+  writeFileSync(file, '{"tiers":{}}', { mode: 0o600 });
+  chmodSync(file, 0o600);
+  succeed(tierRun(fx, 'set', 'claude', 'small', 'custom'));
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(readdirSync(dir), ['config.json']);
+});
+
+test('tier set waits for the config lock', (t) => {
+  const fx = fixture(t);
+  const dir = path.join(fx.home, '.herdr-orchestra');
+  mkdirSync(dir);
+  const lock = path.join(dir, 'config.lock');
+  writeFileSync(lock, 'other');
+  const child = spawn(process.execPath, ['-e', `
+    const fs = require('node:fs'); const lock = ${JSON.stringify(lock)};
+    setTimeout(() => fs.unlinkSync(lock), 700);`], { env: fx.env, stdio: 'ignore' });
+  const started = Date.now();
+  succeed(tierRun(fx, 'set', 'claude', 'small', 'custom'));
+  assert.ok(Date.now() - started >= 500, 'should have waited for the lock');
+  assert.equal(userConfig(fx).tiers.claude.small, 'custom');
+});
+
+test('doctor reports an unparseable config as a warning and keeps going', (t) => {
+  const fx = fixture(t);
+  const dir = path.join(fx.home, '.herdr-orchestra');
+  mkdirSync(dir);
+  writeFileSync(path.join(dir, 'config.json'), '{ nope');
+  const r = run([cli, 'doctor'], fx);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /warn\s+tier config: cannot parse/);
+  assert.match(r.stdout, /state:/);
+});
+
+test('tier set validates through a Windows npm shim with an extensionless node script', { skip: !windows }, (t) => {
+  const fx = fixture(t);
+  const bin = path.join(fx.root, 'npmbin');
+  const script = path.join(bin, 'node_modules', 'oc', 'bin', 'opencode');
+  mkdirSync(path.dirname(script), { recursive: true });
+  writeFileSync(script, '#!/usr/bin/env node\nprocess.stdout.write("good/model\\n");\n');
+  writeFileSync(path.join(bin, 'opencode.cmd'),
+    '@ECHO off\r\n"%_prog%"  "%dp0%\\node_modules\\oc\\bin\\opencode" %*\r\n');
+  const env = tierEnv(fx, { PATH: [bin, fx.env.PATH].join(path.delimiter), PATHEXT: '.EXE;.CMD' });
+  const go = (...args) => run([cli, 'tier', ...args], { cwd: fx.cwd, env });
+  succeed(go('set', 'opencode', 'large', 'good/model'));
+  assert.equal(go('set', 'opencode', 'small', 'bad/model').status, 1);
+});

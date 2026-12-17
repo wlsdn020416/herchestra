@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `orch tier` shows the effective model table with where each value comes from; `orch tier set <agent> <tier> <model> [--effort ...] [--repo]` and `orch tier unset` edit the user or repo config. OpenCode ids are checked against `opencode models`. `orch doctor` and `orch spawn opencode --tier` now warn when OpenCode tiers are unset.
+
 ## 0.5.0 (2026-12-17)
 
 - `orch review` and `/herdr-orchestra:review` start independent reviews of a pinned Git diff. `orch review list` shows available results, and `orch review collect` groups findings by file and line with agreement first.
