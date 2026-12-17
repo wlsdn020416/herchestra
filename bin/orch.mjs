@@ -35,7 +35,9 @@ usage:
       --no-footer        do not append the report protocol
   orch report <name> <DONE|STUCK|QUESTION> <summary...> [--to <terminal>] [--body-file <file>]
                                   save a numbered report and notify the parent or --to terminal
-  orch status [--json] [--any]    workers and latest reports for this terminal, legacy and orphaned ones (--any: all)
+  orch status [--brief] [--json] [--any]
+                                  --brief: one line per worker with summary and short SHA
+                                  workers and latest reports for this terminal, legacy and orphaned ones (--any: all)
   orch send <name> <text...>      message a worker (presses Enter again for Codex if needed)
   orch read <name> [--lines N]    screen and history of a worker
   orch wait done [<name>...] [--timeout S] [--json]
@@ -44,7 +46,9 @@ usage:
   orch wait [any|all] [--timeout S]
                                   any: fresh news about your own workers or a message to you;
                                   all: until no child is working
-  orch diff <name> [--full]       commits and changes on a worker's branch
+  orch diff <name> [--full | --brief [--json]] [-- <path>...]
+                                  --stat by default. --full or paths after -- show patches
+                                  --brief or --json: committed file counts and head SHA
   orch review <range> [--agents a,b] [--tier small|medium|large] [--id <id>] [--focus "<text>"] [--hidden]
                                   independent reviews of A...B or A..B (default: claude,codex;
                                   tier medium under ${REVIEW_LARGE_FROM} changed lines, else large)

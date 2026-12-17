@@ -168,7 +168,7 @@ flowchart LR
 1. **Plan**: split the task into pieces that do not overlap, and pick an agent and tier for each.
 2. **Spawn**: `orch spawn` opens each worker in a Herdr pane with its task and the report rules.
 3. **Wait** with `orch wait done` by default. Messages still arrive in chat. A blocked worker, STUCK or QUESTION returns control immediately.
-4. **Verify and merge**: check with `orch diff`, merge with `orch merge --check "<tests>"`.
+4. **Verify and merge**: start with `orch status --brief` and `orch diff <name> --brief`, inspect selected files with `orch diff <name> -- <path>`, merge with `orch merge --check "<tests>"`.
 5. **Clean up**: `orch cleanup` removes terminals and worktrees and keeps the branches.
 
 ## What's inside
@@ -204,12 +204,12 @@ orch cleanup --all
 |---|---|
 | `spawn <agent> <name> [options] <task>` | Start a worker with its first task and the report rules |
 | `report <name> <DONE\|STUCK\|QUESTION> <summary...> [--to <terminal>] [--body-file <file>]` | Save a worker report and notify the orchestrator |
-| `status [--json]` | Workers, tier, model, terminal, status, branch, latest report |
+| `status [--brief] [--json]` | Workers, tier, model, terminal, status, branch, latest report. Use `--brief` for one line per worker with a report summary and short SHA. |
 | `send <name> <text>` | Send a message (presses Enter again if Codex missed it) |
 | `read <name>` | Read a worker's screen |
 | `wait done [<name>...] [--timeout S] [--json]` | Defaults to outstanding workers in scope. Name workers to wait for fresh reports. Exits 0 when settled, 2 on timeout (540 s by default), 3 when action is needed. |
 | `wait any\|all` | Wait for the next event or for all children to stop working |
-| `diff <name> [--full]` | Commits and changes on a worker's branch |
+| `diff <name> [--full \| --brief [--json]] [-- <path>...]` | Defaults to `--stat`. Use `--full` for the entire patch or specify paths after `--` for selected patches. `--brief` or `--json` shows committed file statuses, line counts, totals and head SHA. |
 | `review <range> [--agents a,b] [--tier T] [--id ID] [--focus "text"] [--hidden]` | Start independent read-only reviews of a pinned diff |
 | `review collect <id> [--json]` | Write the merged report and print a summary or grouped JSON |
 | `review list` | List reviews and available result files |
@@ -225,11 +225,11 @@ orch cleanup --all
 | `--worktree` | Isolate in `../<repo>-wt-<name>` on branch `orch/<name>` |
 | `--tier small\|medium\|large` | Model by task size (`--model` wins) |
 | `--model <id>` | Pick a model directly |
-| `--readonly` | Write only under the main repository’s `.orchestra/reports/`. Spawn JSON and state show `readonly` as `"enforced"` for Claude, `"advisory"` for Codex and OpenCode, or `false` without this flag. Claude limits built-in tools and pre-approves reads, Git inspection, report writes and reporting commands. Other actions can prompt in the pane. The Codex sandbox blocked `hc send` on Windows. |
+| `--readonly` | Write only under the main repository’s `.orchestra/reports/`. Spawn JSON and state show `readonly` as `"enforced"` for Claude, `"advisory"` for Codex and OpenCode, or `false` without this flag. Claude limits built-in tools and pre-approves reads, Git inspection, `npm pack --dry-run --ignore-scripts`, report writes and reporting commands. Claude must use only Write/Edit tools to create or update report and review files. Shell writes can trigger approval prompts. The Codex sandbox blocked `hc send` on Windows. |
 | `--require-enforced` | Use with `--readonly` to reject advisory workers before creating a reservation, worktree or pane. |
-| `--orchestrator` | Sub-orchestrator for a large work stream: runs its own workers in its own worktree and tab, merges them into its branch (one level only) |
+| `--orchestrator` | Sub-orchestrator for a large work stream: runs its own workers in its own worktree, merges them into its branch (one level only) |
 | `--branch <b>` | Branch name |
-| `--tab auto\|here\|new\|<id>` | Pane placement (default: the orchestrator's own tab. One orchestrator uses one tab and its workers join it; `new` uses the `orch` tab) |
+| `--tab auto\|here\|new\|<id>` | The default `auto` prefers the orchestrator’s tab. `new` uses the `orch` tab. If the unsplit window measures under 160 columns, both start the worker in the background and return a JSON `warning`. Sub-orchestrators also start without a dedicated tab in this case. Use `orch read <name>` to check it. Specify `here` or a tab ID to force a pane even in a narrow window. |
 | `--hidden` | No pane, run in the background |
 | `--task-file <f>` | Read the task from a file |
 | `--allow-push` | Do not block pushes in the worktree |

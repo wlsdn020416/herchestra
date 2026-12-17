@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -239,6 +239,20 @@ test('Claude allows the exact report prefix and hc send fallback in both shells'
   assert.deepEqual(spawnArgv(fx, 'claude'), ['claude', '--allowedTools', rules, '--']);
 });
 
+test('a bin shim keeps the real orch.mjs path quoted in the footer and both report rules', t => {
+  const fx = fixture(t);
+  const shim = path.join(fx.root, windows ? 'global orch.mjs' : 'global orch');
+  // Windows file symlinks can require privileges. A wrapper also changes argv[1].
+  if (windows) writeFileSync(shim, `import "${new URL('../bin/orch.mjs', import.meta.url).href}";`);
+  else symlinkSync(cli, shim);
+  succeed(run([shim, 'spawn', 'claude', 'demo', '--hidden', 'task'], fx));
+  const args = JSON.parse(readFileSync(fx.hcLog));
+  const command = `node "${cli}" report`;
+  assert.ok(args.at(-1).includes(`${command} demo DONE "<one-line summary>" --to t-test`));
+  const rules = args[args.indexOf('--allowedTools') + 1].split(',');
+  for (const shell of ['Bash', 'PowerShell']) assert.ok(rules.includes(`${shell}(${command}:*)`));
+});
+
 test('Claude --readonly limits built-ins and only permits report edits', (t) => {
   const fx = fixture(t);
   const argv = spawnArgv(fx, 'claude', '--readonly', '--require-enforced', '--agent-arg', '--verbose');
@@ -253,6 +267,8 @@ test('Claude --readonly limits built-ins and only permits report edits', (t) => 
   assert.equal(argv[argv.indexOf('--disallowedTools') + 2], '--permission-mode');
   const tools = argv[argv.indexOf('--allowedTools') + 1].split(',');
   for (const shell of ['Bash', 'PowerShell']) {
+    assert.ok(!tools.includes(`${shell}(npm pack --dry-run)`));
+    assert.deepEqual(tools.filter(rule => rule.startsWith(shell + '(npm')), [`${shell}(npm pack --dry-run --ignore-scripts)`]);
     // Exact set excludes generic gh, pr or review access, merge, approve, edit and api.
     assert.deepEqual(tools.filter(rule => rule.startsWith(shell + '(gh')), [
       'gh pr view:*', 'gh pr diff:*', 'gh pr checks:*', 'gh pr comment:*',
@@ -272,7 +288,10 @@ test('Claude --readonly limits built-ins and only permits report edits', (t) => 
   const absolute = windows ? '/' + reports[0].toLowerCase() + reports.slice(2).replaceAll('\\', '/') : reports;
   assert.deepEqual(tools.filter(t => /^(Edit|Write)/.test(t)), [`Edit(/${absolute}/**)`]);
   assert.ok(!tools.some(tool => ['Bash', 'PowerShell'].includes(tool)));
-  assert.ok(JSON.parse(readFileSync(fx.hcLog, 'utf8')).at(-1).includes('write only under ' + reports));
+  const task = JSON.parse(readFileSync(fx.hcLog, 'utf8')).at(-1);
+  assert.ok(task.includes('write only under ' + reports));
+  assert.match(task, /Write\/Edit tools only, never the shell/);
+  assert.match(task, /Run only these pre-approved shell commands.*npm pack --dry-run --ignore-scripts/);
   assert.equal(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo.readonly, 'enforced');
 });
 
@@ -383,6 +402,7 @@ test('review pins both endpoints, saves the exact diff and launches independent 
     assert.equal(w.worktree, null);
     assert.deepEqual(calls[i].slice(0, 7), ['run', '--bg', '--json', '--name', reviewers[i], '--cwd', fx.cwd]);
     const task = calls[i].at(-1);
+    assert.equal(task.includes('Write/Edit tools only'), agent === 'claude');
     for (const part of [head, base, focus, '.orchestra/reviews/demo/diff.patch', path.join(results, agent + '.json'),
       'Do not open other reviewers', '[]', 'DONE', 'Read-only task']) assert.ok(task.includes(part), part);
     assert.ok(!task.includes(agents[1 - i] + '.json'));
@@ -707,6 +727,77 @@ test('--orchestrator spawns a sub-orchestrator in its own worktree with orchestr
   assert.ok(task.includes(path.join(sub.root, 'repo', '.orchestra', 'reports', 'lead-')));
 });
 
+test('brief diff counts committed paths and filters full patches after --', t => {
+  const { main, sub } = orchestratorFixture(t);
+  const diff = (...args) => succeed(run([cli, 'diff', 'lead', ...args], main));
+  assert.match(diff('--brief'), /^total 0 files  \+0\/-0  HEAD [a-f0-9]+$/);
+  writeFileSync(path.join(sub.cwd, '--brief'), 'one\ntwo\n');
+  writeFileSync(path.join(sub.cwd, 'other file'), Buffer.from([0, 1]));
+  gitOutput(sub, 'add', '--', '--brief', 'other file');
+  commit(sub, 'files');
+  const head = gitOutput(sub, 'rev-parse', 'HEAD');
+  writeFileSync(path.join(sub.cwd, 'untracked'), 'pending');
+  assert.deepEqual(diff('--brief').split(/\r?\n/), [
+    'A  --brief  +2/-0', 'A  other file  binary', 'total 2 files  +2/-0  HEAD ' + head,
+  ]);
+  assert.deepEqual(JSON.parse(diff('--brief', '--json', '--', '--brief')), {
+    head, files: [{ status: 'A', path: '--brief', added: 2, removed: 0 }],
+    total: { files: 1, added: 2, removed: 0 },
+  });
+  assert.equal(JSON.parse(diff('--json')).files[1].added, null);
+  const summary = diff();
+  assert.match(summary, /untracked[\s\S]*--brief\s+\|\s+2/);
+  assert.doesNotMatch(summary, /diff --git/);
+  assert.equal(diff('--'), summary);
+  assert.match(diff('--full'), /untracked[\s\S]*diff --git[\s\S]*\+two/);
+  assert.notEqual(run([cli, 'diff', 'lead', 'other file'], main).status, 0);
+  const patch = diff('--', '--brief');
+  assert.equal(patch, diff('--full', '--', '--brief'));
+  assert.match(patch, /\+two/);
+  assert.doesNotMatch(patch, /other file|untracked/);
+  assert.notEqual(run([cli, 'diff', 'lead', '--brief', '--full'], main).status, 0);
+});
+
+test('brief diff keeps rename pairs and counts subsequent edits and deletions', t => {
+  const { main, sub } = orchestratorFixture(t);
+  for (const name of ['before', 'edit', 'gone']) writeFileSync(path.join(main.cwd, name), name + '\n');
+  gitOutput(main, 'add', 'before', 'edit', 'gone');
+  commit(main, 'base');
+  gitOutput(sub, 'merge', '--ff-only', 'main');
+  gitOutput(sub, 'mv', 'before', 'after name');
+  gitOutput(sub, 'rm', 'gone');
+  writeFileSync(path.join(sub.cwd, 'edit'), 'updated\nextra\n');
+  commit(sub, 'updates', '-a');
+  const result = JSON.parse(succeed(run([cli, 'diff', 'lead', '--brief', '--json'], main)));
+  assert.deepEqual(result.files, [
+    { status: 'R100', oldPath: 'before', path: 'after name', added: 0, removed: 0 },
+    { status: 'M', path: 'edit', added: 2, removed: 1 },
+    { status: 'D', path: 'gone', added: 0, removed: 1 },
+  ]);
+  assert.deepEqual(result.total, { files: 3, added: 2, removed: 2 });
+});
+
+test('brief status shows the current branch tip and a bounded latest summary', t => {
+  const { main, sub } = orchestratorFixture(t);
+  const worker = { ...sub, env: { ...sub.env, HC_TERMINAL_ID: 't-worker' } };
+  succeed(run([cli, 'report', 'lead', 'QUESTION', 'old'], worker));
+  succeed(run([cli, 'report', 'lead', 'DONE', 'ok\n  ' + '가'.repeat(110)], worker));
+  commit(sub, 'new head', '--allow-empty');
+  const head = gitOutput(sub, 'rev-parse', '--short', 'HEAD');
+  const summary = 'ok ' + '가'.repeat(96) + '…';
+  assert.equal(succeed(run([cli, 'status', '--brief'], main)), `lead  claude (orch)  gone  DONE  ${summary}  ${head}`);
+  assert.deepEqual(JSON.parse(succeed(run([cli, 'status', '--brief', '--json'], main))), [
+    { name: 'lead', agent: 'claude (orch)', status: 'gone', outcome: 'DONE', summary, head },
+  ]);
+});
+
+test('brief status preserves scope and handles missing reports and worktrees', t => {
+  const fx = waitFixture(t, { state: 'idle' });
+  const status = (...args) => succeed(run([cli, 'status', '--brief', ...args], fx));
+  assert.equal(status(), 'a  codex  idle  -  -  -\nb  claude  working  -  -  -');
+  assert.match(status('--any'), /other  opencode  blocked  -  -  -$/);
+});
+
 test('report shares attempts across worktrees, defaults to parent and exposes latest outcome in status', (t) => {
   const { main, sub } = orchestratorFixture(t);
   const dir = path.join(main.cwd, '.orchestra', 'reports');
@@ -1021,10 +1112,10 @@ for (const [scenario, status, screen, enter] of [
 ]) {
   test(`Codex send with started:false and message ${scenario}`, (t) => {
     const fx = scriptedFixture(t, { w: { agent: 'codex', terminal: 't2' } },
-      { send: { started: false }, get: { status }, read: screen });
+      { send: { started: false }, 'get t2 --json': { status }, read: screen });
     const message = 'Please   review the latest commit and run tests';
     const result = JSON.parse(succeed(run([cli, 'send', 'w', message], fx)));
-    const expected = [['send', '--json', 't2', message], ['get', 't2']];
+    const expected = [['send', '--json', 't2', message], ['get', 't2', '--json']];
     if (scenario !== 'blocked') expected.push(['read', 't2', '--lines', '12']);
     if (enter) expected.push(['keys', 't2', 'enter']);
     assert.deepEqual(fx.calls(), expected);
@@ -1185,20 +1276,65 @@ test('the headless size is ignored even if the latest worker lacks an adopted pa
   assert.equal(result.tab, 'available');
 });
 
-test('a measured 159-column window cannot fit even the first worker beside a new shell', t => {
-  const fx = scriptedFixture(t, {}, { get: { cols: 159, rows: 32 } });
-  fx.env.ORCH_TEST_LAYOUT = JSON.stringify({ spaces: [{ id: 'space', active: true, tabs: [
-    { id: 'current', active: true, terminals: [{ terminal: 't-test' }] },
-  ] }] });
-  const spawn = option => run([cli, 'spawn', 'opencode', 'demo', '--tab', option, 'task'], fx);
-  for (const option of ['auto', 'new']) {
-    const failure = spawn(option);
-    assert.equal(failure.status, 1);
-    assert.match(failure.stderr, /window too narrow/);
-  }
+const singlePaneLayout = JSON.stringify({ spaces: [{ id: 'space', active: true, tabs: [
+  { id: 'current', active: true, terminals: [{ terminal: 't-test' }] },
+] }] });
+
+for (const [cols, options] of [[44, []], [116, ['--tab', 'new']], [159, ['--tab', 'auto']]]) {
+  test(`a ${cols}-column window starts one hidden worker and warns (${options.join(' ') || 'default'})`, t => {
+    const fx = scriptedFixture(t, {}, { get: { cols, rows: 32 } });
+    fx.env.ORCH_TEST_LAYOUT = singlePaneLayout;
+    const result = JSON.parse(succeed(run([cli, 'spawn', 'opencode', 'demo', ...options, 'task'], fx)));
+    assert.equal(result.warning, `window ${cols} cols is too narrow; started hidden, view it with orch read demo`);
+    assert.equal(result.tab, null);
+    assert.equal(existsSync(path.join(fx.root, 'tabs')), false);
+    const calls = fx.calls();
+    assert.deepEqual(calls.map(args => args[0]), ['get', 'run']);
+    assert.equal(calls[1][1], '--bg');
+    assert.ok(!calls[1].includes('--label'));
+    const state = JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json')));
+    assert.equal(state.workers.demo.tab, null);
+    assert.equal(state.workers.demo.terminal, 't-worker');
+    assert.deepEqual(state.tabs, {});
+  });
+}
+
+for (const [cols, option, expected] of [[44, 'here', 'current'], [116, 'pinned', 'pinned'], [160, 'auto', 'current']]) {
+  test(`a ${cols}-column window keeps --tab ${option} visible`, t => {
+    const fx = scriptedFixture(t, {}, { get: { cols, rows: 32 } });
+    fx.env.ORCH_TEST_LAYOUT = singlePaneLayout;
+    const result = JSON.parse(succeed(run([cli, 'spawn', 'opencode', 'demo', '--tab', option, 'task'], fx)));
+    assert.equal(result.tab, expected);
+    assert.equal(result.warning, undefined);
+    assert.ok(fx.calls().at(-1).includes('herdr.tab=' + expected));
+  });
+}
+
+test('--tab here never falls back to hidden when the caller has no visible tab', t => {
+  const fx = scriptedFixture(t, {}, { get: { cols: 44 } });
+  fx.env.ORCH_TEST_LAYOUT = singlePaneLayout;
+  fx.env.HC_TERMINAL_ID = 'background';
+  const result = run([cli, 'spawn', 'opencode', 'demo', '--tab', 'here', 'task'], fx);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /cannot locate the current tab: use --hidden or specify a tab ID/);
+  assert.deepEqual(fx.calls(), [['get', 't-test', '--json']]);
+  assert.deepEqual(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers, {});
+});
+
+test('a failed hidden fallback rolls back the reservation, branch and worktree', t => {
+  const fx = fixture(t, { useGit: true });
+  gitOutput(fx, 'init');
+  commit(fx, 'base', '--allow-empty');
+  fx.env.ORCH_TEST_LAYOUT = singlePaneLayout;
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify({ get: { cols: 116 } });
+  fx.env.ORCH_TEST_LAUNCH = 'clean';
+  const failure = run([cli, 'spawn', 'opencode', 'demo', '--worktree', '--tab', 'new', 'task'], fx);
+  assert.equal(failure.status, 1);
+  assert.match(failure.stderr, /hc run failed/);
   assert.equal(existsSync(path.join(fx.root, 'tabs')), false);
-  assert.equal(fx.calls().some(([cmd]) => cmd === 'run'), false);
-  assert.equal(JSON.parse(succeed(spawn('here'))).tab, 'current');
+  assert.equal(existsSync(path.join(fx.root, 'repo-wt-demo')), false);
+  assert.equal(gitOutput(fx, 'branch', '--list', 'orch/demo'), '');
+  assert.deepEqual(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers, {});
 });
 
 test('a background orchestrator uses the visible space for width and its own space for placement', t => {

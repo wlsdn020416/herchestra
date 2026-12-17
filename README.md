@@ -168,7 +168,7 @@ flowchart LR
 1. **계획**: 작업을 겹치지 않는 조각으로 나누고, 조각마다 에이전트와 모델 단계를 고릅니다.
 2. **실행**: `orch spawn`이 Herdr pane에 작업자를 띄우고, 작업 지시와 보고 규칙을 함께 넘깁니다.
 3. **대기** 단계에서는 `orch wait done`을 권장합니다. 메시지는 채팅으로 계속 도착하며, 작업자가 막히거나 STUCK 또는 QUESTION을 보고하면 즉시 반환합니다.
-4. **검증·병합**: `orch diff`로 확인하고 `orch merge --check "<테스트>"`로 병합합니다.
+4. **검증·병합**: `orch status --brief`와 `orch diff <name> --brief`로 요약을 보고 `orch diff <name> -- <path>`로 필요한 파일을 확인한 뒤 `orch merge --check "<테스트>"`로 병합합니다.
 5. **정리**: `orch cleanup`이 터미널과 worktree를 치웁니다. 브랜치는 남겨 둡니다.
 
 ## 구성
@@ -204,12 +204,12 @@ orch cleanup --all
 |---|---|
 | `spawn <agent> <name> [옵션] <작업>` | 작업자를 띄우고 첫 작업 + 보고 규칙 전달 |
 | `report <name> <DONE\|STUCK\|QUESTION> <요약...> [--to <터미널>] [--body-file <파일>]` | 작업자 보고서를 저장하고 오케스트레이터에게 알림 |
-| `status [--json]` | 작업자, 단계, 모델, 터미널, 상태, 브랜치, 최신 보고 |
+| `status [--brief] [--json]` | 작업자, 단계, 모델, 터미널, 상태, 브랜치, 최신 보고. `--brief`는 보고 요약과 짧은 SHA를 작업자별 한 줄로 표시합니다. |
 | `send <name> <텍스트>` | 메시지 보내기 (Codex가 Enter를 놓치면 다시 누름) |
 | `read <name>` | 작업자 화면 읽기 |
 | `wait done [<name>...] [--timeout S] [--json]` | 기본 대상은 범위 내 미완료 작업자입니다. 이름을 지정하면 새 보고를 기다립니다. 종료 코드는 완료 0, 시간 초과 2(기본 540초), 조치 필요 3입니다. |
 | `wait any\|all` | 다음 소식 또는 모든 자식의 작업 종료까지 대기 |
-| `diff <name> [--full]` | 작업자 브랜치의 커밋과 변경 사항 |
+| `diff <name> [--full \| --brief [--json]] [-- <path>...]` | 기본값은 변경 통계(`--stat`)입니다. `--full`은 전체 패치를, `--` 뒤에 경로를 지정하면 해당 경로의 패치를 표시합니다. `--brief` 또는 `--json`은 커밋된 파일별 상태와 줄 수, 합계, HEAD SHA를 표시합니다. |
 | `review <range> [--agents a,b] [--tier T] [--id ID] [--focus "text"] [--hidden]` | 커밋을 고정하고 읽기 전용 독립 리뷰 시작 |
 | `review collect <id> [--json]` | 통합 보고서를 작성하고 요약 또는 분류된 JSON 출력 |
 | `review list` | 리뷰 목록과 결과 파일 확인 |
@@ -225,11 +225,11 @@ orch cleanup --all
 | `--worktree` | `../<repo>-wt-<name>`에 `orch/<name>` 브랜치로 격리 |
 | `--tier small\|medium\|large` | 작업 크기별 모델 (`--model`이 우선) |
 | `--model <id>` | 모델 직접 지정 |
-| `--readonly` | 기본 저장소의 `.orchestra/reports/` 아래에만 결과를 씁니다. 실행 결과 JSON과 상태 파일의 `readonly` 값은 Claude가 `"enforced"`, Codex와 OpenCode가 `"advisory"`, 옵션을 생략하면 `false`입니다. Claude는 내장 도구를 제한하고 읽기, Git 조회, 보고서 작성과 보고 명령을 미리 허용합니다. 다른 작업은 창에서 승인을 요청할 수 있습니다. Windows에서 Codex 샌드박스가 `hc send`를 차단했습니다. |
+| `--readonly` | 기본 저장소의 `.orchestra/reports/` 아래에만 결과를 씁니다. 실행 결과 JSON과 상태 파일의 `readonly` 값은 Claude가 `"enforced"`, Codex와 OpenCode가 `"advisory"`, 옵션을 생략하면 `false`입니다. Claude는 내장 도구를 제한하고 읽기, Git 조회, `npm pack --dry-run --ignore-scripts`, 보고서 작성과 보고 명령을 미리 허용합니다. Claude는 보고서와 리뷰 파일을 만들거나 수정할 때 셸을 쓰지 않고 Write/Edit 도구만 사용해야 합니다. 셸로 파일을 쓰면 승인 요청이 뜰 수 있습니다. Windows에서 Codex 샌드박스가 `hc send`를 차단했습니다. |
 | `--require-enforced` | `--readonly`와 함께 쓰면 읽기 전용이 권고에 그치는 작업자를 이름 예약, 워크트리 생성, 창 열기 전에 거부합니다. |
-| `--orchestrator` | 큰 작업 흐름을 맡는 하위 오케스트레이터. 자기 worktree·탭에서 작업자를 띄우고 자기 브랜치로 병합 (한 단계까지만) |
+| `--orchestrator` | 큰 작업 흐름을 맡는 하위 오케스트레이터. 자기 worktree에서 작업자를 띄우고 자기 브랜치로 병합 (한 단계까지만) |
 | `--branch <b>` | 브랜치 이름 지정 |
-| `--tab auto\|here\|new\|<id>` | pane 위치 (기본: 오케스트레이터 자신의 탭. 오케스트레이터 하나가 탭 하나를 쓰고 작업자는 그 탭에 모입니다. `new`는 `orch` 탭) |
+| `--tab auto\|here\|new\|<id>` | 기본값 `auto`는 오케스트레이터의 탭을 우선하고 `new`는 `orch` 탭을 사용합니다. 분할 전 창 너비가 160열 미만으로 측정되면 두 옵션 모두 백그라운드로 실행하고 JSON에 `warning`을 표시합니다. 하위 오케스트레이터도 이때는 전용 탭 없이 실행됩니다. `orch read <name>`으로 확인하세요. 좁아도 pane을 열려면 `here`나 탭 ID를 지정하세요. |
 | `--hidden` | pane 없이 백그라운드 실행 |
 | `--task-file <f>` | 작업 지시를 파일에서 읽기 |
 | `--allow-push` | worktree의 push 차단 해제 |
