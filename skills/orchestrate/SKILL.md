@@ -80,7 +80,7 @@ Use this unless the user asks for something else:
 6. Clean up    orch cleanup --all
 ```
 
-Skip steps 3-4 for small, single-file tasks only if repository rules allow it. Do trivial tasks yourself. Keep required PR reviews.
+Skip steps 3-4 only for trivial tasks you do yourself. Required PR reviews always apply.
 
 ### Structures
 
@@ -159,7 +159,7 @@ orch spawn codex landing-ui --worktree --tier small "Restyle web/landing.html an
   ```
 - Keep first reviews independent. Share evidence only for matching SHAs and environments. Ask one reviewer to try real-world counterexamples and another to check compatibility and failure paths. Allow overlap.
 - Keep verdicts private until all reviewers report. Check `orch review list` for missing files. Treat `no result` as incomplete.
-- Read `.orchestra/reviews/auth-review/report.md`. Check shared and unique findings. Use the three-line grouping only to locate issues.
+- Read `.orchestra/reviews/auth-review/report.md`. Check shared and unique findings. Reproduce each high or medium finding reported by only one reviewer. Use the three-line grouping only to locate issues.
 - Send confirmed fixes back to the builder (`orch send <name> "..."`), or spawn a new worker on the same branch's area after cleaning up the old one. Escalate the tier if the same worker failed twice.
 
 ## 5. Merge
@@ -170,11 +170,14 @@ orch spawn codex landing-ui --worktree --tier small "Restyle web/landing.html an
 ### PRs in herdr-orchestra
 
 - Follow `CONTRIBUTING.md`. Keep at least two independent non-authors per PR, excluding yourself, until decision 0001 records five R0/R1 entries. Exclude #6–#8. Then apply the switch and audit rules.
+- Exclude every worker who committed to the PR and anyone who resolved conflicts. Never count the orchestrator in shadow mode. After the switch, count the orchestrator only for a single-reviewer R1 under decision 0001 §3.
 - Own the last edit. Run `node scripts/verify.mjs` on clean final integration HEAD before push. Repeat after any SHA or environment change. Put the JSON path and summary in the PR. Never substitute worker JSON.
 - On check or CI failure, stop. Record `owner | SHA | first failing check | next action | pause reason` on one line in the PR or, before opening it, in `.orchestra/handoff.md`. Use `미상` for an unknown reason.
 - Keep each reviewer's PR verdict. Skip reposting the full report.
-- Have authors map every PR review ID/finding number once in one comment. Group only identical failing inputs, results and fixes. Answer once per defect at the highest severity.
-- Run re-checks alongside CI. Send only original high/medium reviewers the previous and current SHAs, their findings, the counterexample and new JSON path. Use their existing sessions. Recall low-only reviewers only for a new high-risk change.
+- Have authors map every finding as `<PR review ID>/<1-based finding number>` once in one comment. Group only identical failing inputs, results and fixes. Answer once per defect at the highest severity.
+- The orchestrator classifies each fix diff under decision 0001 so that both independent reviewers check R2 fix diffs under a new review ID for each new revision and only reviewers who raised `high` or `medium` findings re-check other fix diffs.
+- Treat new or changed executable behavior beyond the finding as R2. Use a fresh `orch review --id` for the independent review.
+- Run re-checks alongside CI. Send original high/medium reviewers the previous and current SHAs, their findings, the counterexample and new JSON path. Use their existing sessions.
 - Match PR HEAD to the evidence. Check CI and review requirements. Post the merge conditions. Only the authorized orchestrator may squash-merge.
 
 ## 6. Clean up
