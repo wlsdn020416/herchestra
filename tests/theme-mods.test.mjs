@@ -33,7 +33,7 @@ test('conductor fits live sizes at zoom, shows only a tooltip and focuses blocke
   const list = [{ address: 't1', status: 'done' }, { address: 't2', status: 'blocked' }];
   const focused = [];
   const render = renderMod('conductor', {
-    agents: () => list, settings: () => ({ zoom: 1.5 }),
+    agents: () => list, terminals: () => [], settings: () => ({ zoom: 1.5 }),
     run: (action, args) => focused.push([action, args.terminal]),
   });
   const [resize] = render()('on_size_change');
@@ -50,6 +50,41 @@ test('conductor fits live sizes at zoom, shows only a tooltip and focuses blocke
   list[1].status = 'working';
   render()('on_click')[0]();
   assert.deepEqual(focused, [['agent.focus', 't2'], ['agent.focus', 't1']]);
+});
+
+test('conductor includes live pane-less workers, peeks blocked workers and ignores their completions', () => {
+  const worker = { address: 'remote/t2', parent: 't1', state: 'live', status: 'working' };
+  const kept = { address: 't3', parent: 't1', state: 'live', status: 'error' };
+  const listed = [{ address: 't1', status: 'idle' }, { address: 't3', status: 'idle' }];
+  const opened = [];
+  const render = renderMod('conductor', {
+    agents: () => listed, settings: () => ({ zoom: 1 }),
+    terminals: () => [
+      worker, kept,
+      { address: 't4', parent: 't1', state: 'finished', status: 'blocked' },
+      { address: 't5', parent: null, state: 'live', status: 'error' },
+    ],
+    run: (action, args) => opened.push([action, args.terminal]),
+  });
+  render()('on_size_change')[0]({ width: 268, height: 108 }, { notify() {} });
+  assert.deepEqual(render()('tooltip'), ['연주 중 · 1']);
+  assert.ok(render()('image').some(path => path.endsWith('/working.svg')));
+  assert.deepEqual(render()('loop'), ['opacity']);
+  kept.status = listed[1].status = 'working';
+  assert.deepEqual(render()('tooltip'), ['연주 중 · 2']);
+  for (const status of ['error', 'blocked']) {
+    worker.status = status;
+    assert.deepEqual(render()('tooltip'), ['페르마타 · 1명 확인 필요']);
+    render()('on_click')[0]();
+    assert.deepEqual(opened.pop(), ['terminal.peek', 'remote/t2']);
+  }
+  worker.status = kept.status = listed[1].status = 'done';
+  assert.deepEqual(render()('tooltip'), ['피날레 · 1']);
+  render()('on_click')[0]();
+  assert.deepEqual(opened.pop(), ['agent.focus', 't3']);
+  listed[1].status = 'idle';
+  assert.deepEqual(render()('tooltip'), ['쉼표']);
+  assert.deepEqual(render()('on_click'), []);
 });
 
 test('only a navigation action to a live agent gets a conductor toast', () => {

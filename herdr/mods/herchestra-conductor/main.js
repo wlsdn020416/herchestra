@@ -1,6 +1,6 @@
 import { View, div, image } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { agents, run, settings, theme } from "herdr";
+import { agents, run, settings, terminals, theme } from "herdr";
 
 function tooltip(state, count) {
   switch (state) {
@@ -37,7 +37,14 @@ function stage(state, { width, height }) {
 export default class Conductor extends View {
   render() {
     const t = theme();
-    const list = agents();
+    const list = [...agents()];
+    const listed = new Set(list.map(a => a.address));
+    // Pane-less workers report to their parent. Only listed agents can
+    // have an unseen completion, including workers kept in a pane.
+    for (const { address, parent, state, status } of terminals()) {
+      if (!parent || state !== "live" || listed.has(address)) continue;
+      list.push({ address, status: status === "error" ? "blocked" : status === "done" ? "idle" : status });
+    }
     // Herdr changes done to idle once seen. A finale remains clickable even
     // while the conductor is showing the other agents still at work.
     const blocked = list.filter(a => a.status === "blocked");
@@ -50,7 +57,7 @@ export default class Conductor extends View {
       .on_size_change((size, cx) => { this.bounds = size; cx.notify(); })
       .tooltip(tooltip(state, blocked.length || working.length || done.length))
       .when(Boolean(target), el => el.cursor_pointer().hover(s => s.bg(t.hover))
-        .on_click(() => run("agent.focus", { terminal: target.address })))
+        .on_click(() => run(listed.has(target.address) ? "agent.focus" : "terminal.peek", { terminal: target.address })))
       .when(this.bounds, el => el.child(stage(state, this.bounds)));
   }
 }
