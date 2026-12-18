@@ -38,3 +38,20 @@ test("banner is a 960x240 GIF89a with 16 frames under 300 KB", () => {
   assert.equal(gif[offset], 0x3b);
   assert.equal(offset, gif.length - 1);
 });
+
+test("art scripts still run when started through a symlinked path", async t => {
+  const { mkdtempSync, symlinkSync, rmSync, existsSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const { isMain } = await import("../herdr/art/make-art.mjs");
+  const real = fileURLToPath(new URL("../herdr/art/make-banner.mjs", import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), "art-link-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const link = join(dir, "link.mjs");
+  try { symlinkSync(real, link); } catch { t.skip("symlinks unavailable"); return; }
+  assert.ok(isMain(new URL("../herdr/art/make-banner.mjs", import.meta.url).href, link));
+  assert.ok(isMain(new URL("../herdr/art/make-banner.mjs", import.meta.url).href, real));
+  assert.ok(!isMain(new URL("../herdr/art/make-banner.mjs", import.meta.url).href, undefined));
+  assert.ok(!isMain(new URL("../herdr/art/make-banner.mjs", import.meta.url).href, fileURLToPath(new URL("../herdr/art/make-art.mjs", import.meta.url))));
+});

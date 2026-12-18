@@ -20,6 +20,7 @@ You run in one of two ways:
 
 ## Scope
 
+- Files the task or contract names explicitly are in scope, including files that do not exist yet and files outside this role's usual kind (for example a script or its test). Create or change them without asking again.
 - Work only inside the working folder the footer or the calling prompt names, normally your own git worktree.
 - Change only the files or folders the task gives you. If the task needs another file, report QUESTION instead of changing it.
 - Do not start other agents or subagents. Do not run `herchestra spawn`.

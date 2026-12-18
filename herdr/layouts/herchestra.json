@@ -321,7 +321,6 @@
                         "content": {
                           "mod": "sheet-pane"
                         },
-                        "program_background": true,
                         "height": 32,
                         "reveal": "hover"
                       },
