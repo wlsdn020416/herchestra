@@ -127,7 +127,7 @@ function fixture(t, { useGit = false } = {}) {
   const pathKey = Object.keys(process.env).find((key) => key.toUpperCase() === 'PATH');
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
-    if (/^(PATH|HOME|USERPROFILE|NODE_OPTIONS|GIT_.*)$/i.test(key)) delete env[key];
+    if (/^(PATH|HOME|USERPROFILE|NODE_OPTIONS|GIT_.*|CODEX_HOME|CLAUDE_CONFIG_DIR)$/i.test(key)) delete env[key];
   }
   // Only Git fixtures need system tools. The Herdr stubs always come first.
   Object.assign(env, {
@@ -1522,4 +1522,258 @@ test('tier set validates through a Windows npm shim with an extensionless node s
   const go = (...args) => run([cli, 'tier', ...args], { cwd: fx.cwd, env });
   succeed(go('set', 'opencode', 'large', 'good/model'));
   assert.equal(go('set', 'opencode', 'small', 'bad/model').status, 1);
+});
+
+// ---------- role presets ----------
+
+const rolesLib = await import(new URL('../bin/lib/roles.mjs', import.meta.url));
+const { generatedFiles } = await import(new URL('../scripts/build-roles.mjs', import.meta.url));
+const repoRoot = fileURLToPath(new URL('../', import.meta.url));
+
+function installClaudeAgents(fx, transform = text => text) {
+  const plugin = path.join(fx.home, '.claude', 'plugins', 'cache', 'herchestra', 'herchestra', '9.9.9');
+  mkdirSync(path.join(plugin, 'agents'), { recursive: true });
+  for (const role of rolesLib.ROLES) {
+    writeFileSync(path.join(plugin, 'agents', `herchestra-${role}.md`), transform(rolesLib.renderClaudeAgent(rolesLib.readRole(role)), role));
+  }
+  writeFileSync(path.join(fx.home, '.claude', 'plugins', 'installed_plugins.json'),
+    JSON.stringify({ version: 2, plugins: { 'herchestra@herchestra': [{ scope: 'user', installPath: plugin }] } }));
+  return plugin;
+}
+
+function installCodexProfiles(fx) {
+  const dir = path.join(fx.home, '.codex');
+  mkdirSync(dir, { recursive: true });
+  for (const role of rolesLib.ROLES) {
+    copyFileSync(path.join(repoRoot, 'roles', 'codex', `herchestra-${role}.config.toml`), path.join(dir, `herchestra-${role}.config.toml`));
+  }
+  return dir;
+}
+
+const spawnJson = (fx, agent, ...options) =>
+  JSON.parse(succeed(run([cli, 'spawn', agent, 'demo', '--hidden', ...options, 'task'], fx)));
+const lastTask = fx => JSON.parse(readFileSync(fx.hcLog, 'utf8')).at(-1);
+
+test('generated Claude agents and Codex profiles match roles/*.md', () => {
+  const files = generatedFiles();
+  assert.equal(files.length, rolesLib.ROLES.length * 2);
+  for (const { file, text } of files) {
+    assert.equal(readFileSync(file, 'utf8').replace(/\r\n/g, '\n'), text, `${path.relative(repoRoot, file)} is stale: run node scripts/build-roles.mjs`);
+  }
+  assert.deepEqual(readdirSync(path.join(repoRoot, 'roles')).filter(f => f.endsWith('.md')).map(f => f.slice(0, -3)).sort(),
+    [...rolesLib.ROLES].sort());
+  assert.deepEqual(readdirSync(path.join(repoRoot, 'agents')).sort(), rolesLib.ROLES.map(r => `herchestra-${r}.md`).sort());
+  for (const role of rolesLib.ROLES) {
+    const agent = readFileSync(path.join(repoRoot, 'agents', `herchestra-${role}.md`), 'utf8').replace(/\r\n/g, '\n');
+    const front = agent.match(/^---\n([\s\S]*?)\n---\n/)[1];
+    // A preset never adds models or permissions. Read-only roles narrow a subagent to Read, Grep
+    // and Glob so an @-mention or the Agent tool cannot edit files or run shell commands.
+    const readonly = rolesLib.readRole(role).readonly;
+    assert.deepEqual(front.split('\n').filter(l => !l.startsWith('#')).map(l => l.split(':')[0]),
+      readonly ? ['name', 'description', 'tools'] : ['name', 'description']);
+    if (readonly) assert.match(front, /^tools: Read, Grep, Glob$/m);
+    assert.match(front, new RegExp(`^name: ${role}$`, 'm'));
+    assert.match(JSON.parse(front.match(/^description: (.*)$/m)[1]), / Use when /);
+    const profile = readFileSync(path.join(repoRoot, 'roles', 'codex', `herchestra-${role}.config.toml`), 'utf8');
+    assert.deepEqual(profile.split('\n').filter(l => /^\w+\s*=/.test(l)).map(l => l.split(/\s*=/)[0]), ['developer_instructions']);
+  }
+  assert.deepEqual(rolesLib.ROLES.filter(role => rolesLib.readRole(role).readonly), ['reviewer', 'researcher', 'security']);
+});
+
+test('claude --role uses the installed plugin agent, or the role file when it is missing or outdated', t => {
+  const fx = fixture(t);
+  let spawned = spawnJson(fx, 'claude', '--role', 'worker');
+  let argv = JSON.parse(readFileSync(fx.hcLog, 'utf8'));
+  assert.equal(argv[argv.indexOf('--append-system-prompt-file') + 1], path.join(repoRoot, 'roles', 'worker.md'));
+  assert.ok(!argv.includes('--agent'));
+  assert.match(spawned.warning, /herchestra:worker is not usable.*claude plugin update herchestra@herchestra.*missing, plugin not installed/);
+  assert.ok(!spawned.warning.includes('herchestra install'));
+  assert.equal(spawned.preset, 'worker');
+  succeed(run([cli, 'cleanup', 'demo', '--force'], fx));
+
+  installClaudeAgents(fx);
+  spawned = spawnJson(fx, 'claude', '--role', 'tester');
+  argv = JSON.parse(readFileSync(fx.hcLog, 'utf8'));
+  assert.equal(argv[argv.indexOf('--agent') + 1], 'herchestra:tester');
+  assert.ok(!argv.includes('--append-system-prompt-file'));
+  assert.equal(spawned.warning, undefined);
+  // The preset comes before the variadic allowlist so it never becomes a permission.
+  assert.ok(argv.indexOf('--agent') < argv.indexOf('--allowedTools'));
+  succeed(run([cli, 'cleanup', 'demo', '--force'], fx));
+
+  installClaudeAgents(fx, (text, role) => role === 'docs' ? text + 'local edit\n' : text);
+  spawned = spawnJson(fx, 'claude', '--role', 'docs');
+  argv = JSON.parse(readFileSync(fx.hcLog, 'utf8'));
+  assert.ok(argv.includes('--append-system-prompt-file'));
+  assert.match(spawned.warning, /outdated/);
+});
+
+test('codex --role layers the installed profile, or prepends the role text when it is missing', t => {
+  const fx = fixture(t);
+  let spawned = spawnJson(fx, 'codex', '--role', 'frontend', '--tier', 'large');
+  let argv = JSON.parse(readFileSync(fx.hcLog, 'utf8'));
+  assert.ok(!argv.includes('-p'));
+  assert.ok(lastTask(fx).startsWith('[orchestra] You are worker demo'));
+  assert.ok(lastTask(fx).includes(rolesLib.readRole('frontend').body + '\n---\n\ntask'));
+  assert.match(spawned.warning, /herchestra-frontend is not usable.*run herchestra install/);
+  succeed(run([cli, 'cleanup', 'demo', '--force'], fx));
+
+  // Prepended role text: the read-only boundary and the report command come first, so a task
+  // shortened for a batch shim still carries them.
+  spawnJson(fx, 'codex', '--role', 'security');
+  const task = lastTask(fx);
+  const body = task.indexOf(rolesLib.readRole('security').body);
+  assert.ok(task.startsWith('[orchestra] You are worker demo'));
+  for (const part of ['Read-only task: write only under', ' report demo DONE']) {
+    assert.ok(task.indexOf(part) >= 0 && task.indexOf(part) < body, part);
+  }
+  assert.ok(task.trimEnd().endsWith('task'));
+  succeed(run([cli, 'cleanup', 'demo', '--force'], fx));
+
+  installCodexProfiles(fx);
+  spawned = spawnJson(fx, 'codex', '--role', 'frontend', '--tier', 'large');
+  assert.deepEqual(spawnArgvOf(fx), ['codex', '--no-daemon', '-p', 'herchestra-frontend', '-c', 'model_reasoning_effort="high"']);
+  assert.ok(lastTask(fx).startsWith('task'));
+  assert.ok(!(spawned.warning || '').includes('profile'));
+});
+
+function spawnArgvOf(fx) {
+  return JSON.parse(readFileSync(fx.hcLog, 'utf8')).slice(7, -1);
+}
+
+test('without --role nothing changes for claude and codex', t => {
+  const fx = fixture(t);
+  installClaudeAgents(fx);
+  installCodexProfiles(fx);
+  const rules = `Bash(hc send:*),PowerShell(hc send:*),Bash(node "${cli}" report:*),PowerShell(node "${cli}" report:*)`;
+  assert.deepEqual(spawnArgv(fx, 'claude'), ['claude', '--allowedTools', rules, '--']);
+  succeed(run([cli, 'cleanup', 'demo', '--force'], fx));
+  assert.deepEqual(spawnArgv(fx, 'codex'), ['codex', '--no-daemon']);
+});
+
+test('opencode --role exits 2 before anything is created; unknown roles and conflicting agent args are refused', t => {
+  const fx = fixture(t);
+  const refused = run([cli, 'spawn', 'opencode', 'demo', '--hidden', '--role', 'worker', 'task'], fx);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /role presets support claude and codex for now/);
+  for (const flags of [['claude', '--role', 'boss'], ['claude', '--role', 'worker', '--agent-arg', '--agent=x'],
+    ['codex', '--role', 'worker', '--agent-arg', '-p']]) {
+    const r = run([cli, 'spawn', flags[0], 'demo', '--hidden', ...flags.slice(1), 'task'], fx);
+    assert.equal(r.status, 1, flags.join(' '));
+  }
+  assert.equal(existsSync(fx.hcLog), false);
+  assert.equal(existsSync(path.join(fx.cwd, '.orchestra')), false);
+});
+
+for (const role of ['reviewer', 'researcher', 'security']) {
+  test(`--role ${role} implies --readonly: enforced for claude, advisory for codex`, t => {
+    const fx = fixture(t);
+    installClaudeAgents(fx);
+    const spawned = spawnJson(fx, 'claude', '--role', role);
+    assert.equal(spawned.readonly, 'enforced');
+    const argv = spawnArgvOf(fx);
+    assert.equal(argv[argv.indexOf('--tools') + 1], 'Read,Grep,Glob,Edit,Write,Bash,PowerShell');
+    // Never --agent: the agent's tools allowlist would drop the --readonly git, gh and report permissions.
+    assert.ok(!argv.includes('--agent'));
+    assert.equal(argv[argv.indexOf('--append-system-prompt-file') + 1], path.join(repoRoot, 'roles', `${role}.md`));
+    assert.equal(spawned.warning, undefined);
+    assert.ok(lastTask(fx).includes('write only under ' + path.join(fx.cwd, '.orchestra', 'reports')));
+    succeed(run([cli, 'cleanup', 'demo', '--force'], fx));
+    assert.equal(spawnJson(fx, 'codex', '--role', role).readonly, 'advisory');
+    succeed(run([cli, 'cleanup', 'demo', '--force'], fx));
+    const strict = run([cli, 'spawn', 'codex', 'demo', '--hidden', '--role', role, '--require-enforced', 'task'], fx);
+    assert.equal(strict.status, 1);
+    assert.match(strict.stderr, /advisory/);
+  });
+}
+
+test('a role preset never widens Claude permissions, also with --readonly', t => {
+  const fx = fixture(t);
+  installClaudeAgents(fx);
+  const strip = argv => {
+    const i = argv.findIndex(x => x === '--agent' || x === '--append-system-prompt-file');
+    return i < 0 ? argv : [...argv.slice(0, i), ...argv.slice(i + 2)];
+  };
+  const plain = spawnArgv(fx, 'claude', '--readonly');
+  const taskOf = fx => lastTask(fx).replace(/demo-\d+-body/g, 'demo-N-body');
+  const plainTask = taskOf(fx);
+  for (const role of ['worker', 'orchestrator', 'reviewer', 'researcher', 'security']) {
+    succeed(run([cli, 'cleanup', 'demo', '--force'], fx));
+    assert.deepEqual(strip(spawnArgv(fx, 'claude', '--readonly', '--role', role)), plain, role);
+    assert.equal(taskOf(fx), plainTask, role);
+  }
+  // A read-only role alone equals plain --readonly plus the role file, nothing else.
+  for (const role of ['reviewer', 'researcher', 'security']) {
+    succeed(run([cli, 'cleanup', 'demo', '--force'], fx));
+    const argv = spawnArgv(fx, 'claude', '--role', role);
+    assert.deepEqual(argv.slice(argv.indexOf('--append-system-prompt-file'), argv.indexOf('--append-system-prompt-file') + 2),
+      ['--append-system-prompt-file', path.join(repoRoot, 'roles', `${role}.md`)]);
+    assert.deepEqual(strip(argv), plain, role);
+    assert.equal(taskOf(fx), plainTask, role);
+  }
+  // --role orchestrator alone is a prompt, not the sub-orchestrator tool set.
+  succeed(run([cli, 'cleanup', 'demo', '--force'], fx));
+  const worker = spawnArgv(fx, 'claude');
+  succeed(run([cli, 'cleanup', 'demo', '--force'], fx));
+  assert.deepEqual(strip(spawnArgv(fx, 'claude', '--role', 'orchestrator')), worker);
+  assert.equal(run([cli, 'spawn', 'claude', 'lead', '--hidden', '--orchestrator', '--role', 'reviewer', 'task'], fx).status, 1);
+});
+
+test('--orchestrator implies --role orchestrator unless --role is given', t => {
+  const { args, spawned } = orchestratorFixture(t);
+  assert.equal(args[args.indexOf('--append-system-prompt-file') + 1], path.join(repoRoot, 'roles', 'orchestrator.md'));
+  assert.equal(spawned.preset, 'orchestrator');
+  const tools = args[args.indexOf('--allowedTools') + 1].split(',');
+  for (const tool of ['Bash', 'PowerShell', 'Edit', 'Skill']) assert.ok(tools.includes(tool));
+});
+
+test('roles lists every role with description, use-when and installed copy state', t => {
+  const fx = fixture(t);
+  let rows = JSON.parse(succeed(run([cli, 'roles', '--json'], fx)));
+  assert.deepEqual(rows.map(r => r.role), rolesLib.ROLES);
+  for (const r of rows) {
+    assert.ok(r.description && r.useWhen);
+    assert.equal(r.installed.claude.state, 'missing');
+    assert.equal(r.installed.codex.state, 'missing');
+    assert.equal(r.installed.codex.name, `herchestra-${r.role}`);
+  }
+  installClaudeAgents(fx, (text, role) => role === 'worker' ? text.replace('herchestra worker', 'old worker') : text);
+  const codex = installCodexProfiles(fx);
+  writeFileSync(path.join(codex, 'herchestra-docs.config.toml'), 'developer_instructions = """old"""\n');
+  rows = JSON.parse(succeed(run([cli, 'roles', 'list', '--json'], fx)));
+  const state = (role, agent) => rows.find(r => r.role === role).installed[agent].state;
+  assert.equal(state('worker', 'claude'), 'outdated');
+  assert.equal(state('tester', 'claude'), 'ok');
+  assert.equal(state('docs', 'codex'), 'outdated');
+  assert.equal(state('security', 'codex'), 'ok');
+  const text = succeed(run([cli, 'roles'], fx));
+  assert.match(text, /^security \(read-only: implies --readonly; as a Claude subagent only Read, Grep, Glob\)$/m);
+  assert.match(text, /To install or update the claude copies, update the Claude plugin: claude plugin update herchestra@herchestra/);
+  assert.match(text, /To install or update the codex copies, run herchestra install/);
+  assert.match(text, /@"herchestra:<role> \(agent\)"/);
+  assert.match(text, /Use when a task changes screens/);
+  assert.equal(run([cli, 'roles', 'bogus'], fx).status, 1);
+});
+
+test('spawn warns when a batch shim it cannot unwrap would cut the task', { skip: !windows }, t => {
+  const fx = fixture(t);
+  const bin = path.join(fx.root, 'shimbin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(path.join(bin, 'codex.cmd'), '@ECHO off\r\nrem no path herchestra can resolve\r\n');
+  const env = { ...fx.env, PATH: [bin, fx.env.PATH].join(path.delimiter), PATHEXT: '.EXE;.CMD' };
+  const taskFile = path.join(fx.root, 'long-task.md');
+  writeFileSync(taskFile, 'x'.repeat(5000) + '\n');
+  const out = run([cli, 'spawn', 'codex', 'demo', '--hidden', '--role', 'security', '--task-file', taskFile], { ...fx, env });
+  const spawned = JSON.parse(succeed(out));
+  assert.match(spawned.warning, /batch shim.*only the first 7000 reach the agent/);
+  // The flattened task keeps the read-only boundary and the report command inside the cut.
+  const task = lastTask(fx);
+  assert.ok(task.length <= 7000);
+  assert.match(task, /Read-only task: write only under/);
+  assert.match(task, / report demo DONE/);
+  succeed(run([cli, 'cleanup', 'demo', '--force'], fx));
+
+  writeFileSync(taskFile, 'short task\n');
+  const short = JSON.parse(succeed(run([cli, 'spawn', 'codex', 'demo', '--hidden', '--task-file', taskFile], { ...fx, env })));
+  assert.ok(!(short.warning || '').includes('batch shim'));
 });

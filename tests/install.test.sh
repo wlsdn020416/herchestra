@@ -8,7 +8,7 @@ trap 'exit 1' HUP INT TERM
 
 unset HERDR_APP_HOME
 mkdir "$scratch/source"
-cp -R "$repo/install.sh" "$repo/bin" "$repo/skills" "$repo/opencode-plugin" "$scratch/source/"
+cp -R "$repo/install.sh" "$repo/bin" "$repo/skills" "$repo/roles" "$repo/opencode-plugin" "$scratch/source/"
 repo="$scratch/source"
 src="$repo/herdr"
 mkdir -p "$src/icons/herchestra" "$src/icons/other"
@@ -74,6 +74,7 @@ EOF
   diff -r "$repo/skills" "$home/.codex/skills"
   diff -r "$repo/skills" "$home/.config/opencode/skills"
   diff -r "$repo/bin" "$home/.herchestra/bin"
+  diff -r "$repo/roles" "$home/.herchestra/roles"
   test ! -e "$home/.herchestra/bin/lib/stale-from-previous-install.mjs"
   if [ "$1" = existing ]; then
     grep -Fx '{"legacy":true}' "$home/.herdr-orchestra/config.json"
@@ -137,7 +138,7 @@ check_marketplace() (
   mkdir -p "$source_dir" "$scratch/tools"
   cp -R "$repo/." "$source_dir/"
   # Keep the real claude out of PATH, even on a developer machine.
-  for tool in sh dirname basename date mkdir cp rm rmdir chmod grep cat diff; do
+  for tool in sh dirname basename date mkdir cp rm rmdir chmod grep cat diff cmp; do
     # Git for Windows copies executables on ln -s, separating them from their DLLs.
     printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v "$tool")" > "$scratch/tools/$tool"
     chmod +x "$scratch/tools/$tool"
@@ -146,6 +147,23 @@ check_marketplace() (
   export TARGET_HOME="$HOME"
   sh "$source_dir/install.sh" > "$scratch/manual"
   grep -F 'claude plugin marketplace add "wlsdn020416/herchestra"' "$scratch/manual"
+  # Without codex on PATH no role profile is written.
+  grep -F 'Codex role profiles: skipped' "$scratch/manual"
+  set -- "$HOME"/.codex/herchestra-*.config.toml
+  test ! -e "$1"
+  # With codex, only herchestra-* profiles are written; other files stay.
+  printf '#!/bin/sh\nexit 0\n' > "$scratch/tools/codex"
+  chmod +x "$scratch/tools/codex"
+  echo keep > "$HOME/.codex/mine.config.toml"
+  echo keep > "$HOME/.codex/config.toml"
+  echo old > "$HOME/.codex/herchestra-worker.config.toml"
+  sh "$source_dir/install.sh" --skip-plugin > "$scratch/profiles"
+  for profile in "$source_dir"/roles/codex/herchestra-*.config.toml; do
+    cmp "$profile" "$HOME/.codex/$(basename "$profile")"
+  done
+  grep -Fx keep "$HOME/.codex/mine.config.toml"
+  grep -Fx keep "$HOME/.codex/config.toml"
+  rm "$scratch/tools/codex"
   cat > "$scratch/tools/claude" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$@" >> "$HOME/calls"

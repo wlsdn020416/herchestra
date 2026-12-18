@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -83,6 +83,7 @@ function checkPackage(cwd, pkg) {
   const home = path.join(cwd, 'fake home');
   mkdirSync(home);
   const env = { ...process.env, HOME: home, USERPROFILE: home, TARGET_HOME: home, HERDR_APP_HOME: app };
+  for (const key of Object.keys(env)) if (/^(CODEX_HOME|CLAUDE_CONFIG_DIR)$/i.test(key)) delete env[key];
   const { bin } = JSON.parse(readFileSync(path.join(pkg, 'package.json'), 'utf8'));
   const entry = path.join(pkg, bin.herchestra);
   function run(script, args, status = 0) {
@@ -126,6 +127,9 @@ function checkPackage(cwd, pkg) {
   }
   assert.deepEqual(readFileSync(path.join(home, '.config/opencode/plugin/orch-status.js')),
     readFileSync(path.join(root, 'opencode-plugin/orch-status.js')));
+  for (const role of ['worker', 'orchestrator']) {
+    assert.deepEqual(readFileSync(path.join(home, '.herchestra/roles', role + '.md')), readFileSync(path.join(root, 'roles', role + '.md')));
+  }
   assert.equal(run(path.join(pkg, bin.orch), ['--version']), VERSION);
   const installed = path.join(home, '.herchestra', bin.herchestra);
   assert.equal(run(installed, ['--version']), VERSION);
@@ -166,7 +170,22 @@ function checkPackage(cwd, pkg) {
   writeFileSync(path.join(cwd, windows ? 'claude.cmd' : 'claude'), windows
     ? '@echo off\r\nif "%2"=="list" (echo %PLUGINS%) else echo %*\r\nif "%2"=="install" exit /b 1\r\nexit /b 0\r\n'
     : '#!/bin/sh\nif [ "$2" = list ]; then echo "$PLUGINS"; else echo "$@"; fi\nif [ "$2" = install ]; then exit 1; fi\n', { mode: 0o755 });
+  writeFileSync(path.join(cwd, windows ? 'codex.cmd' : 'codex'), windows ? '@echo off\r\nexit /b 0\r\n' : '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const codexDir = path.join(home, '.codex');
+  writeFileSync(path.join(codexDir, 'mine.config.toml'), 'keep');
+  writeFileSync(path.join(codexDir, 'herchestra-worker.config.toml'), 'old');
+  const configBefore = readFileSync(codex, 'utf8');
   const log = run(entry, ['install']);
+  assert.match(log, /Codex role profiles/);
+  const profiles = readdirSync(codexDir).filter(f => f.endsWith('.config.toml')).sort();
+  assert.deepEqual(profiles, [...readdirSync(path.join(root, 'roles/codex')), 'mine.config.toml'].sort());
+  for (const file of readdirSync(path.join(root, 'roles/codex'))) {
+    assert.deepEqual(readFileSync(path.join(codexDir, file)), readFileSync(path.join(root, 'roles/codex', file)));
+  }
+  assert.equal(readFileSync(path.join(codexDir, 'mine.config.toml'), 'utf8'), 'keep');
+  assert.equal(readFileSync(codex, 'utf8'), configBefore);
+  const roles = JSON.parse(run(installed, ['roles', '--json']));
+  assert.ok(roles.every(r => r.installed.codex.state === 'ok'));
   assert.match(log, /^plugin marketplace add wlsdn020416\/herchestra$/m);
   assert.match(log, /^plugin install herchestra@herchestra$/m);
   assert.match(log, /already installed/);

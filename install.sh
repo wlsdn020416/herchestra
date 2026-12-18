@@ -68,7 +68,8 @@ if [ "$(cd "$DEST" && pwd -P)" != "$(cd "$REPO" && pwd -P)" ]; then
   rm -rf "${ORCH_BIN:?}/lib"
   cp -R "$REPO"/bin/. "$ORCH_BIN/"
   copy_theme "$DEST/herdr" icons/herchestra
-  cp -R "$REPO/install.sh" "$REPO/skills" "$DEST/"
+  rm -rf "${DEST:?}/roles"
+  cp -R "$REPO/install.sh" "$REPO/skills" "$REPO/roles" "$DEST/"
   mkdir -p "$DEST/opencode-plugin"
   cp "$REPO/opencode-plugin/orch-status.js" "$DEST/opencode-plugin/"
 fi
@@ -87,6 +88,20 @@ if [ -d "$app_home" ]; then
   note "Herdr theme installed in $app_home (enable with herchestra theme on)"
 else
   note "Herdr theme skipped: no Herdr home at $app_home"
+fi
+
+# 1c. Codex role profiles (codex -p herchestra-<role>). Only herchestra-* files are written.
+if [ "$TARGET_HOME" = "$HOME" ] && [ -n "${CODEX_HOME:-}" ]; then CODEX_DIR=$CODEX_HOME; else CODEX_DIR=$TARGET_HOME/.codex; fi
+if command -v codex >/dev/null 2>&1; then
+  step 'Codex role profiles'
+  mkdir -p "$CODEX_DIR"
+  for profile in "$REPO"/roles/codex/herchestra-*.config.toml; do
+    [ -f "$profile" ] || continue
+    cp "$profile" "$CODEX_DIR/"
+    note "$(basename "$profile") -> $CODEX_DIR"
+  done
+else
+  step 'Codex role profiles: skipped (codex not found; run herchestra install again after installing Codex)'
 fi
 
 # 2. Claude Code plugin
