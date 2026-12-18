@@ -35,9 +35,9 @@ Never run bare `herdr-app` (opens the window). Never stop or restart the app or 
 
 ## Start a program: prefer `hc run` with window labels
 
-For agent workers, the `orch` helper does all of this for you (`node "$HOME/.herdr-orchestra/bin/orch.mjs" spawn ...`, see the `orchestrate` skill). The details below are for other programs and for when orch is not installed.
+For agent workers, the `herchestra` helper does all of this for you (`node "$HOME/.herchestra/bin/herchestra.mjs" spawn ...`, see the `orchestrate` skill). The details below are for other programs and for when herchestra is not installed.
 
-On Windows, npm-installed agents (for example `opencode.cmd`) are batch files that cannot take an argument with a line break: pass a one-line task, or start the `.exe` the shim calls. orch handles this.
+On Windows, npm-installed agents (for example `opencode.cmd`) are batch files that cannot take an argument with a line break: pass a one-line task, or start the `.exe` the shim calls. herchestra handles this.
 
 ```sh
 hc run --bg --name <name> --cwd <dir> --label herdr.space=<space-id> --label herdr.tab=<tab-id> <program> <args...>
