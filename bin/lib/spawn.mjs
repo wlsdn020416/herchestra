@@ -8,6 +8,7 @@ import { die, me, parseArgs, readText, resolveProgram, run, runJson, sleep } fro
 import { reportsDir, stateRoot, stripBom, updateState } from './state.mjs';
 import { readJsonFile, resolveTier } from './config.mjs';
 import { chooseTab } from './herdr.mjs';
+import { ROLES, ROLE_AGENTS, readRole, roleLaunch } from './roles.mjs';
 
 // ---------- commands ----------
 
@@ -96,21 +97,22 @@ function claudeReportRule(dir) {
 // full-access Codex or OpenCode worker has.
 const CLAUDE_ORCHESTRATOR = ['Bash', 'PowerShell', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Skill'];
 
-function agentArgv(agent, model, effort, extra, task, readOnlyReports, role = 'worker') {
+// preset: the args that apply a role preset (--agent / -p); they never change permissions.
+function agentArgv(agent, model, effort, extra, task, readOnlyReports, role = 'worker', preset = []) {
   const { prefix, batch } = resolveProgram(agent);
   if (batch) task = sanitizeForBatch(task);
   switch (agent) {
     case 'claude': {
       const allowed = role === 'orchestrator' ? CLAUDE_ORCHESTRATOR : shellRules(['hc send', `${CLI_COMMAND} report`]);
       if (readOnlyReports) allowed.push(...CLAUDE_READONLY, claudeReportRule(readOnlyReports));
-      return [...prefix, ...(model ? ['--model', model] : []),
+      return [...prefix, ...(model ? ['--model', model] : []), ...preset,
         ...(readOnlyReports ? ['--tools', 'Read,Grep,Glob,Edit,Write,Bash,PowerShell'] : []),
         '--allowedTools', allowed.join(','),
         ...(readOnlyReports ? ['--disallowedTools', CLAUDE_READONLY_DENY.join(',')] : []),
         // End the variadic allowlist before any extra arguments can become permissions.
         ...(readOnlyReports ? ['--permission-mode', 'default'] : []), ...extra, '--', task];
     }
-    case 'codex': return [...prefix, '--no-daemon', ...(model ? ['-m', model] : []),
+    case 'codex': return [...prefix, '--no-daemon', ...preset, ...(model ? ['-m', model] : []),
       ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), ...extra, task];
     case 'opencode': return [...prefix, ...(model ? ['-m', model] : []), ...extra, '--prompt', task];
     default: die(`unknown agent ${agent} (use ${AGENTS.join(', ')})`);
@@ -194,7 +196,7 @@ function opencodeModelWarning(terminal, requested) {
 export function cmdSpawn(argv) {
   const a = parseArgs(argv, {
     flags: ['worktree', 'hidden', 'no-footer', 'allow-push', 'readonly', 'require-enforced', 'orchestrator'],
-    opts: ['model', 'tier', 'cwd', 'tab', 'task-file', 'branch'],
+    opts: ['model', 'tier', 'cwd', 'tab', 'task-file', 'branch', 'role'],
     multi: ['agent-arg'],
     stopAfter: 2,
   });
@@ -207,6 +209,22 @@ export function prepareSpawn(a, review) {
   const [agent, name, ...rest] = a._;
   if (!agent || !name) die('usage: herchestra spawn <agent> <name> [options] <task...>');
   if (!AGENTS.includes(agent)) die(`unknown agent ${agent} (use ${AGENTS.join(', ')})`);
+  // Role preset: explicit --role, or implied by --orchestrator for the agents that support presets.
+  if (a.role !== undefined) {
+    if (!ROLES.includes(a.role)) die(`unknown role ${a.role} (use ${ROLES.join(', ')}; see ${CLI_COMMAND} roles)`);
+    if (!ROLE_AGENTS.includes(agent)) die(`role presets support ${ROLE_AGENTS.join(' and ')} for now; ${agent} cannot take --role`, 2);
+  }
+  const preset = a.role ?? (a.orchestrator && ROLE_AGENTS.includes(agent) ? 'orchestrator' : null);
+  // Read-only roles (reviewer, researcher, security) always run with --readonly.
+  if (preset && readRole(preset).readonly) {
+    if (a.orchestrator) die(`--role ${preset} is read-only and cannot be used with --orchestrator`);
+    a.readonly = true;
+  }
+  if (preset && a['agent-arg']?.some(arg => agent === 'claude'
+    ? /^--(agent|append-system-prompt(-file)?|system-prompt(-file)?)(=|$)/.test(arg)
+    : /^(-p|--profile)(=|$)/.test(arg))) {
+    die(`--role sets the ${agent} ${agent === 'claude' ? 'agent and system prompt' : 'profile'}; drop that --agent-arg`);
+  }
   // Codex workspace-write with -C reports blocks hc's Windows named pipe.
   // Keep reporting available until the sandbox can reliably reach hc.
   const readonly = !a.readonly ? false : agent === 'claude' ? 'enforced' : 'advisory';
@@ -219,8 +237,10 @@ export function prepareSpawn(a, review) {
   if (!NAME_RE.test(name)) die('name must be 1-32 of a-z 0-9 - _ and start with a letter or digit');
   const orchestrator = me();
 
-  const task = a['task-file'] ? stripBom(fs.readFileSync(a['task-file'], 'utf8')) : rest.join(' ');
+  let task = a['task-file'] ? stripBom(fs.readFileSync(a['task-file'], 'utf8')) : rest.join(' ');
   if (!task.trim()) die('give a task: herchestra spawn <agent> <name> <task...> or --task-file <file>');
+  const launch = preset ? roleLaunch(agent, preset) : null;
+  if (launch?.prepend) task = `${launch.prepend}\n---\n\n${task}`;
 
   // everything that can fail cheaply happens before anything is created
   let model = a.model || null; // explicit --model wins over --tier
@@ -257,7 +277,8 @@ export function prepareSpawn(a, review) {
     plan = { path: wtPath, branch, repo, base, baseSha };
   }
 
-  return { a, agent, name, task, orchestrator, model, effort, cwd, parentInfo, role, plan, review, readonly, tierWarning, reports: reportsDir(cwd) };
+  return { a, agent, name, task, orchestrator, model, effort, cwd, parentInfo, role, plan, review, readonly, tierWarning,
+    preset, presetArgs: launch?.args || [], presetWarning: launch?.warning || null, reports: reportsDir(cwd) };
 }
 
 // A lost hc run reply is not proof that the terminal never started.
@@ -286,7 +307,8 @@ function checkLaunch(name, wt, cwd) {
   return {};
 }
 
-export function spawnWorker({ a, agent, name, task, orchestrator, model, effort, cwd, parentInfo, role, plan, review, readonly, tierWarning, reports }) {
+export function spawnWorker({ a, agent, name, task, orchestrator, model, effort, cwd, parentInfo, role, plan, review, readonly, tierWarning,
+  preset = null, presetArgs = [], presetWarning = null, reports }) {
   // reserve the name under the state lock (parallel spawns)
   const taken = updateState(s => {
     if (s.workers[name]) return true;
@@ -368,6 +390,7 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
   const warnings = [];
   if (place.warning) warnings.push(`${place.warning}, view it with ${CLI_COMMAND} read ${name}`);
   if (tierWarning) warnings.push(tierWarning);
+  if (presetWarning) warnings.push(presetWarning);
   const trustRoot = wt ? wt.repo : stateRoot(cwd);
   if (agent === 'codex' && !codexTrusted(trustRoot)) {
     warnings.push(`codex has not trusted ${trustRoot}: it will stop at a trust dialog. Ask the user, then answer in its pane (${CLI_COMMAND} read ${name}).`);
@@ -378,11 +401,11 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
 
   const args = ['run', '--bg', '--json', '--name', name, '--cwd', cwd];
   if (place.tab !== null) args.push('--label', `herdr.space=${place.space}`, '--label', `herdr.tab=${place.tab}`);
-  args.push(...agentArgv(agent, model, effort, a['agent-arg'] || [], task, readonly && reports, role));
+  args.push(...agentArgv(agent, model, effort, a['agent-arg'] || [], task, readonly && reports, role, presetArgs));
 
   const record = {
     owner: orchestrator,
-    agent, role, model, tier: a.tier || null, effort, readonly, terminal: null, cwd,
+    agent, role, ...(preset && { preset }), model, tier: a.tier || null, effort, readonly, terminal: null, cwd,
     worktree: wt, tab: place.tab, started: new Date().toISOString(),
     ...(review && { review }),
   };
