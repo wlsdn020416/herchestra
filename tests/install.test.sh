@@ -6,6 +6,21 @@ scratch=$(mktemp -d "$repo/tests/.install-XXXXXX")
 trap 'rm -rf "$scratch"' 0
 trap 'exit 1' HUP INT TERM
 
+unset HERDR_APP_HOME
+mkdir "$scratch/source"
+cp -R "$repo/install.sh" "$repo/bin" "$repo/skills" "$repo/opencode-plugin" "$scratch/source/"
+repo="$scratch/source"
+src="$repo/herdr"
+mkdir -p "$src/layouts" "$src/themes" "$src/mods/herchestra-test" "$src/mods/other" "$src/art"
+echo new > "$src/layouts/herchestra.json"
+echo new > "$src/themes/herchestra.json"
+echo new > "$src/mods/herchestra-test/main.js"
+echo unrelated > "$src/layouts/main.json"
+echo unrelated > "$src/themes/main.json"
+echo unrelated > "$src/mods/other/main.js"
+echo unrelated > "$src/preview.png"
+echo unrelated > "$src/RECIPE.md"
+
 check_backup() {
   original=$1
   expected=$2
@@ -117,7 +132,7 @@ check_marketplace() (
   set -e
   source_dir="$scratch/package with spaces"
   mkdir -p "$source_dir" "$scratch/tools"
-  cp -R "$repo/install.sh" "$repo/bin" "$repo/skills" "$repo/opencode-plugin" "$source_dir/"
+  cp -R "$repo/." "$source_dir/"
   # Keep the real claude out of PATH, even on a developer machine.
   for tool in sh dirname basename date mkdir cp rm rmdir chmod grep cat diff; do
     # Git for Windows copies executables on ln -s, separating them from their DLLs.
@@ -160,6 +175,24 @@ EOF
     diff "$scratch/expected" "$HOME/calls"
   done
 )
+
+theme_home="$scratch/theme home"
+app="$theme_home/.config/herdr-app"
+TARGET_HOME="$theme_home" sh "$repo/install.sh" --skip-plugin > "$scratch/theme.log"
+grep -F 'Herdr theme skipped' "$scratch/theme.log"
+test ! -e "$app"
+mkdir -p "$app/layouts"
+echo keep > "$app/layouts/main.json"
+echo old > "$app/layouts/herchestra.json"
+TARGET_HOME="$theme_home" sh "$theme_home/.herchestra/install.sh" --skip-plugin > "$scratch/theme.log"
+grep -Fx keep "$app/layouts/main.json"
+for file in layouts/herchestra.json themes/herchestra.json mods/herchestra-test/main.js; do
+  cmp "$src/$file" "$app/$file"
+done
+for file in themes/main.json mods/other art preview.png RECIPE.md; do
+  test ! -e "$app/$file"
+done
+printf 'PASS Herdr theme installation\n'
 
 passed=0
 failed=0

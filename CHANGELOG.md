@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Install the optional Herdr theme in existing Herdr homes. Use `herchestra theme on`, `off` and `status` to switch layouts, restore the previous layout and check activation.
+
 - Read-only Claude reviewers may run `gh pr list`. The allowlist still excludes `git fetch` (#16).
 - `herchestra merge --check` reports the check's elapsed time in seconds on success or failure (#16).
 - `node scripts/verify.mjs --body <file>` fills the PR body's verification section with the summary, evidence path, total time and the template's HEAD SHA, mergeBase, patchHash and OS / Node fields when no checks fail (#18).

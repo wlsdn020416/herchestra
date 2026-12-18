@@ -120,6 +120,20 @@ Restart any running agents. In a Herdr pane, open your project repository and ru
 
 The orchestrator runs `herchestra doctor`, shows a worker plan (agent, model tier, worktree), and starts the workers once you confirm.
 
+## Herdr theme
+
+![Herchestra layout with the conductor in the sidebar](herdr/preview.png)
+
+`herchestra install`, `install.sh` and `install.ps1` install the layout, palette and mods without switching layouts. They update only herchestra files in the Herdr home (`HERDR_APP_HOME` or `~/.config/herdr-app`). If that folder is missing, open Herdr and rerun the installer.
+
+```sh
+herchestra theme status  # Check installation and the active layout
+herchestra theme on      # Remember the current layout and switch to herchestra
+herchestra theme off     # Restore the remembered layout, or main
+```
+
+Herchestra saves the previous layout in `~/.herchestra/theme.json` when Herdr reports it. In Herdr, `ctrl-shift-l` cycles layouts and `ctrl-alt-shift-escape` resets the layout and key bindings to defaults.
+
 ## Upgrading from herdr-orchestra
 
 Run the new installer again. It copies `~/.herdr-orchestra/config.json` to `~/.herchestra/config.json` if the new file is missing. With `claude` available, it also replaces the old plugin and marketplace unless you pass `--skip-plugin` or `-SkipPlugin`.
