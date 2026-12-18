@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { NAME_RE } from './constants.mjs';
+import { CLI_PATH, CLI_COMMAND, NAME_RE } from './constants.mjs';
 import { die, me, parseArgs, passthrough, run, runJson, sleep } from './util.mjs';
 import { loadState, reportsDir, statePath, stateRoot, updateState } from './state.mjs';
 import { readJsonFile, worker } from './config.mjs';
@@ -50,12 +50,12 @@ export function cmdReport(argv) {
   const [name, outcome, ...words] = a._;
   const summary = words.join(' ').trim().replace(/[\r\n]+/g, ' ');
   if (!name || !NAME_RE.test(name) || !['DONE', 'STUCK', 'QUESTION'].includes(outcome) || !summary) {
-    die('usage: orch report <name> <DONE|STUCK|QUESTION> <summary...> [--to <terminal>] [--body-file <file>]');
+    die('usage: herchestra report <name> <DONE|STUCK|QUESTION> <summary...> [--to <terminal>] [--body-file <file>]');
   }
   const terminal = me();
   const cwd = process.cwd();
   const to = a.to ?? readJsonFile(path.join(stateRoot(), '.orchestra', 'parent.json'))?.parentTerminal;
-  if (!to) die('orch report needs --to <terminal> when no parent is recorded');
+  if (!to) die('herchestra report needs --to <terminal> when no parent is recorded');
   const head = run('git', ['rev-parse', 'HEAD'], { allowFail: true });
   const dir = reportsDir(cwd);
   let file;
@@ -151,7 +151,7 @@ export function cmdStatus(argv) {
 
 export function cmdSend(argv) {
   const [name, ...rest] = argv;
-  if (!name || !rest.length) die('usage: orch send <name> <text...>');
+  if (!name || !rest.length) die('usage: herchestra send <name> <text...>');
   const state = loadState();
   const w = worker(state, name);
   const text = rest.join(' ');
@@ -176,7 +176,7 @@ export function cmdSend(argv) {
     }
     if (!res.enter_sent) {
       res.delivered = 'uncertain';
-      res.hint = `orch read ${name}`;
+      res.hint = `${CLI_COMMAND} read ${name}`;
     }
   }
   console.log(JSON.stringify(res));
@@ -185,7 +185,7 @@ export function cmdSend(argv) {
 export function cmdRead(argv) {
   const a = parseArgs(argv, { opts: ['lines'] });
   const [name] = a._;
-  if (!name) die('usage: orch read <name> [--lines N]');
+  if (!name) die('usage: herchestra read <name> [--lines N]');
   const w = worker(loadState(), name);
   passthrough('hc', ['read', w.terminal, '--lines', a.lines || '60']);
 }
@@ -299,7 +299,7 @@ export function cmdWait(argv) {
   }
   const a = parseArgs(argv, { opts: ['timeout'] });
   const mode = a._[0] || 'any';
-  if (!['any', 'all'].includes(mode)) die('usage: orch wait [any|all] [--timeout S]');
+  if (!['any', 'all'].includes(mode)) die('usage: herchestra wait [any|all] [--timeout S]');
   const timeout = Number(a.timeout || 180);
   if (!(timeout > 0)) die('--timeout must be a positive number of seconds');
   if (mode === 'all') { passthrough('hc', ['wait', '--children', 'all', '--timeout', String(timeout)]); return; }
@@ -355,7 +355,7 @@ export function cmdCleanup(argv) {
   const live = liveStatus(true);
   const names = a.all ? Object.keys(state.workers).filter(n => inScope(state.workers[n], a.any, live)) : a._;
   if (a.all && !names.length) return;
-  if (!names.length) die('usage: orch cleanup <name...> | --all [--any] [--force] [--keep-worktree]');
+  if (!names.length) die('usage: herchestra cleanup <name...> | --all [--any] [--force] [--keep-worktree]');
   const unknown = names.filter(n => !state.workers[n]);
   if (unknown.length) die(`no worker named ${unknown.join(', ')} in ${statePath()}; nothing was changed`);
   for (const name of names) {
@@ -375,7 +375,7 @@ export function cmdCleanup(argv) {
     const subState = w.role === 'orchestrator' && w.worktree
       ? readJsonFile(path.join(w.worktree.path, '.orchestra', 'state.json')) : null;
     if (subState && Object.keys(subState.workers || {}).length) {
-      const sub = spawnSync(process.execPath, [path.resolve(process.argv[1]), 'cleanup', '--all', '--any', ...(a.force ? ['--force'] : [])],
+      const sub = spawnSync(process.execPath, [CLI_PATH, 'cleanup', '--all', '--any', ...(a.force ? ['--force'] : [])],
         { cwd: w.worktree.path, encoding: 'utf8', windowsHide: true });
       const lines = `${sub.stdout || ''}${sub.stderr || ''}`.trim();
       if (lines) console.log(lines.split(/\r?\n/).map(s => `  ${name}/${s}`).join('\n'));
@@ -407,7 +407,7 @@ export function cmdCleanup(argv) {
   // save before touching the window, so a missing window cannot lose the cleanup
   const after = updateState(s => { for (const n of removed) delete s.workers[n]; return s; });
 
-  // close orch tabs that orch created and that now hold only their root shell
+  // close orch tabs that herchestra created and that now hold only their root shell
   const used = new Set(Object.values(after.workers).map(w => w.tab));
   const l = runJson('herdr-app', ['ls'], { allowFail: true });
   if (!l) { console.log('Herdr window not reachable: orch tabs left open'); return; }
@@ -465,7 +465,7 @@ export function cmdDiff(argv) {
   const summary = a.brief || a.json;
   const pathCount = argv.includes('--') ? argv.length - argv.indexOf('--') - 1 : 0;
   if (!name || (a.full && summary) || (!summary && paths.length !== pathCount)) {
-    die('usage: orch diff <name> [--full | --brief [--json]] [-- <path>...]');
+    die('usage: herchestra diff <name> [--full | --brief [--json]] [-- <path>...]');
   }
   const { worktree } = worker(loadState(), name);
   if (!worktree) die(`${name} has no worktree`);
@@ -485,7 +485,7 @@ export function cmdDiff(argv) {
 export function cmdMerge(argv) {
   const a = parseArgs(argv, { opts: ['check', 'message'] });
   const [name] = a._;
-  if (!name) die('usage: orch merge <name> [--check "<command>"] [--message <m>]');
+  if (!name) die('usage: herchestra merge <name> [--check "<command>"] [--message <m>]');
   const w = worker(loadState(), name);
   if (!w.worktree) die(`${name} has no worktree`);
   const repo = w.worktree.repo;

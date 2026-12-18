@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Install the herdr-orchestra skills for Claude Code, Codex and OpenCode (Windows).
+  Install the herchestra skills for Claude Code, Codex and OpenCode (Windows).
 
 .EXAMPLE
   .\install.ps1                 # skills only
@@ -52,32 +52,63 @@ New-Item -ItemType Directory -Force $ocPlugin | Out-Null
 Copy-Item (Join-Path $repo 'opencode-plugin\orch-status.js') $ocPlugin -Force
 Write-Note "orch-status.js -> $ocPlugin"
 
-# 1b. orch helper (no PATH change: skills call it by full path)
-Write-Step 'orch helper'
-$orchBin = Join-Path $TargetHome '.herdr-orchestra\bin'
+# 1b. Keep the installer inputs alongside the CLI for subsequent herchestra install runs.
+Write-Step 'herchestra CLI'
+$dest = Join-Path $TargetHome '.herchestra'
+$legacy = Join-Path $TargetHome '.herdr-orchestra'
+$orchBin = Join-Path $dest 'bin'
 New-Item -ItemType Directory -Force $orchBin | Out-Null
-# Recreate lib/ so modules removed in a newer release do not linger.
-$orchLib = Join-Path $orchBin 'lib'
-if (Test-Path $orchLib) { Remove-Item $orchLib -Recurse -Force }
-Copy-Item (Join-Path $repo 'bin\*') $orchBin -Recurse -Force
-Write-Note "$orchBin (run: node `"$orchBin\orch.mjs`" help)"
-if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Write-Note 'warning: node is not on PATH; orch needs Node 18+' }
+if ((Resolve-Path -LiteralPath $dest).Path -ne $repo) {
+  # Recreate lib/ so modules removed in a newer release do not linger.
+  $orchLib = Join-Path $orchBin 'lib'
+  if (Test-Path -LiteralPath $orchLib) { Remove-Item -LiteralPath $orchLib -Recurse -Force }
+  Copy-Item (Join-Path $repo 'bin\*') $orchBin -Recurse -Force
+  Copy-Item -LiteralPath $PSCommandPath, $skills -Destination $dest -Recurse -Force
+  $pluginDir = Join-Path $dest 'opencode-plugin'
+  New-Item -ItemType Directory -Force $pluginDir | Out-Null
+  Copy-Item (Join-Path $repo 'opencode-plugin\orch-status.js') $pluginDir -Force
+}
+$oldConfig = Join-Path $legacy 'config.json'
+$newConfig = Join-Path $dest 'config.json'
+if ((Test-Path -LiteralPath $oldConfig -PathType Leaf) -and !(Test-Path -LiteralPath $newConfig)) {
+  Copy-Item -LiteralPath $oldConfig -Destination $newConfig
+  Write-Note "Copied $oldConfig to $newConfig"
+}
+if (Test-Path -LiteralPath $legacy -PathType Container) { Write-Note "$legacy can be removed after you verify the new installation." }
+Write-Note "$orchBin (run: node `"$orchBin\herchestra.mjs`" help)"
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Write-Note 'warning: node is not on PATH; herchestra needs Node 18+' }
 
-# 2. Claude Code plugin. A Git checkout can be updated locally, an npm cache can disappear.
-$marketplace = 'wlsdn020416/herdr-orchestra'
-if (Test-Path -LiteralPath (Join-Path $repo '.git')) { $marketplace = $repo }
+# 2. Claude Code plugin
+$marketplace = 'wlsdn020416/herchestra'
 if ($SkipPlugin -or $TargetHome -ne $HOME) {
   Write-Step 'Claude Code plugin: skipped'
 } elseif (Get-Command claude -ErrorAction SilentlyContinue) {
   Write-Step 'Claude Code plugin'
   & claude plugin marketplace add $marketplace
-  if ($LASTEXITCODE -ne 0) { Write-Note 'already registered? run: claude plugin marketplace update herdr-orchestra' }
-  & claude plugin install 'herdr-orchestra@herdr-orchestra'
-  if ($LASTEXITCODE -ne 0) { Write-Note 'already installed? run: claude plugin update herdr-orchestra@herdr-orchestra' }
+  if ($LASTEXITCODE -ne 0) { Write-Note 'already registered? run: claude plugin marketplace update herchestra' }
+  & claude plugin install 'herchestra@herchestra'
+  if ($LASTEXITCODE -ne 0) {
+    Write-Note 'already installed? run: claude plugin update herchestra@herchestra'
+  } else {
+    $plugins = & claude plugin list --json
+    if ($LASTEXITCODE -ne 0) {
+      Write-Note 'Could not check for the legacy Claude Code plugin.'
+    } elseif ($plugins -cmatch '"id"\s*:\s*"herdr-orchestra@herdr-orchestra"') {
+      & claude plugin uninstall 'herdr-orchestra@herdr-orchestra'
+      if ($LASTEXITCODE -eq 0) {
+        Write-Note 'Uninstalled herdr-orchestra@herdr-orchestra'
+        & claude plugin marketplace remove herdr-orchestra
+        if ($LASTEXITCODE -eq 0) { Write-Note 'Removed the herdr-orchestra marketplace' }
+        else { Write-Note 'Could not remove the herdr-orchestra marketplace.' }
+      } else {
+        Write-Note 'Could not uninstall herdr-orchestra@herdr-orchestra. Kept its marketplace.'
+      }
+    }
+  }
 } else {
   Write-Step 'Claude Code not found: install it, then run'
   Write-Note "claude plugin marketplace add `"$marketplace`""
-  Write-Note 'claude plugin install herdr-orchestra@herdr-orchestra'
+  Write-Note 'claude plugin install herchestra@herchestra'
 }
 
 # 3. Optional: no approval prompts for Codex and OpenCode

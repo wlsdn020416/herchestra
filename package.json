@@ -6,7 +6,7 @@
   "author": "wlsdn020416",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/wlsdn020416/herdr-orchestra.git"
+    "url": "git+https://github.com/wlsdn020416/herchestra.git"
   },
   "keywords": ["herdr", "hc", "orchestration", "multi-agent", "claude-code", "codex", "opencode"],
   "type": "module",
@@ -14,7 +14,7 @@
     "node": ">=18"
   },
   "bin": {
-    "herchestra": "install.mjs",
+    "herchestra": "bin/herchestra.mjs",
     "orch": "bin/orch.mjs"
   },
   "files": [

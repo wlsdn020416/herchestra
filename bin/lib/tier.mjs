@@ -1,4 +1,4 @@
-// Model tier commands: orch models, orch tier.
+// Model tier commands: herchestra models, herchestra tier.
 
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -8,12 +8,12 @@ import { AGENTS, TIERS } from './constants.mjs';
 import { withStateLock } from './state.mjs';
 import { die, findOnPath, parseArgs, resolveProgram, run } from './util.mjs';
 import {
-  loadConfig, readJsonFile, repoConfigPath, resolveTierEntry, tierEntry, tierSource, userConfigPath,
+  loadConfig, readJsonFile, repoConfigPath, resolveTierEntry, tierEntry, tierSource, userConfigPath, userConfigReadPath,
 } from './config.mjs';
 
 export function cmdModels() {
   const cfg = loadConfig();
-  console.log(`config: ${userConfigPath()} (user), ${repoConfigPath()} (repo); repo wins`);
+  console.log(`config: ${userConfigReadPath()} (user), ${repoConfigPath()} (repo); repo wins`);
   for (const ag of AGENTS) {
     const parts = TIERS.map(t => {
       const e = (cfg.tiers[ag] || {})[t];
@@ -30,10 +30,10 @@ function tierValue(e) {
 }
 
 // exclusive temp file that keeps the mode of the file it replaces; rename over the target
-function writeJsonAtomic(p, obj) {
+function writeJsonAtomic(p, obj, source) {
   fs.mkdirSync(path.dirname(p), { recursive: true });
   let mode = 0o666;
-  try { mode = fs.statSync(p).mode & 0o777; } catch { /* new file */ }
+  try { mode = fs.statSync(source).mode & 0o777; } catch { /* new file */ }
   const tmp = `${p}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
   const fd = fs.openSync(tmp, 'wx', mode);
   try {
@@ -68,25 +68,24 @@ export function cmdTier(argv) {
   const [sub, agent, tier, model, ...extra] = a._;
   if (!sub) {
     const unrelated = a.effort !== undefined || a.repo || a['no-check'];
-    if (unrelated) die('usage: orch tier | orch tier set <agent> <tier> <model> [...] | orch tier unset <agent> <tier> [--repo]');
-    console.log(`config: ${userConfigPath()} (user), ${repoConfigPath()} (repo); repo wins`);
+    if (unrelated) die('usage: herchestra tier | herchestra tier set <agent> <tier> <model> [...] | herchestra tier unset <agent> <tier> [--repo]');
+    console.log(`config: ${userConfigReadPath()} (user), ${repoConfigPath()} (repo); repo wins`);
     const cfg = loadConfig();
     for (const ag of AGENTS) for (const t of TIERS) {
       console.log(`${ag.padEnd(9)} ${t.padEnd(7)} ${tierValue((cfg.tiers[ag] || {})[t]).padEnd(28)} (${tierSource(ag, t)})`);
     }
     return;
   }
-  if (sub !== 'set' && sub !== 'unset') die(`unknown tier command ${sub}; use: orch tier, orch tier set, orch tier unset`);
+  if (sub !== 'set' && sub !== 'unset') die(`unknown tier command ${sub}; use: herchestra tier, herchestra tier set, herchestra tier unset`);
   if (!AGENTS.includes(agent)) die(`unknown agent ${agent || ''} (use ${AGENTS.join(', ')})`);
   if (!TIERS.includes(tier)) die(`tier must be one of ${TIERS.join(', ')}`);
   const file = a.repo ? repoConfigPath() : userConfigPath();
-  const other = a.repo ? userConfigPath() : repoConfigPath();
   let warning = null;
   let entry;
   if (sub === 'unset') {
-    if (model !== undefined || a.effort !== undefined || a['no-check']) die('usage: orch tier unset <agent> <tier> [--repo]');
+    if (model !== undefined || a.effort !== undefined || a['no-check']) die('usage: herchestra tier unset <agent> <tier> [--repo]');
   } else {
-    if (!model || extra.length) die('usage: orch tier set <agent> <tier> <model> [--effort low|medium|high|xhigh] [--repo] [--no-check]');
+    if (!model || extra.length) die('usage: herchestra tier set <agent> <tier> <model> [--effort low|medium|high|xhigh] [--repo] [--no-check]');
     if (a.effort !== undefined) {
       if (!['low', 'medium', 'high', 'xhigh'].includes(a.effort)) die('--effort must be one of low, medium, high, xhigh');
       if (agent !== 'codex') die('--effort only applies to codex');
@@ -106,11 +105,14 @@ export function cmdTier(argv) {
   }
   // one lock for both scopes: read, change and rename happen under it
   const changed = withStateLock(() => {
-    readJsonFile(other); // a broken file in the other scope stops us before anything is written
-    const cfgFile = readJsonFile(file) ?? {};
-    if (!isPlainObject(cfgFile)) die(`${file} must contain a JSON object`);
-    if (cfgFile.tiers !== undefined && !isPlainObject(cfgFile.tiers)) die(`${file}: "tiers" must be an object`);
-    if (cfgFile.tiers?.[agent] !== undefined && !isPlainObject(cfgFile.tiers[agent])) die(`${file}: "tiers.${agent}" must be an object`);
+    // Resolve the fallback under the lock so concurrent edits build on the first migration.
+    const user = userConfigReadPath();
+    const source = a.repo ? file : user;
+    readJsonFile(a.repo ? user : repoConfigPath()); // reject a broken file in the other scope
+    const cfgFile = readJsonFile(source) ?? {};
+    if (!isPlainObject(cfgFile)) die(`${source} must contain a JSON object`);
+    if (cfgFile.tiers !== undefined && !isPlainObject(cfgFile.tiers)) die(`${source}: "tiers" must be an object`);
+    if (cfgFile.tiers?.[agent] !== undefined && !isPlainObject(cfgFile.tiers[agent])) die(`${source}: "tiers.${agent}" must be an object`);
     if (sub === 'unset') {
       if (!cfgFile.tiers?.[agent] || !Object.hasOwn(cfgFile.tiers[agent], tier)) return false;
       delete cfgFile.tiers[agent][tier];
@@ -120,10 +122,10 @@ export function cmdTier(argv) {
       cfgFile.tiers[agent] = cfgFile.tiers[agent] || {};
       cfgFile.tiers[agent][tier] = entry;
     }
-    writeJsonAtomic(file, cfgFile);
+    writeJsonAtomic(file, cfgFile, source);
     return true;
   }, path.join(path.dirname(userConfigPath()), 'config.lock'));
-  if (warning) process.stderr.write(`orch: warning: ${warning}\n`);
+  if (warning) process.stderr.write(`herchestra: warning: ${warning}\n`);
   if (!changed) { console.log(`nothing to unset: ${agent} ${tier} is not set in ${file}`); return; }
   const now = tierValue(tierEntry(agent, tier));
   console.log(`${sub} ${agent} ${tier} in ${file}; effective: ${now} (${tierSource(agent, tier)})`);

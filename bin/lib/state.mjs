@@ -35,7 +35,7 @@ export function loadState() {
   }
 }
 
-// Parallel `orch spawn` calls are common: serialize read-modify-write with a lock file.
+// Parallel `herchestra spawn` calls are common: serialize read-modify-write with a lock file.
 export function withStateLock(fn, lock = statePath() + '.lock') {
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   const deadline = Date.now() + 15000;
@@ -46,7 +46,7 @@ export function withStateLock(fn, lock = statePath() + '.lock') {
     catch (e) {
       if (e.code !== 'EEXIST') throw e;
       try { if (Date.now() - fs.statSync(lock).mtimeMs > 300000) fs.unlinkSync(lock); } catch { /* gone */ }
-      if (Date.now() > deadline) die(`state is locked by another orch (${lock}); remove it if no orch is running`);
+      if (Date.now() > deadline) die(`state is locked by another herchestra (${lock}); remove it if no herchestra is running`);
       sleep(100);
     }
   }
