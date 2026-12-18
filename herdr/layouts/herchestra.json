@@ -31,29 +31,13 @@
       "set": {
         "4": {
           "sheet": {
-            "background": "chrome",
-            "corners": null,
             "gap": 4,
             "divider": null
           },
           "main": {
-            "background": "chrome",
             "content": {
               "pane": {
-                "gap": 4,
-                "border": {
-                  "width": 1,
-                  "color": "border"
-                },
-                "corners": {
-                  "radii": [
-                    11,
-                    11,
-                    11,
-                    11
-                  ],
-                  "outside": "chrome"
-                }
+                "gap": 4
               }
             }
           },
@@ -73,29 +57,13 @@
         },
         "8": {
           "sheet": {
-            "background": "chrome",
-            "corners": null,
             "gap": 8,
             "divider": null
           },
           "main": {
-            "background": "chrome",
             "content": {
               "pane": {
-                "gap": 8,
-                "border": {
-                  "width": 1,
-                  "color": "border"
-                },
-                "corners": {
-                  "radii": [
-                    11,
-                    11,
-                    11,
-                    11
-                  ],
-                  "outside": "chrome"
-                }
+                "gap": 8
               }
             }
           },
@@ -115,29 +83,13 @@
         },
         "12": {
           "sheet": {
-            "background": "chrome",
-            "corners": null,
             "gap": 12,
             "divider": null
           },
           "main": {
-            "background": "chrome",
             "content": {
               "pane": {
-                "gap": 12,
-                "border": {
-                  "width": 1,
-                  "color": "border"
-                },
-                "corners": {
-                  "radii": [
-                    11,
-                    11,
-                    11,
-                    11
-                  ],
-                  "outside": "chrome"
-                }
+                "gap": 12
               }
             }
           },
@@ -212,7 +164,13 @@
     12,
     16
   ],
-  "background": "chrome",
+  "background": {
+    "gradient": [
+      "#1a2240",
+      "#0b0f1c"
+    ],
+    "angle": 155
+  },
   "terminal_padding": [
     6,
     18
@@ -340,35 +298,23 @@
             {
               "id": "sheet",
               "type": "row",
-              "background": "background",
-              "corners": {
-                "radii": [
-                  11,
-                  11,
-                  11,
-                  11
-                ],
-                "outside": "chrome"
-              },
               "children": [
                 {
                   "id": "main",
                   "type": "block",
-                  "background": "border",
                   "content": {
                     "tab": "active",
                     "pane": {
                       "gap": 1,
                       "background": "background",
                       "border": {
-                        "width": 1,
-                        "color": "background"
+                        "width": 2,
+                        "color": "border"
                       },
                       "focus": {
-                        "width": 1,
-                        "color": "accent"
+                        "width": 2,
+                        "color": "#d9a441"
                       },
-                      "focus_lone": false,
                       "veil": 0.15,
                       "lone": true,
                       "header": {
@@ -376,8 +322,10 @@
                           "mod": "sheet-pane"
                         },
                         "program_background": true,
-                        "height": 32
-                      }
+                        "height": 32,
+                        "reveal": "hover"
+                      },
+                      "radius": 12
                     }
                   }
                 },
