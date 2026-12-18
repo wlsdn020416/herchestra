@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 export const CLI_PATH = fileURLToPath(new URL('../herchestra.mjs', import.meta.url));
 export const CLI_COMMAND = `node "${CLI_PATH}"`;
 
-export const VERSION = '0.9.3';
+export const VERSION = '0.9.4';
 export const AGENTS = ['claude', 'codex', 'opencode'];
 export const TIERS = ['small', 'medium', 'large'];
 
