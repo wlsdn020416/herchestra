@@ -284,7 +284,7 @@ codex "$(git rev-parse --show-toplevel)/.orchestra/handoff.md를 읽고 최상�
 | `tier set <agent> <tier> <model> [--effort <값>] [--repo] [--no-check]` | 단계별 설정을 저장한다. |
 | `tier unset <agent> <tier> [--repo]` | 지정한 범위의 설정을 지운다. |
 
-`install.ps1`에서는 `-SkipPlugin`과 `-FullAccess`를 쓴다. `--full-access`는 기존 설정을 백업한 뒤 Codex의 승인 정책을 `never`, 샌드박스를 `danger-full-access`로 바꾸고 OpenCode의 `permission`을 `allow`로 설정한다. 객체 형태의 `permission`은 유지한다. 이 자동 변경은 OpenCode 1.x 형식만 대상이며, OpenCode 2.x는 `"permissions": [{ "action": "*", "resource": "*", "effect": "allow" }]`로 직접 바꿔야 한다. 승인 없이 파일을 변경할 수 있으므로 신뢰하는 환경에서만 쓴다.
+npm으로 설치할 때는 `npx herchestra@latest install --full-access`처럼 옵션을 뒤에 붙인다(Windows 포함). `--full-access`는 기존 설정을 백업한 뒤 Codex의 승인 정책을 `never`, 샌드박스를 `danger-full-access`로 바꾸고 OpenCode의 `permission`을 `allow`로 설정한다. 객체 형태의 `permission`은 유지한다. 이 자동 변경은 OpenCode 1.x 형식만 대상이며, OpenCode 2.x는 `"permissions": [{ "action": "*", "resource": "*", "effect": "allow" }]`로 직접 바꿔야 한다. 승인 없이 파일을 변경할 수 있으므로 신뢰하는 환경에서만 쓴다.
 
 Herdr 설정 폴더(`HERDR_APP_HOME` 또는 `~/.config/herdr-app`)가 없으면 Herdr를 열고 설치를 다시 실행한다. `theme on`은 기존 아이콘을 유지하고 변경 기록을 `~/.herchestra/theme.json`에 저장한다. `theme off`는 기록과 일치하는 아이콘만 제거한다. 현재 레이아웃이 `herchestra`일 때만 이전 레이아웃으로 돌아간다. 이전 레이아웃을 모르면 `main`을 쓴다.
 
