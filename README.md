@@ -5,7 +5,7 @@
 **Herdr에서 Claude Code, Codex, OpenCode에 작업을 나눠 맡기고 결과를 검토해 병합하세요.**
 
 [![CI](https://github.com/wlsdn020416/herchestra/actions/workflows/ci.yml/badge.svg)](https://github.com/wlsdn020416/herchestra/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/github/v/tag/wlsdn020416/herchestra?label=version&color=7c3aed)](CHANGELOG.md)
+[![npm](https://img.shields.io/npm/v/herchestra?color=7c3aed)](https://www.npmjs.com/package/herchestra)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e)](LICENSE)
 
 [빠른 시작](#빠른-시작) · [CLI](#herchestra-cli) · [운영 매뉴얼](docs/manual.md) · [English](README.en.md)
@@ -17,23 +17,15 @@
 - Herdr 창에서 진행 상황과 작업자 보고를 확인하고 파일별 변경을 검토합니다.
 - 작성에 참여하지 않은 에이전트에게 리뷰를 맡기고 브랜치를 하나씩 병합한 뒤 테스트합니다.
 
-## Git으로 설치
+## 설치
 
 Herdr 데스크톱 앱(`herdr-app`과 `hc`), Git, Node.js 18 이상, 사용할 에이전트 CLI가 필요합니다. Herdr를 먼저 열어 두세요.
 
-**Windows (PowerShell)**
-
-```powershell
-git clone https://github.com/wlsdn020416/herchestra; if ($LASTEXITCODE -eq 0) { .\herchestra\install.ps1 }
-```
-
-**macOS / Linux**
-
 ```sh
-git clone https://github.com/wlsdn020416/herchestra && sh herchestra/install.sh
+npx herchestra@latest install
 ```
 
-이미 복제했다면 저장소 루트에서 `node bin/herchestra.mjs install`을 실행하세요. 설치 프로그램은 CLI, 스킬, OpenCode 상태 플러그인과 테마를 복사합니다. `claude`가 있으면 Claude Code 플러그인도 등록합니다.
+Windows, macOS, Linux에서 같은 명령을 씁니다. 업데이트할 때도 같은 명령을 다시 실행하세요. 설치 프로그램은 CLI, 스킬, OpenCode 상태 플러그인과 테마를 복사합니다. `claude`가 있으면 Claude Code 플러그인도 등록합니다.
 
 ## 빠른 시작
 
