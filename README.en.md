@@ -124,15 +124,21 @@ The orchestrator runs `herchestra doctor`, shows a worker plan (agent, model tie
 
 ![Herchestra layout with the conductor in the sidebar](herdr/preview.png)
 
-`herchestra install`, `install.sh` and `install.ps1` install the layout, palette and mods without switching layouts. They update only herchestra files in the Herdr home (`HERDR_APP_HOME` or `~/.config/herdr-app`). If that folder is missing, open Herdr and rerun the installer.
+The conductor’s pose shows the agent status. Hover for details or click to focus the first agent waiting for input, then the first unseen completion if nobody is waiting.
+
+`herchestra install`, `install.sh` and `install.ps1` install the layout, palette, mods and instrument icons without switching layouts or editing `programs.json`. They update only herchestra files in the Herdr home (`HERDR_APP_HOME` or `~/.config/herdr-app`). If that folder is missing, open Herdr and rerun the installer.
 
 ```sh
-herchestra theme status  # Check installation and the active layout
-herchestra theme on      # Remember the current layout and switch to herchestra
-herchestra theme off     # Restore the remembered layout, or main
+herchestra theme status  # Check installation, active layout and icons
+herchestra theme on      # Switch to herchestra and apply instrument icons
+herchestra theme off     # Remove icon overrides and restore the layout if active
 ```
 
-Herchestra saves the previous layout in `~/.herchestra/theme.json` when Herdr reports it. In Herdr, `ctrl-shift-l` cycles layouts and `ctrl-alt-shift-escape` resets the layout and key bindings to defaults.
+`theme on` adds icons from `herchestra-icons/` to Herdr’s `programs.json` for Claude Code (violin), Codex (trumpet), OpenCode (cello) and shells (snare drum). Existing custom icons take precedence. Herchestra records its additions and the previous layout in `~/.herchestra/theme.json`.
+
+`theme off` removes only those additions that still match. If herchestra is active, it restores the previous layout or falls back to `main` when the previous layout was unreadable. If you switched layouts manually, your choice stays active. If `programs.json` contains invalid JSON, Herchestra leaves it untouched. Fix the file and retry the command.
+
+In Herdr, `ctrl-shift-l` cycles layouts and `ctrl-alt-shift-escape` resets the layout and key bindings to defaults.
 
 ## Upgrading from herdr-orchestra
 

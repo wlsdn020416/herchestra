@@ -36,7 +36,8 @@ copy_skills() {
 backup() { if [ -f "$1" ]; then cp "$1" "$1.bak-$STAMP"; note "backup: $1.bak-$STAMP"; fi; }
 
 copy_theme() {
-  mkdir -p "$1/layouts" "$1/themes" "$1/mods"
+  mkdir -p "$1/layouts" "$1/themes" "$1/mods" "$1/$2"
+  cp "$REPO"/herdr/icons/herchestra/*.svg "$1/$2/"
   for kind in layouts themes; do
     cp "$REPO/herdr/$kind/herchestra.json" "$1/$kind/"
   done
@@ -66,7 +67,7 @@ if [ "$(cd "$DEST" && pwd -P)" != "$(cd "$REPO" && pwd -P)" ]; then
   # Recreate lib/ so modules removed in a newer release do not linger.
   rm -rf "${ORCH_BIN:?}/lib"
   cp -R "$REPO"/bin/. "$ORCH_BIN/"
-  copy_theme "$DEST/herdr"
+  copy_theme "$DEST/herdr" icons/herchestra
   cp -R "$REPO/install.sh" "$REPO/skills" "$DEST/"
   mkdir -p "$DEST/opencode-plugin"
   cp "$REPO/opencode-plugin/orch-status.js" "$DEST/opencode-plugin/"
@@ -82,7 +83,7 @@ command -v node >/dev/null 2>&1 || note 'warning: node is not on PATH; herchestr
 
 app_home=${HERDR_APP_HOME:-$TARGET_HOME/.config/herdr-app}
 if [ -d "$app_home" ]; then
-  copy_theme "$app_home"
+  copy_theme "$app_home" herchestra-icons
   note "Herdr theme installed in $app_home (enable with herchestra theme on)"
 else
   note "Herdr theme skipped: no Herdr home at $app_home"

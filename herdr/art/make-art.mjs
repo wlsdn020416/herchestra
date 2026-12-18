@@ -110,6 +110,80 @@ const idle = [
   "...gg...ggHH....",
 ];
 
+// Session icons. A diagonal violin and upright cello keep distinct silhouettes.
+const violin = [
+  "............ggY.",
+  "...........Ggoo.",
+  "..........gYgG..",
+  "..........hJ....",
+  ".......ooHJ.....",
+  "......oFGHo.....",
+  "......rGHJog....",
+  "...oogYHJgo.....",
+  "..oFFGHJo.......",
+  ".oFYgHJg........",
+  ".rFgWHoGg.......",
+  ".oGJggGro.......",
+  "..JJoGro........",
+  "..gogoo.........",
+  "................",
+  "................",
+];
+const trumpet = [
+  "................",
+  "................",
+  "..............Y.",
+  ".............YG.",
+  "....W.W.W...YGG.",
+  "....g.g.g..YGFg.",
+  "H..GYYYYYYYGGGg.",
+  "WYYGGGGGGGGGGgg.",
+  "H.G.g.g.g.goggG.",
+  "..G.H.H.H.G.ogG.",
+  "..gYGGGGGGg..oG.",
+  "...ggggggg....G.",
+  "................",
+  "................",
+  "................",
+  "................",
+];
+const cello = [
+  ".......GG.......",
+  "......gYYg......",
+  ".......hJ.......",
+  ".......hJ.......",
+  ".....goHJoo.....",
+  "....gFGHJogV....",
+  "....oGgHJgoV....",
+  ".....ogHJgV.....",
+  "....orVHJVoo....",
+  "...oFGVYYVgoV...",
+  "...rGgoJJgooV...",
+  "...oFggJJoooV...",
+  "....oogJJooV....",
+  ".....VVggVV.....",
+  ".......H........",
+  ".......h........",
+];
+const snare = [
+  "................",
+  ".Y............Y.",
+  "..GG........GG..",
+  "....GG....GG....",
+  "......GYYG......",
+  "....HHYGGYHH....",
+  "..HHYWWHHWWYHH..",
+  ".AHWWWWWWWWWWHA.",
+  ".JLHHHHHHHHHHLJ.",
+  ".GrJLLLLLLLLJrG.",
+  ".HVrGrrGGrrGrVH.",
+  ".HrHVoHooHoVHrH.",
+  ".GHoVroVVorVoHG.",
+  "..LLHHHHHHHHLL..",
+  "....JJLLLLJJ....",
+  "................",
+];
+
 // The stage wings face inward. Brass on one side and strings on the other.
 const left = [
   "RVRVVRVg..............",
@@ -176,13 +250,18 @@ function pixels(rows, width) {
 }
 
 function write(mod, name, width, height, content) {
-  const folder = new URL(`../mods/herchestra-${mod}/`, import.meta.url);
+  const folder = new URL(mod === "icons" ? "../icons/herchestra/" : `../mods/herchestra-${mod}/`, import.meta.url);
   mkdirSync(folder, { recursive: true });
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width * 4}" height="${height * 4}" shape-rendering="crispEdges">
 ${content}
 </svg>
 `;
   writeFileSync(new URL(`${name}.svg`, folder), svg);
+}
+
+for (const [name, grid] of Object.entries({ violin, trumpet, cello, snare })) {
+  if (grid.length !== 16) throw new Error(`Expected 16 rows for ${name}`);
+  write("icons", name, 16, 16, pixels(grid, 16));
 }
 
 for (const [name, grid] of Object.entries({ blocked, working, downbeat, done, idle })) {

@@ -21,7 +21,7 @@ usage:
       --full-access      Run Codex and OpenCode without approval prompts.
       --skip-plugin      Skip Claude Code plugin registration.
   herchestra theme on|off|status
-      Switch to the Herdr theme, restore the previous layout or check status.
+      Turn the Herdr layout and instrument icons on or off, or check status.
   herchestra help
   herchestra --version
   herchestra spawn <agent> <name> [options] <task...>
