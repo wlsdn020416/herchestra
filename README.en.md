@@ -316,12 +316,12 @@ herchestra spawn claude sec --role security "Check the diff main...orch/api and 
 ```
 
 - The single source is `roles/<role>.md` in the repository. `node scripts/build-roles.mjs` generates the Claude Code plugin agents (`agents/herchestra-<role>.md`) and the Codex profiles (`roles/codex/herchestra-<role>.config.toml`); a test checks that they match the source.
-- Claude Code: workers start with `--agent herchestra:<role>`. The agent files add no tools or permissions, so `--readonly` permissions stay as they are.
+- Claude Code: workers start with `--agent herchestra:<role>`. The agent files add no tools or permissions. Read-only roles (`reviewer`, `researcher`, `security`) start with `--append-system-prompt-file roles/<role>.md` instead of `--agent`, so their permissions equal plain `--readonly`.
 - Codex: the installers write only `herchestra-*.config.toml` profiles into `~/.codex` (or `CODEX_HOME`), and workers start with `-p herchestra-<role>`. A profile holds only `developer_instructions`, so your own settings and `--tier` still apply. Your `config.toml` is never edited. Without Codex the step is skipped.
-- If the installed copy is missing or differs from the source, Claude gets the role through `--append-system-prompt-file` and Codex gets it prepended to the first message, with a warning. Run `herchestra install` again to fix it.
+- If the installed copy is missing or differs from the source, Claude gets the role through `--append-system-prompt-file` and Codex gets it prepended to the first message, with a warning. The report instructions and the read-only boundary then come before the role text. Claude agents ship in the plugin: update it with `claude plugin update herchestra@herchestra` (or `install.ps1`/`install.sh`) and restart Claude Code. Reinstall Codex profiles with `herchestra install`.
 - `reviewer`, `researcher` and `security` always run with `--readonly`. `--orchestrator` implies `--role orchestrator` (claude, codex) unless `--role` is given. Workers spawned without `--role` behave exactly as before. `--worktree` workers do not default to `--role worker` yet; pass it yourself.
 
-You can also call the roles as subagents inside a Claude Code session. A plugin agent is named `herchestra:<role>`; the @-mention adds `(agent)`. With the Agent tool, use `herchestra:<role>` as `subagent_type`.
+You can also call the roles as subagents inside a Claude Code session. A plugin agent is named `herchestra:<role>`; the @-mention adds `(agent)`. With the Agent tool, use `herchestra:<role>` as `subagent_type`. Read-only roles stay read-only as subagents: their agent file sets `tools` to Read, Grep and Glob, so they run no shell commands, write no files and return their findings as the final message.
 
 ```text
 @"herchestra:orchestrator (agent)" plan splitting bin/lib/ into two modules and start the workers

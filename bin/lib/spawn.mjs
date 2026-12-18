@@ -61,9 +61,11 @@ function orchestratorFooter(name, cwd, branch, orchestrator) {
 // with a line break, and cmd.exe mangles quotes, %, &, | and friends. Resolve the shim to what
 // it runs: a native .exe, or node + a .js entry point. Only if both fail, fall back to the shim
 // with a flattened, sanitized task.
+export const BATCH_TASK_LIMIT = 7000;
+const flattenForBatch = task => task.split(/\r?\n/).map(s => s.trim()).filter(Boolean).join(' / ')
+  .replace(/["%^&|<>]/g, ' ');
 function sanitizeForBatch(task) {
-  return task.split(/\r?\n/).map(s => s.trim()).filter(Boolean).join(' / ')
-    .replace(/["%^&|<>]/g, ' ').slice(0, 7000);
+  return flattenForBatch(task).slice(0, BATCH_TASK_LIMIT);
 }
 
 // Claude asks before shell commands. Always pre-allow the report command; --readonly also
@@ -240,7 +242,6 @@ export function prepareSpawn(a, review) {
   let task = a['task-file'] ? stripBom(fs.readFileSync(a['task-file'], 'utf8')) : rest.join(' ');
   if (!task.trim()) die('give a task: herchestra spawn <agent> <name> <task...> or --task-file <file>');
   const launch = preset ? roleLaunch(agent, preset) : null;
-  if (launch?.prepend) task = `${launch.prepend}\n---\n\n${task}`;
 
   // everything that can fail cheaply happens before anything is created
   let model = a.model || null; // explicit --model wins over --tier
@@ -278,7 +279,8 @@ export function prepareSpawn(a, review) {
   }
 
   return { a, agent, name, task, orchestrator, model, effort, cwd, parentInfo, role, plan, review, readonly, tierWarning,
-    preset, presetArgs: launch?.args || [], presetWarning: launch?.warning || null, reports: reportsDir(cwd) };
+    preset, presetArgs: launch?.args || [], presetWarning: launch?.warning || null, presetPrepend: launch?.prepend || null,
+    reports: reportsDir(cwd) };
 }
 
 // A lost hc run reply is not proof that the terminal never started.
@@ -308,7 +310,7 @@ function checkLaunch(name, wt, cwd) {
 }
 
 export function spawnWorker({ a, agent, name, task, orchestrator, model, effort, cwd, parentInfo, role, plan, review, readonly, tierWarning,
-  preset = null, presetArgs = [], presetWarning = null, reports }) {
+  preset = null, presetArgs = [], presetWarning = null, presetPrepend = null, reports }) {
   // reserve the name under the state lock (parallel spawns)
   const taken = updateState(s => {
     if (s.workers[name]) return true;
@@ -376,13 +378,22 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
 
   try { fs.mkdirSync(reports, { recursive: true }); }
   catch (e) { fail(`could not prepare reports directory: ${e.message}`); }
+  let tail = '';
   if (!a['no-footer']) {
-    task += '\n' + (a.orchestrator ? orchestratorFooter(name, cwd, wt.branch, orchestrator) : footer(name, cwd, orchestrator, review, a.worktree));
+    tail += '\n' + (a.orchestrator ? orchestratorFooter(name, cwd, wt.branch, orchestrator) : footer(name, cwd, orchestrator, review, a.worktree));
   }
-  if (readonly) task += `\n- Read-only task: write only under ${reports}. This overrides any other output location above.`;
+  if (readonly) tail += `\n- Read-only task: write only under ${reports}. This overrides any other output location in this task.`;
   if (readonly === 'enforced' && agent === 'claude') {
-    task += '\n- Search and read with Read, Grep and Glob (git grep is denied; use the Grep tool). Create and update files with the Write/Edit tools only, never the shell (including heredocs and redirection).';
-    task += '\n- Run only these pre-approved shell commands, one at a time without pipes: git log/diff/show/status/ls-files, npm pack --dry-run --ignore-scripts, gh pr list/view/diff/checks/comment, gh pr review <n> --comment and the reporting commands.';
+    tail += '\n- Search and read with Read, Grep and Glob (git grep is denied; use the Grep tool). Create and update files with the Write/Edit tools only, never the shell (including heredocs and redirection).';
+    tail += '\n- Run only these pre-approved shell commands, one at a time without pipes: git log/diff/show/status/ls-files, npm pack --dry-run --ignore-scripts, gh pr list/view/diff/checks/comment, gh pr review <n> --comment and the reporting commands.';
+  }
+  // A role text prepended to the task (Codex without its profile) is long: put the read-only
+  // boundary and the report instructions first so a shortened task still carries them.
+  if (presetPrepend) {
+    const head = tail.replace(/^\s*(---\n)?/, '').trim();
+    task = `${head ? `${head}\n---\n\n` : ''}${presetPrepend}\n---\n\n${task}`;
+  } else {
+    task += tail;
   }
 
   // Codex stops at a "Trust this folder?" dialog for repositories it has not trusted yet.
@@ -391,6 +402,12 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
   if (place.warning) warnings.push(`${place.warning}, view it with ${CLI_COMMAND} read ${name}`);
   if (tierWarning) warnings.push(tierWarning);
   if (presetWarning) warnings.push(presetWarning);
+  if (resolveProgram(agent).batch) {
+    const length = flattenForBatch(task).length;
+    if (length > BATCH_TASK_LIMIT) {
+      warnings.push(`${agent} runs through a batch shim herchestra cannot unwrap: the task is ${length} characters on one line and only the first ${BATCH_TASK_LIMIT} reach the agent. Shorten the task or point it at a file.`);
+    }
+  }
   const trustRoot = wt ? wt.repo : stateRoot(cwd);
   if (agent === 'codex' && !codexTrusted(trustRoot)) {
     warnings.push(`codex has not trusted ${trustRoot}: it will stop at a trust dialog. Ask the user, then answer in its pane (${CLI_COMMAND} read ${name}).`);
