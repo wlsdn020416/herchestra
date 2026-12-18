@@ -15,7 +15,7 @@ jobs:
     needs: checks
     runs-on: ubuntu-latest
     outputs:
-      publish: ${{ secrets.NPM_TOKEN != '' }}
+      publish: ${{ vars.NPM_PUBLISH == 'true' }}
       notes: ${{ steps.notes.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,9 +64,11 @@ jobs:
           node-version: '24'
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
+      # npm trusted publishing (OIDC): no token; npm exchanges the GitHub id-token.
+      - name: Require npm 11.5.1 or later for trusted publishing
+        run: |
+          node -e "const [a,b,c]=process.argv[1].split('.').map(Number); if (a<11||(a===11&&(b<5||(b===5&&c<1)))) { console.error('npm '+process.argv[1]+' is too old for trusted publishing'); process.exit(1) }" "$(npm --version)"
       - name: Publish to npm
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish --provenance --access public
 
   release:

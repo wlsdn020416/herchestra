@@ -87,7 +87,7 @@ Use SemVer. Bump the patch for fixes, the minor for new commands or flags, and t
 2. Set `version` in both `package.json` and `.claude-plugin/plugin.json` and `VERSION` in `bin/lib/constants.mjs` to `X.Y.Z`. Move the Unreleased notes in `CHANGELOG.md` under `## X.Y.Z (YYYY-MM-DD)`.
 3. Commit, run `node scripts/verify.mjs` on the clean commit and inspect `npm pack --dry-run`. Push the branch and open a PR titled `chore: X.Y.Z 릴리스` (pushing workflow files needs a token with the `workflow` scope).
 4. After the orchestrator squash-merges the PR, run `git switch main && git pull`. Tag the merged commit with `git tag vX.Y.Z && git push origin vX.Y.Z`.
-5. Check the Release workflow. It runs CI and checks that the tag points to a commit on `main` and matches a stable npm version. If `NPM_TOKEN` is set, it publishes to npm with provenance before creating the GitHub Release from the changelog. Without a token it creates only the GitHub Release. The npm package name is `herchestra`.
+5. Check the Release workflow. It runs CI and checks that the tag points to a commit on `main` and matches a stable npm version. If the repository variable `NPM_PUBLISH` is `true`, it publishes to npm through npm trusted publishing (GitHub OIDC, no token; the trusted publisher on npmjs.com is `wlsdn020416/herchestra`, workflow `release.yml`) with provenance before creating the GitHub Release from the changelog. Otherwise it creates only the GitHub Release. The npm package name is `herchestra`.
 
 To update Claude Code, run `claude plugin marketplace update herchestra` and `claude plugin update herchestra@herchestra`, then re-run the installer.
 

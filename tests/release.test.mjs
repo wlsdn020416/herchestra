@@ -47,11 +47,12 @@ test('release checks a stable matching tag and emits only its changelog section'
   assert.equal(readFileSync(output, 'utf8'), 'notes=' + JSON.stringify(notes) + '\n');
 });
 
-test('release gates npm credentials and waits for optional publication', () => {
+test('release publishes through npm trusted publishing and waits for optional publication', () => {
   const [prepare, publish, release] = workflow.split(/^  (?:publish|release):\n/m);
   assert.match(prepare, /fetch-depth: 0/);
   assert.match(prepare, /git merge-base --is-ancestor "\$GITHUB_SHA" origin\/main/);
-  assert.match(prepare, /publish: \$\{\{ secrets\.NPM_TOKEN != '' \}\}/);
+  assert.match(prepare, /publish: \$\{\{ vars\.NPM_PUBLISH == 'true' \}\}/);
+  assert.doesNotMatch(workflow, /NPM_TOKEN|NODE_AUTH_TOKEN/);
   assert.match(publish, /if: needs\.prepare\.outputs\.publish == 'true'/);
   assert.match(publish, /id-token: write/);
   assert.match(publish, /npm publish --provenance/);

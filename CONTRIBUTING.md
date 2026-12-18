@@ -173,7 +173,7 @@ gh pr comment <번호> --body-file .orchestra/reports/reply-body.md
 2. `package.json`과 `.claude-plugin/plugin.json`의 `version`, `bin/lib/constants.mjs`의 `VERSION`을 모두 `X.Y.Z`로 맞춥니다. `CHANGELOG.md`의 Unreleased 내용을 `## X.Y.Z (YYYY-MM-DD)` 절로 옮깁니다.
 3. 커밋 후 아래 필수 검사를 실행하고 `npm pack --dry-run`으로 배포 파일을 확인합니다. `chore: X.Y.Z 릴리스` 제목으로 PR을 열고, 위 병합 조건대로 스쿼시 머지합니다.
 4. `git switch main && git pull`로 병합된 커밋을 받은 뒤 `git tag vX.Y.Z && git push origin vX.Y.Z`로 태그만 push합니다.
-5. Release 워크플로 결과를 확인합니다. CI 통과 후 태그가 `main`에 포함된 커밋을 가리키고 `package.json`의 정식 버전과 일치하는지 확인합니다. `NPM_TOKEN`이 있으면 출처 증명과 함께 npm에 먼저 배포한 뒤 변경 기록으로 GitHub Release를 만듭니다. 토큰이 없으면 GitHub Release만 만듭니다.
+5. Release 워크플로 결과를 확인합니다. CI 통과 후 태그가 `main`에 포함된 커밋을 가리키고 `package.json`의 정식 버전과 일치하는지 확인합니다. 저장소 변수 `NPM_PUBLISH`가 `true`이면 npm 신뢰할 수 있는 배포자(GitHub OIDC, 토큰 없음. npmjs.com의 trusted publisher는 `wlsdn020416/herchestra`, 워크플로 `release.yml`)로 출처 증명과 함께 npm에 먼저 배포한 뒤 변경 기록으로 GitHub Release를 만듭니다. 그렇지 않으면 GitHub Release만 만듭니다.
 
 npm 패키지 이름은 `herchestra`입니다.
 
