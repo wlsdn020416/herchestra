@@ -81,12 +81,13 @@ if (name === 'hc' || name === 'herdr-app') {
     }
     const replies = JSON.parse(process.env.ORCH_TEST_REPLIES);
     const scripted = replies[args.join(' ')] ?? replies[args[0]];
-    if (args[0] === 'read' && Array.isArray(scripted)) {
+    if (Array.isArray(scripted)) {
       const calls = fs.readFileSync(path.join(process.env.ORCH_TEST_LOG_DIR, 'calls'), 'utf8');
-      const index = calls.trim().split('\n').filter(line => JSON.parse(line)[0] === 'read').length - 1;
-      const screen = scripted[index] ?? scripted.at(-1);
-      if (screen === undefined) process.exit(1);
-      fs.writeSync(1, screen);
+      const key = args.join(' ');
+      const index = calls.trim().split('\n').filter(line => JSON.parse(line).join(' ') === key).length - 1;
+      const reply = scripted[index] ?? scripted.at(-1);
+      if (reply === undefined) process.exit(1);
+      fs.writeSync(1, typeof reply === 'string' ? reply : JSON.stringify(reply));
       process.exit(0);
     }
     if (scripted !== undefined) {
@@ -1127,27 +1128,72 @@ test('status and cleanup respect ownership, legacy records and --any', (t) => {
   assert.deepEqual(fx.calls().filter(([cmd]) => cmd === 'kill').map(args => args[1]), ['t1', 't3', 't2']);
 });
 
-for (const [scenario, status, screen, enter] of [
-  ['blocked', { state: 'blocked' }, 'Please review the latest commit', false],
-  ['visible', 'idle', '> Please review\nthe latest commi', true],
-  ['absent', 'working', 'Please review the latest', false],
+for (const [scenario, status, screen, delivery] of [
+  ['blocked', { state: 'blocked' }, 'Please review the latest commit', 'queued'],
+  ['visible', 'idle', '> Please review\nthe latest commi', 'delivered'],
+  ['absent', 'idle', 'Please review the latest', 'failed'],
 ]) {
   test(`Codex send with started:false and message ${scenario}`, (t) => {
     const fx = scriptedFixture(t, { w: { agent: 'codex', terminal: 't2' } },
       { send: { started: false }, 'get t2 --json': { status }, read: screen });
+    fx.env.ORCH_TEST_SEND_TIMEOUT_MS = '20';
+    fx.env.ORCH_TEST_SEND_POLL_MS = '1';
     const message = 'Please   review the latest commit and run tests';
     const result = JSON.parse(succeed(run([cli, 'send', 'w', message], fx)));
     const expected = [['send', '--json', 't2', message], ['get', 't2', '--json']];
     if (scenario !== 'blocked') expected.push(['read', 't2', '--lines', '12']);
-    if (enter) expected.push(['keys', 't2', 'enter']);
+    if (delivery === 'delivered') expected.push(['keys', 't2', 'enter']);
     assert.deepEqual(fx.calls(), expected);
-    assert.equal(result.enter_sent, enter);
+    assert.equal(result.enter_sent, delivery === 'delivered');
+    assert.equal(result.delivered, delivery);
     assert.ok(result.reason);
-    if (!enter) {
-      assert.equal(result.delivered, 'uncertain');
+    if (delivery !== 'delivered') {
       assert.equal(result.hint, `node "${cli}" read w`);
       if (scenario === 'blocked') assert.equal(result.reason, 'worker is blocked');
     }
+  });
+}
+
+test('Codex send waits for a busy worker and submits after it settles', (t) => {
+  const fx = scriptedFixture(t, { w: { agent: 'codex', terminal: 't2' } }, {
+    send: { started: false },
+    'get t2 --json': [{ status: 'working' }, { status: { state: 'working' } }, { status: 'idle' }],
+    read: '> Please review the latest commit',
+  });
+  fx.env.ORCH_TEST_SEND_TIMEOUT_MS = '1000';
+  fx.env.ORCH_TEST_SEND_POLL_MS = '1';
+  const result = JSON.parse(succeed(run([cli, 'send', 'w', 'Please review the latest commit'], fx)));
+  assert.equal(result.delivered, 'delivered');
+  assert.equal(result.enter_sent, true);
+  assert.match(result.reason, /after worker settled/);
+  assert.deepEqual(fx.calls(), [
+    ['send', '--json', 't2', 'Please review the latest commit'],
+    ['get', 't2', '--json'], ['get', 't2', '--json'], ['get', 't2', '--json'],
+    ['read', 't2', '--lines', '12'], ['keys', 't2', 'enter'],
+  ]);
+});
+
+test('Codex send returns queued after a bounded wait for a busy worker', (t) => {
+  const fx = scriptedFixture(t, { w: { agent: 'codex', terminal: 't2' } },
+    { send: { started: false }, 'get t2 --json': { status: 'working' } });
+  fx.env.ORCH_TEST_SEND_TIMEOUT_MS = '20';
+  fx.env.ORCH_TEST_SEND_POLL_MS = '1';
+  const message = 'Please review the latest commit';
+  const result = JSON.parse(succeed(run([cli, 'send', 'w', message], fx)));
+  assert.equal(result.delivered, 'queued');
+  assert.equal(result.enter_sent, false);
+  assert.match(result.reason, /still working/);
+  assert.equal(result.hint, `node "${cli}" read w`);
+  assert.ok(fx.calls().length >= 2);
+  assert.ok(fx.calls().every(([cmd]) => cmd === 'send' || cmd === 'get'));
+});
+
+for (const agent of ['claude', 'opencode']) {
+  test(`${agent} send keeps direct delivery without Codex fallback`, (t) => {
+    const fx = scriptedFixture(t, { w: { agent, terminal: 't2' } }, { send: { started: true } });
+    const result = JSON.parse(succeed(run([cli, 'send', 'w', 'hello'], fx)));
+    assert.equal(result.delivered, 'delivered');
+    assert.deepEqual(fx.calls(), [['send', '--json', 't2', 'hello']]);
   });
 }
 

@@ -157,27 +157,52 @@ export function cmdSend(argv) {
   const text = rest.join(' ');
   const res = runJson('hc', ['send', '--json', w.terminal, text], { allowFail: true });
   if (!res) die(`hc send to ${w.terminal} failed`);
+  res.delivered = 'delivered';
   if (w.agent === 'codex' && res.started === false) {
-    sleep(1500);
-    const terminal = runJson('hc', ['get', w.terminal, '--json'], { allowFail: true });
     res.enter_sent = false;
-    if (!terminal) res.reason = 'cannot check worker status';
-    else if ((terminal.status?.state ?? terminal.status) === 'blocked') res.reason = 'worker is blocked';
-    else {
-      const screen = run('hc', ['read', w.terminal, '--lines', '12'], { allowFail: true });
-      const normalize = s => s.trim().replace(/\s+/g, ' ');
-      const prefix = normalize(text).slice(0, 30);
-      if (!screen.ok) res.reason = 'cannot read worker screen';
-      else if (!prefix || !normalize(screen.out).includes(prefix)) res.reason = 'message not visible';
-      else {
-        res.enter_sent = run('hc', ['keys', w.terminal, 'enter'], { allowFail: true }).ok;
-        res.reason = res.enter_sent ? 'message visible on screen' : 'failed to send Enter';
+    const timeout = Number(process.env.ORCH_TEST_SEND_TIMEOUT_MS) || 30000;
+    const poll = Number(process.env.ORCH_TEST_SEND_POLL_MS) || 500;
+    const deadline = Date.now() + timeout;
+    const normalize = s => s.trim().replace(/\s+/g, ' ');
+    const prefix = normalize(text).slice(0, 30);
+    for (;;) {
+      const terminal = runJson('hc', ['get', w.terminal, '--json'], { allowFail: true });
+      if (!terminal) {
+        res.delivered = 'failed';
+        res.reason = 'cannot check worker status';
+        break;
       }
+      const status = terminal.status?.state ?? terminal.status;
+      if (status === 'working') {
+        const remaining = deadline - Date.now();
+        if (remaining > 0) {
+          sleep(Math.min(poll, remaining));
+          continue;
+        }
+        res.delivered = 'queued';
+        res.reason = `worker still working after ${timeout}ms; message remains in input`;
+        break;
+      }
+      if (status === 'blocked') {
+        res.delivered = 'queued';
+        res.reason = 'worker is blocked';
+        break;
+      }
+      const screen = run('hc', ['read', w.terminal, '--lines', '12'], { allowFail: true });
+      if (!screen.ok) {
+        res.delivered = 'failed';
+        res.reason = 'cannot read worker screen';
+      } else if (!prefix || !normalize(screen.out).includes(prefix)) {
+        res.delivered = 'failed';
+        res.reason = 'message not visible';
+      } else {
+        res.enter_sent = run('hc', ['keys', w.terminal, 'enter'], { allowFail: true }).ok;
+        res.delivered = res.enter_sent ? 'delivered' : 'failed';
+        res.reason = res.enter_sent ? 'message visible on screen; Enter sent after worker settled' : 'failed to send Enter';
+      }
+      break;
     }
-    if (!res.enter_sent) {
-      res.delivered = 'uncertain';
-      res.hint = `${CLI_COMMAND} read ${name}`;
-    }
+    if (res.delivered !== 'delivered') res.hint = `${CLI_COMMAND} read ${name}`;
   }
   console.log(JSON.stringify(res));
 }
