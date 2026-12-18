@@ -1,13 +1,13 @@
-// orch doctor: environment checks.
+// herchestra doctor: environment checks.
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { AGENTS, OPENCODE_HINT } from './constants.mjs';
+import { CLI_COMMAND, AGENTS, OPENCODE_HINT } from './constants.mjs';
 import { statePath } from './state.mjs';
 import { findOnPath, readText, run } from './util.mjs';
-import { opencodeTiersUnset, readJsonSafe, repoConfigPath, userConfigPath } from './config.mjs';
+import { opencodeTiersUnset, readJsonSafe, repoConfigPath, userConfigReadPath } from './config.mjs';
 
 export function cmdDoctor() {
   const check = (label, ok, detail) => console.log(`${ok ? 'ok  ' : 'warn'}  ${label}${detail ? ': ' + detail : ''}`);
@@ -31,9 +31,9 @@ export function cmdDoctor() {
   check('opencode permission', true, perm);
   const ocPlugin = ['plugin', 'plugins'].map(d => path.join(os.homedir(), '.config', 'opencode', d, 'orch-status.js')).find(p => fs.existsSync(p));
   check('opencode status plugin', !!ocPlugin, ocPlugin || 'not installed: hc cannot tell when OpenCode finishes (run the install script)');
-  const cfgErr = [userConfigPath(), repoConfigPath()].map(p => readJsonSafe(p).error).find(Boolean);
+  const cfgErr = [userConfigReadPath(), repoConfigPath()].map(p => readJsonSafe(p).error).find(Boolean);
   if (cfgErr) check('tier config', false, cfgErr);
   else if (opencodeTiersUnset()) console.log(`hint  ${OPENCODE_HINT}`);
-  check('model tiers', true, `orch tier (${fs.existsSync(userConfigPath()) ? userConfigPath() : 'defaults'})`);
+  check('model tiers', true, `${CLI_COMMAND} tier (${fs.existsSync(userConfigReadPath()) ? userConfigReadPath() : 'defaults'})`);
   console.log(`state: ${statePath()}`);
 }

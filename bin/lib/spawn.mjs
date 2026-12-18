@@ -1,20 +1,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 
-import { AGENTS, NAME_RE, OPENCODE_HINT } from './constants.mjs';
+import { CLI_COMMAND, AGENTS, NAME_RE, OPENCODE_HINT } from './constants.mjs';
 import { die, me, parseArgs, readText, resolveProgram, run, runJson, sleep } from './util.mjs';
 import { reportsDir, stateRoot, stripBom, updateState } from './state.mjs';
 import { readJsonFile, resolveTier } from './config.mjs';
 import { chooseTab } from './herdr.mjs';
 
 // ---------- commands ----------
-
-// argv[1] may be an npm bin symlink or wrapper instead of the installed entry point.
-const orchPath = fileURLToPath(new URL('../orch.mjs', import.meta.url));
-function orchCommand() { return `node "${orchPath}"`; }
 
 function reportLines(name, cwd, orchestrator, review, worktree) {
   // Different streams may launch workers with the same name.
@@ -24,7 +19,7 @@ function reportLines(name, cwd, orchestrator, review, worktree) {
     // statePath() uses the spawning process's checkout, even with --cwd.
     ...(worktree ? [`- Orchestrator checkout: "${stateRoot()}". Read .orchestra/ files referenced by the task there.`] : []),
     '- When done, run once from your working folder:',
-    `  ${orchCommand()} report ${name} DONE "<one-line summary>" --to ${orchestrator}`,
+    `  ${CLI_COMMAND} report ${name} DONE "<one-line summary>" --to ${orchestrator}`,
     '- Use STUCK with a reason if blocked. Keep single quotes out of the message.',
     review ? '- Report only the finding count in DONE. Keep the findings in your JSON file.'
       : `- For long results, write a file at "${body}" (create the reports folder if needed) and append --body-file "${body}" to the command.`,
@@ -51,12 +46,12 @@ function orchestratorFooter(name, cwd, branch, orchestrator) {
     '---',
     `[orchestra] You are sub-orchestrator ${name}, started by terminal ${orchestrator}. You own the work stream above.`,
     `- Work only inside ${cwd} (your worktree, branch ${branch}) except for the report files below.`,
-    `- Use the orchestrate skill and the orch CLI from that folder: ${orchCommand()} doctor, spawn, wait, diff, merge, cleanup.`,
+    `- Use the orchestrate skill and the herchestra CLI from that folder: ${CLI_COMMAND} doctor, spawn, wait, diff, merge, cleanup.`,
     '- Follow its default flow: split your stream by file ownership into 2-4 workers (--worktree, --tier by size),',
-    '  use orch review with two agents that did not build the code, then merge each worker into your branch with orch merge --check.',
+    `  use ${CLI_COMMAND} review with two agents that did not build the code, then merge each worker into your branch with ${CLI_COMMAND} merge --check.`,
     '- Do not merge into main, do not run git push, do not spawn --orchestrator workers (one level only).',
-    `- You cannot ask the user. For a decision you cannot make, run ${orchCommand()} report ${name} QUESTION "<question>" --to ${orchestrator} and wait for the answer.`,
-    `- When the stream is done, commit everything on ${branch} and run orch cleanup --all. Report workers, merges, checks and open issues.`,
+    `- You cannot ask the user. For a decision you cannot make, run ${CLI_COMMAND} report ${name} QUESTION "<question>" --to ${orchestrator} and wait for the answer.`,
+    `- When the stream is done, commit everything on ${branch} and run ${CLI_COMMAND} cleanup --all. Report workers, merges, checks and open issues.`,
     ...reportLines(name, cwd, orchestrator, false, true),
   ].join('\n');
 }
@@ -94,7 +89,7 @@ function claudeReportRule(dir) {
   return `Edit(/${absolute}/**)`;
 }
 
-// A sub-orchestrator runs orch, git, tests and merges unattended: it gets the tools a
+// A sub-orchestrator runs herchestra, git, tests and merges unattended: it gets the tools a
 // full-access Codex or OpenCode worker has.
 const CLAUDE_ORCHESTRATOR = ['Bash', 'PowerShell', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Skill'];
 
@@ -103,7 +98,7 @@ function agentArgv(agent, model, effort, extra, task, readOnlyReports, role = 'w
   if (batch) task = sanitizeForBatch(task);
   switch (agent) {
     case 'claude': {
-      const allowed = role === 'orchestrator' ? CLAUDE_ORCHESTRATOR : shellRules(['hc send', `${orchCommand()} report`]);
+      const allowed = role === 'orchestrator' ? CLAUDE_ORCHESTRATOR : shellRules(['hc send', `${CLI_COMMAND} report`]);
       if (readOnlyReports) allowed.push(...CLAUDE_READONLY, claudeReportRule(readOnlyReports));
       return [...prefix, ...(model ? ['--model', model] : []),
         ...(readOnlyReports ? ['--tools', 'Read,Grep,Glob,Edit,Write,Bash,PowerShell'] : []),
@@ -139,9 +134,9 @@ function blockPush(repo, wtPath) {
     fs.writeFileSync(p, body);
     try { fs.chmodSync(p, 0o755); } catch { /* windows */ }
   };
-  write('pre-push', '#!/bin/sh\necho "orch: git push is blocked in worker worktrees (spawn with --allow-push to permit)" >&2\nexit 1\n');
+  write('pre-push', '#!/bin/sh\necho "herchestra: git push is blocked in worker worktrees (spawn with --allow-push to permit)" >&2\nexit 1\n');
   for (const n of CHAINED_HOOKS) {
-    write(n, `#!/bin/sh\n# orch: run the project's own ${n} hook\nh='${(original + '/' + n).replace(/'/g, "'\\''")}'\nif [ -x "$h" ]; then exec "$h" "$@"; fi\nexit 0\n`);
+    write(n, `#!/bin/sh\n# herchestra: run the project's own ${n} hook\nh='${(original + '/' + n).replace(/'/g, "'\\''")}'\nif [ -x "$h" ]; then exec "$h" "$@"; fi\nexit 0\n`);
   }
   run('git', ['-C', repo, 'config', 'extensions.worktreeConfig', 'true'], { allowFail: true });
   run('git', ['-C', wtPath, 'config', '--worktree', 'core.hooksPath', hooks.replace(/\\/g, '/')], { allowFail: true });
@@ -207,7 +202,7 @@ export function cmdSpawn(argv) {
 
 export function prepareSpawn(a, review) {
   const [agent, name, ...rest] = a._;
-  if (!agent || !name) die('usage: orch spawn <agent> <name> [options] <task...>');
+  if (!agent || !name) die('usage: herchestra spawn <agent> <name> [options] <task...>');
   if (!AGENTS.includes(agent)) die(`unknown agent ${agent} (use ${AGENTS.join(', ')})`);
   // Codex workspace-write with -C reports blocks hc's Windows named pipe.
   // Keep reporting available until the sandbox can reliably reach hc.
@@ -222,7 +217,7 @@ export function prepareSpawn(a, review) {
   const orchestrator = me();
 
   const task = a['task-file'] ? stripBom(fs.readFileSync(a['task-file'], 'utf8')) : rest.join(' ');
-  if (!task.trim()) die('give a task: orch spawn <agent> <name> <task...> or --task-file <file>');
+  if (!task.trim()) die('give a task: herchestra spawn <agent> <name> <task...> or --task-file <file>');
 
   // everything that can fail cheaply happens before anything is created
   let model = a.model || null; // explicit --model wins over --tier
@@ -295,7 +290,7 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
     s.workers[name] = { agent, owner: orchestrator, reserved: true, worktree: plan, readonly, started: new Date().toISOString() };
     return false;
   });
-  if (taken) throw new Error(`worker ${name} already exists; pick another name or run orch cleanup ${name}`);
+  if (taken) throw new Error(`worker ${name} already exists; pick another name or run ${CLI_COMMAND} cleanup ${name}`);
 
   let wt = null;
   let createdTab = null;
@@ -368,11 +363,11 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
   // Codex stops at a "Trust this folder?" dialog for repositories it has not trusted yet.
   // Do not answer it for the user: warn so the orchestrator can ask.
   const warnings = [];
-  if (place.warning) warnings.push(`${place.warning}, view it with orch read ${name}`);
+  if (place.warning) warnings.push(`${place.warning}, view it with ${CLI_COMMAND} read ${name}`);
   if (tierWarning) warnings.push(tierWarning);
   const trustRoot = wt ? wt.repo : stateRoot(cwd);
   if (agent === 'codex' && !codexTrusted(trustRoot)) {
-    warnings.push(`codex has not trusted ${trustRoot}: it will stop at a trust dialog. Ask the user, then answer in its pane (orch read ${name}).`);
+    warnings.push(`codex has not trusted ${trustRoot}: it will stop at a trust dialog. Ask the user, then answer in its pane (${CLI_COMMAND} read ${name}).`);
   }
   if (wt && !a['allow-push'] && !wt.pushBlocked) {
     warnings.push('could not install the push guard (needs git 2.20+ with extensions.worktreeConfig): pushes are NOT blocked in this worktree');

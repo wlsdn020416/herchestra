@@ -1,5 +1,5 @@
 {
-  "name": "herdr-orchestra",
+  "name": "herchestra",
   "version": "0.8.0",
   "description": "Drive the Herdr desktop app (herdr-app + hc) and orchestrate Claude Code, Codex and OpenCode workers.",
   "author": { "name": "wlsdn020416" },

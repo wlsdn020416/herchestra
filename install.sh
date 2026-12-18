@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Install the herdr-orchestra skills for Claude Code, Codex and OpenCode (macOS / Linux).
+# Install the herchestra skills for Claude Code, Codex and OpenCode (macOS / Linux).
 #   ./install.sh                 skills only
 #   ./install.sh --full-access   skills + Codex/OpenCode run without approval prompts
 #   ./install.sh --skip-plugin   do not register the Claude Code plugin
@@ -45,30 +45,56 @@ mkdir -p "$TARGET_HOME/.config/opencode/plugin"
 cp "$REPO/opencode-plugin/orch-status.js" "$TARGET_HOME/.config/opencode/plugin/"
 note "orch-status.js -> $TARGET_HOME/.config/opencode/plugin"
 
-# 1b. orch helper (no PATH change: skills call it by full path)
-step 'orch helper'
-ORCH_BIN="$TARGET_HOME/.herdr-orchestra/bin"
+# 1b. Keep the installer inputs alongside the CLI for subsequent herchestra install runs.
+step 'herchestra CLI'
+DEST="$TARGET_HOME/.herchestra"
+LEGACY="$TARGET_HOME/.herdr-orchestra"
+ORCH_BIN="$DEST/bin"
 mkdir -p "$ORCH_BIN"
-# Recreate lib/ so modules removed in a newer release do not linger.
-rm -rf "${ORCH_BIN:?}/lib"
-cp -R "$REPO"/bin/. "$ORCH_BIN/"
-chmod +x "$ORCH_BIN/orch" "$ORCH_BIN/orch.mjs"
-note "$ORCH_BIN (run: node \"$ORCH_BIN/orch.mjs\" help, or add $ORCH_BIN to PATH)"
-command -v node >/dev/null 2>&1 || note 'warning: node is not on PATH; orch needs Node 18+'
+if [ "$(cd "$DEST" && pwd -P)" != "$(cd "$REPO" && pwd -P)" ]; then
+  # Recreate lib/ so modules removed in a newer release do not linger.
+  rm -rf "${ORCH_BIN:?}/lib"
+  cp -R "$REPO"/bin/. "$ORCH_BIN/"
+  cp -R "$REPO/install.sh" "$REPO/skills" "$DEST/"
+  mkdir -p "$DEST/opencode-plugin"
+  cp "$REPO/opencode-plugin/orch-status.js" "$DEST/opencode-plugin/"
+fi
+chmod +x "$ORCH_BIN/herchestra" "$ORCH_BIN/herchestra.mjs" "$ORCH_BIN/orch" "$ORCH_BIN/orch.mjs"
+if [ -f "$LEGACY/config.json" ] && [ ! -e "$DEST/config.json" ]; then
+  cp "$LEGACY/config.json" "$DEST/config.json"
+  note "Copied $LEGACY/config.json to $DEST/config.json"
+fi
+if [ -d "$LEGACY" ]; then note "$LEGACY can be removed after you verify the new installation."; fi
+note "$ORCH_BIN (run: node \"$ORCH_BIN/herchestra.mjs\" help, or add $ORCH_BIN to PATH)"
+command -v node >/dev/null 2>&1 || note 'warning: node is not on PATH; herchestra needs Node 18+'
 
-# 2. Claude Code plugin. A Git checkout can be updated locally, an npm cache can disappear.
-MARKETPLACE=wlsdn020416/herdr-orchestra
-if [ -e "$REPO/.git" ]; then MARKETPLACE=$REPO; fi
+# 2. Claude Code plugin
+MARKETPLACE=wlsdn020416/herchestra
 if [ "$SKIP_PLUGIN" = 1 ] || [ "$TARGET_HOME" != "$HOME" ]; then
   step 'Claude Code plugin: skipped'
 elif command -v claude >/dev/null 2>&1; then
   step 'Claude Code plugin'
-  claude plugin marketplace add "$MARKETPLACE" || note 'already registered? run: claude plugin marketplace update herdr-orchestra'
-  claude plugin install herdr-orchestra@herdr-orchestra || note 'already installed? run: claude plugin update herdr-orchestra@herdr-orchestra'
+  claude plugin marketplace add "$MARKETPLACE" || note 'already registered? run: claude plugin marketplace update herchestra'
+  if ! claude plugin install herchestra@herchestra; then
+    note 'already installed? run: claude plugin update herchestra@herchestra'
+  elif ! plugins=$(claude plugin list --json); then
+    note 'Could not check for the legacy Claude Code plugin.'
+  elif printf '%s\n' "$plugins" | grep -Eq '"id"[[:space:]]*:[[:space:]]*"herdr-orchestra@herdr-orchestra"'; then
+    if claude plugin uninstall herdr-orchestra@herdr-orchestra; then
+      note 'Uninstalled herdr-orchestra@herdr-orchestra'
+      if claude plugin marketplace remove herdr-orchestra; then
+        note 'Removed the herdr-orchestra marketplace'
+      else
+        note 'Could not remove the herdr-orchestra marketplace.'
+      fi
+    else
+      note 'Could not uninstall herdr-orchestra@herdr-orchestra. Kept its marketplace.'
+    fi
+  fi
 else
   step 'Claude Code not found: install it, then run'
   note "claude plugin marketplace add \"$MARKETPLACE\""
-  note 'claude plugin install herdr-orchestra@herdr-orchestra'
+  note 'claude plugin install herchestra@herchestra'
 fi
 
 # 3. Optional: no approval prompts for Codex and OpenCode

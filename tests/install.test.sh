@@ -17,11 +17,16 @@ check_install() {
   home=$scratch/$1-$2
   mkdir "$home"
   # Simulate an older install with a stale module in bin/lib.
-  mkdir -p "$home/.herdr-orchestra/bin/lib"
-  echo 'stale' > "$home/.herdr-orchestra/bin/lib/stale-from-previous-install.mjs"
+  mkdir -p "$home/.herchestra/bin/lib"
+  echo 'stale' > "$home/.herchestra/bin/lib/stale-from-previous-install.mjs"
   codex=$home/.codex/config.toml
   opencode=$home/.config/opencode/opencode.jsonc
   if [ "$1" = existing ]; then
+    mkdir -p "$home/.herdr-orchestra"
+    echo '{"legacy":true}' > "$home/.herdr-orchestra/config.json"
+    if [ "$2" = full-access ]; then
+      echo '{"keep":true}' > "$home/.herchestra/config.json"
+    fi
     mkdir -p "$(dirname "$codex")" "$(dirname "$opencode")"
     cat > "$codex" <<'EOF'
 # Keep this comment
@@ -50,13 +55,23 @@ EOF
 
   diff -r "$repo/skills" "$home/.codex/skills"
   diff -r "$repo/skills" "$home/.config/opencode/skills"
-  diff -r "$repo/bin" "$home/.herdr-orchestra/bin"
-  test ! -e "$home/.herdr-orchestra/bin/lib/stale-from-previous-install.mjs"
+  diff -r "$repo/bin" "$home/.herchestra/bin"
+  test ! -e "$home/.herchestra/bin/lib/stale-from-previous-install.mjs"
+  if [ "$1" = existing ]; then
+    grep -Fx '{"legacy":true}' "$home/.herdr-orchestra/config.json"
+    if [ "$2" = full-access ]; then
+      grep -Fx '{"keep":true}' "$home/.herchestra/config.json"
+    else
+      cmp "$home/.herdr-orchestra/config.json" "$home/.herchestra/config.json"
+    fi
+  else
+    test ! -e "$home/.herchestra/config.json"
+  fi
   if [ -d "$repo/bin/lib" ]; then
-    test -d "$home/.herdr-orchestra/bin/lib"
+    test -d "$home/.herchestra/bin/lib"
     for module in "$repo"/bin/lib/*.mjs; do
       [ -e "$module" ] || continue
-      test -f "$home/.herdr-orchestra/bin/lib/$(basename "$module")"
+      test -f "$home/.herchestra/bin/lib/$(basename "$module")"
     done
   fi
 
@@ -105,29 +120,39 @@ check_marketplace() (
   cp -R "$repo/install.sh" "$repo/bin" "$repo/skills" "$repo/opencode-plugin" "$source_dir/"
   # Keep the real claude out of PATH, even on a developer machine.
   for tool in sh dirname basename date mkdir cp rm rmdir chmod grep cat diff; do
-    ln -s "$(command -v "$tool")" "$scratch/tools/$tool"
+    # Git for Windows copies executables on ln -s, separating them from their DLLs.
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v "$tool")" > "$scratch/tools/$tool"
+    chmod +x "$scratch/tools/$tool"
   done
   export HOME="$scratch/plugin-home" PATH="$scratch/tools"
   export TARGET_HOME="$HOME"
   sh "$source_dir/install.sh" > "$scratch/manual"
-  grep -F 'claude plugin marketplace add "wlsdn020416/herdr-orchestra"' "$scratch/manual"
+  grep -F 'claude plugin marketplace add "wlsdn020416/herchestra"' "$scratch/manual"
   cat > "$scratch/tools/claude" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$@" >> "$HOME/calls"
+if [ "$2" = list ]; then
+  printf '[{"id": "%s"}]\n' "$PLUGIN_ID"
+fi
 EOF
   chmod +x "$scratch/tools/claude"
   sh "$source_dir/install.sh" --skip-plugin
   TARGET_HOME="$scratch/other" sh "$source_dir/install.sh"
   test ! -e "$HOME/calls"
   for source in npm clone worktree; do
+    export PLUGIN_ID=other@herdr-orchestra
     case "$source" in
-      npm) expected=wlsdn020416/herdr-orchestra ;;
-      clone) mkdir "$source_dir/.git"; expected=$source_dir ;;
-      worktree) rmdir "$source_dir/.git"; : > "$source_dir/.git"; expected=$source_dir ;;
+      clone) mkdir "$source_dir/.git"; PLUGIN_ID=herdr-orchestra@herdr-orchestra ;;
+      worktree) rmdir "$source_dir/.git"; : > "$source_dir/.git" ;;
     esac
     : > "$HOME/calls"
-    sh "$source_dir/install.sh"
-    printf '%s\n' plugin marketplace add "$expected" plugin install herdr-orchestra@herdr-orchestra > "$scratch/expected"
+    sh "$source_dir/install.sh" > "$scratch/output"
+    printf '%s\n' plugin marketplace add wlsdn020416/herchestra plugin install herchestra@herchestra plugin list --json > "$scratch/expected"
+    if [ "$source" = clone ]; then
+      printf '%s\n' plugin uninstall herdr-orchestra@herdr-orchestra plugin marketplace remove herdr-orchestra >> "$scratch/expected"
+      grep -F 'Uninstalled herdr-orchestra@herdr-orchestra' "$scratch/output"
+      grep -F 'Removed the herdr-orchestra marketplace' "$scratch/output"
+    fi
     diff "$scratch/expected" "$HOME/calls"
   done
 )

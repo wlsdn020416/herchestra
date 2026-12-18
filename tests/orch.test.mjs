@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-const cli = fileURLToPath(new URL('../bin/orch.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/herchestra.mjs', import.meta.url));
 const testsDir = path.dirname(fileURLToPath(import.meta.url));
 
 function run(args, { cwd, env = process.env } = {}) {
@@ -24,8 +24,10 @@ test('CLI passes node --check', () => {
 test('help shows usage and spawn options', () => {
   const result = run([cli, 'help']);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^orch \d+\.\d+\.\d+:/);
-  assert.match(result.stdout, /usage:\s+orch spawn <agent> <name>/);
+  assert.match(result.stdout, /^herchestra \d+\.\d+\.\d+/);
+  assert.match(result.stdout, /usage:\s+herchestra install \[--full-access\] \[--skip-plugin\]/);
+  assert.match(result.stdout, /herchestra spawn <agent> <name>/);
+  assert.match(result.stdout, /orch .*alias/);
   assert.match(result.stdout, /--hidden\s+no pane/);
 });
 

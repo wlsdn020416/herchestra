@@ -8,7 +8,12 @@ import { DEFAULT_CONFIG, TIERS } from './constants.mjs';
 import { stateRoot, statePath, stripBom } from './state.mjs';
 import { die } from './util.mjs';
 
-export function userConfigPath() { return path.join(os.homedir(), '.herdr-orchestra', 'config.json'); }
+export function userConfigPath() { return path.join(os.homedir(), '.herchestra', 'config.json'); }
+export function userConfigReadPath() {
+  const current = userConfigPath();
+  const legacy = path.join(os.homedir(), '.herdr-orchestra', 'config.json');
+  return !fs.existsSync(current) && fs.existsSync(legacy) ? legacy : current;
+}
 export function repoConfigPath() { return path.join(stateRoot(), 'orch.config.json'); }
 
 export function readJsonSafe(p) {
@@ -23,7 +28,7 @@ export function readJsonFile(p) {
 
 export function loadConfig() {
   const cfg = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
-  for (const p of [userConfigPath(), repoConfigPath()]) {
+  for (const p of [userConfigReadPath(), repoConfigPath()]) {
     const c = readJsonFile(p);
     if (!c || !c.tiers) continue;
     for (const [agent, tiers] of Object.entries(c.tiers)) {
@@ -51,7 +56,7 @@ export function resolveTierEntry(entry) {
 // where each tier value comes from: default, user or repo (the last file that mentions the key wins)
 export function tierSource(agent, tier) {
   let src = 'default';
-  for (const [label, p] of [['user', userConfigPath()], ['repo', repoConfigPath()]]) {
+  for (const [label, p] of [['user', userConfigReadPath()], ['repo', repoConfigPath()]]) {
     const c = readJsonFile(p);
     if (c && c.tiers && c.tiers[agent] && Object.hasOwn(c.tiers[agent], tier)) src = label;
   }
