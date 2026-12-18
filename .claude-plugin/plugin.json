@@ -1,6 +1,6 @@
 {
   "name": "herchestra",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "description": "Drive the Herdr desktop app (herdr-app + hc) and orchestrate Claude Code, Codex and OpenCode workers.",
   "author": { "name": "wlsdn020416" },
   "license": "MIT",
