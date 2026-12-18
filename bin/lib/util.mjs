@@ -16,7 +16,7 @@ export function sleep(ms) {
 export function run(cmd, args, opts = {}) {
   const r = spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true, ...opts });
   if (r.error) {
-    if (opts.allowFail) return { ok: false, out: '', err: String(r.error.message) };
+    if (opts.allowFail) return { ok: false, out: '', err: String(r.error.message), timedOut: r.error.code === 'ETIMEDOUT' };
     die(`cannot run ${cmd}: ${r.error.message}`);
   }
   const res = { ok: r.status === 0, code: r.status, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };

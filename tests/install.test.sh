@@ -171,19 +171,22 @@ if [ "$2" = install ]; then
   exit "$INSTALL_STATUS"
 elif [ "$2" = list ]; then
   printf '[{"id": "%s", "version": "0.0.1"}, {"id": "%s", "version": "9.9.9"}]\n' "$PLUGIN_ID" "$NEW_ID"
+  exit "${LIST_STATUS:-0}"
 fi
 EOF
   chmod +x "$scratch/tools/claude"
   sh "$source_dir/install.sh" --skip-plugin
   TARGET_HOME="$scratch/other" sh "$source_dir/install.sh"
   test ! -e "$HOME/calls"
-  for source in npm clone worktree retry missing; do
-    export PLUGIN_ID=other@herdr-orchestra NEW_ID=herchestra@herchestra INSTALL_STATUS=0
+  for source in npm clone worktree retry missing listfail; do
+    export PLUGIN_ID=other@herdr-orchestra NEW_ID=herchestra@herchestra INSTALL_STATUS=0 LIST_STATUS=0
     case "$source" in
       clone) mkdir "$source_dir/.git"; PLUGIN_ID=herdr-orchestra@herdr-orchestra ;;
       retry) PLUGIN_ID=herdr-orchestra@herdr-orchestra; INSTALL_STATUS=1 ;;
       missing) PLUGIN_ID=herdr-orchestra@herdr-orchestra; NEW_ID=other@herchestra; INSTALL_STATUS=1 ;;
       worktree) rmdir "$source_dir/.git"; : > "$source_dir/.git" ;;
+      # The list prints both plugins but fails: like install.ps1, keep the legacy plugin.
+      listfail) PLUGIN_ID=herdr-orchestra@herdr-orchestra; LIST_STATUS=1 ;;
     esac
     : > "$HOME/calls"
     sh "$source_dir/install.sh" > "$scratch/output"
@@ -194,7 +197,7 @@ EOF
       grep -F 'already installed: updating herchestra@herchestra' "$scratch/output"
     fi
     printf '%s\n' plugin list --json >> "$scratch/expected"
-    if [ "$source" = missing ]; then
+    if [ "$source" = missing ] || [ "$source" = listfail ]; then
       ! grep -F 'herchestra@herchestra version:' "$scratch/output"
     else
       grep -F 'herchestra@herchestra version: 9.9.9' "$scratch/output"
@@ -203,6 +206,10 @@ EOF
       printf '%s\n' plugin uninstall herdr-orchestra@herdr-orchestra plugin marketplace remove herdr-orchestra >> "$scratch/expected"
       grep -F 'Uninstalled herdr-orchestra@herdr-orchestra' "$scratch/output"
       grep -F 'Removed the herdr-orchestra marketplace' "$scratch/output"
+    fi
+    if [ "$source" = listfail ]; then
+      grep -F 'Could not check for the legacy Claude Code plugin.' "$scratch/output"
+      if grep -F 'Uninstalled herdr-orchestra@herdr-orchestra' "$scratch/output"; then exit 1; fi
     fi
     diff "$scratch/expected" "$HOME/calls"
   done
