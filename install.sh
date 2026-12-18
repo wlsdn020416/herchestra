@@ -110,13 +110,19 @@ if [ "$SKIP_PLUGIN" = 1 ] || [ "$TARGET_HOME" != "$HOME" ]; then
   step 'Claude Code plugin: skipped'
 elif command -v claude >/dev/null 2>&1; then
   step 'Claude Code plugin'
-  claude plugin marketplace add "$MARKETPLACE" || note 'already registered? run: claude plugin marketplace update herchestra'
+  claude plugin marketplace add "$MARKETPLACE" || note 'already registered? updating the marketplace instead'
+  claude plugin marketplace update herchestra || note 'Could not update the herchestra marketplace.'
   if ! claude plugin install herchestra@herchestra; then
-    note 'already installed? run: claude plugin update herchestra@herchestra'
+    note 'already installed: updating herchestra@herchestra'
+    claude plugin update herchestra@herchestra || note 'Could not update herchestra@herchestra. Run: claude plugin update herchestra@herchestra'
   fi
   if ! plugins=$(claude plugin list --json); then
     note 'Could not check for the legacy Claude Code plugin.'
-  elif printf '%s\n' "$plugins" | grep -Eq '"id"[[:space:]]*:[[:space:]]*"herchestra@herchestra"' &&
+  else
+    version=$(printf '%s' "$plugins" | tr -d '\n' | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"herchestra@herchestra"[^}]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    if [ -n "$version" ]; then note "herchestra@herchestra version: $version"; fi
+  fi
+  if [ -n "${plugins:-}" ] && printf '%s\n' "$plugins" | grep -Eq '"id"[[:space:]]*:[[:space:]]*"herchestra@herchestra"' &&
        printf '%s\n' "$plugins" | grep -Eq '"id"[[:space:]]*:[[:space:]]*"herdr-orchestra@herdr-orchestra"'; then
     if claude plugin uninstall herdr-orchestra@herdr-orchestra; then
       note 'Uninstalled herdr-orchestra@herdr-orchestra'
