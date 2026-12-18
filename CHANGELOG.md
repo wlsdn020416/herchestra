@@ -3,6 +3,7 @@
 ## 0.9.2 (2026-12-18)
 
 - Release workflow publishes to npm through npm trusted publishing (GitHub OIDC) instead of an `NPM_TOKEN` secret; the repository variable `NPM_PUBLISH=true` turns publishing on (#30).
+- The publish job no longer sets `registry-url`, so npm uses the trusted-publishing OIDC exchange instead of a placeholder token from setup-node (#32).
 
 ## 0.9.1 (2026-12-18)
 
