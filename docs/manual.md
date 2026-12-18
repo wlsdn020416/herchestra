@@ -28,13 +28,13 @@ Codex, OpenCode, Claude Code 중 가용한 도구를 고른다. 역할은 작업
 ## 2. 준비
 
 Herdr 데스크톱 앱과 hc, Git, Node 18 이상, 사용할 에이전트 CLI, GitHub CLI를 준비한다.
-npm 패키지 `herchestra`는 아직 배포되지 않았다. 지금은 Herdr 터미널에서 Git으로 설치한다. 이미 복제했다면 저장소 루트에서 설치 스크립트만 실행한다.
+Herdr 터미널에서 Git으로 설치한다. 이미 복제했다면 저장소 루트에서 설치 스크립트만 실행한다.
 ```sh
 git clone https://github.com/wlsdn020416/herchestra
 cd herchestra
 ./install.sh
 ```
-Windows는 `git clone` 이후 `./install.sh` 대신 `.\install.ps1`을 실행한다는 점만 다르다. npm 배포 후에는 `npx herchestra install`로도 설치할 수 있다.
+Windows는 `git clone` 이후 `./install.sh` 대신 `.\install.ps1`을 실행한다는 점만 다르다.
 
 메인 체크아웃에서 환경을 점검한다.
 ```sh
@@ -47,11 +47,11 @@ herchestra tier
 터미널 ID가 비면 Herdr 안에서 다시 시작한다. hc 연결, 승인 설정, OpenCode 상태 플러그인을 확인한다.
 `herchestra`가 PATH에 없으면 `node "$HOME/.herchestra/bin/herchestra.mjs" doctor`처럼 호출한다.
 
-계정에서 쓸 수 있는 모델을 고른다. 다음 예시는 사용자 설정에 Codex 모델 하나를 고정하고 추론 노력만 바꾼다.
+계정에서 쓸 수 있는 모델을 고른다. 다음 예시는 Codex 기본 모델을 유지하고 사용자 설정에 추론 강도만 지정한다.
 ```sh
-herchestra tier set codex small gpt-6.3-astra --effort low
-herchestra tier set codex medium gpt-6.3-astra --effort medium
-herchestra tier set codex large gpt-6.3-astra --effort high
+herchestra tier set codex small - --effort low
+herchestra tier set codex medium - --effort medium
+herchestra tier set codex large - --effort high
 herchestra tier
 ```
 OpenCode는 `--tier`로 선택한 단계에 모델이 없으면 기본 모델을 쓴다.
@@ -157,7 +157,7 @@ SHA=$(git rev-parse HEAD)
 ```sh
 RID="pr-$PR-$(git rev-parse --short=8 HEAD)"
 herchestra review main...HEAD --agents codex,opencode --id "$RID" --focus "codex는 실환경 경로 해석 반례, opencode는 호환성과 실패 경로에 집중. 범위 중복 허용. 검증 증거는 $ROOT/.orchestra/verify/$SHA.json"
-herchestra wait done "$RID-codex" "$RID-opencode"
+herchestra wait done
 herchestra review list
 ```
 리뷰어는 고정된 패치를 검토하고 다른 리뷰어의 파일을 열지 않는다. 각자 지정된 JSON 파일에만 지적을 쓴다.
@@ -165,7 +165,7 @@ Claude 읽기 전용 리뷰어는 `$ROOT/.orchestra/reports/` 아래에서만 Wr
 PR 변경 사항은 `gh pr diff <번호>`로 확인한다. SHA와 환경이 모두 일치할 때만 검증 증거를 재사용한다.
 사전 허용된 `gh pr list`, `gh pr view`, `gh pr diff`, `gh pr checks`, `gh pr comment`(새 댓글), `gh pr review <n> --comment`, `npm pack --dry-run --ignore-scripts`는 파이프 없이 하나씩 실행한다. `gh pr review`의 `--approve`, `--request-changes`와 `gh pr comment`의 `--edit-last`, `--delete-last`는 허용되지 않는다.
 
-모두 보고할 때까지 판정을 공개하지 않는다. 두 결과 파일을 확인한 뒤 `herchestra review collect "$RID"`를 실행한다.
+`herchestra status --brief`로 두 리뷰어의 보고를 확인한다. 모두 보고할 때까지 판정을 공개하지 않는다. 두 결과 파일을 확인한 뒤 `herchestra review collect "$RID"`를 실행한다.
 `no result`는 미완료로 처리한다. `.orchestra/reviews/$RID/report.md`에서 공통 지적과 개별 지적을 확인한다. 3줄 이내 묶음은 탐색에만 쓴다.
 
 수집 후 각 리뷰어에게 자기 결과를 PR 리뷰로 게시하도록 요청한다(`herchestra send`). PR 번호와 ROOT를 실제 값으로 전달한다.
@@ -249,7 +249,7 @@ codex "$(git rev-parse --show-toplevel)/.orchestra/handoff.md를 읽고 최상�
 
 | 증상 | 대처 |
 |---|---|
-| 좁은 창에서 작업자 pane이 보이지 않음 | 분할되지 않은 탭에서 창 너비가 160열 미만으로 측정되면 `--tab auto`(기본값)와 `--tab new` 모두 작업자를 숨김 상태로 시작한다. `--tab here`는 숨김으로 바꾸지 않고 오류로 끝난다. `herchestra spawn` 결과 JSON의 `warning`을 확인하고 `herchestra read <name>`으로 화면을 읽는다. |
+| 좁은 창에서 작업자 pane이 보이지 않음 | 분할되지 않은 탭에서 창 너비가 160열 미만으로 측정되면 `--tab auto`(기본값)와 `--tab new` 모두 작업자를 숨김 상태로 시작한다. `--tab here`는 현재 탭을 찾으면 창 너비와 관계없이 그 탭을 쓴다. 이때 현재 탭을 찾지 못하면 오류가 난다. `herchestra spawn` 결과 JSON의 `warning`을 확인하고 `herchestra read <name>`으로 화면을 읽는다. |
 | worktree에서 상대 경로가 없음 | 작업 지시 끝의 `Orchestrator checkout` 경로를 기준으로 `.orchestra/` 파일을 읽는다. |
 | Claude `--readonly`에서 승인 요청이 뜸 | `herchestra read <name>`으로 요청을 확인하고 소유자에게 알린다. Codex와 OpenCode의 읽기 전용은 권고 수준이다. |
 | OpenCode 모델 경고가 뜸 | 요청한 모델과 화면 표시가 다르거나 모델을 확인할 수 없으면 `herchestra spawn` 결과 JSON의 `warning`에 표시된다. 세션에서 실제 모델을 확인하고 요청값과 다르면 기록한 뒤 리뷰 독립성을 다시 판단한다. |
@@ -267,3 +267,92 @@ codex "$(git rev-parse --show-toplevel)/.orchestra/handoff.md를 읽고 최상�
 - [ ] 모든 지적 번호가 결함별 일괄 답변에 한 번씩 있다. high·medium 처리와 해당 리뷰어의 재확인, 최종 SHA의 CI 통과를 확인했다.
 - [ ] 병합 조건을 게시하고 스쿼시 병합했다. 사용이 끝난 작업자를 정리했다.
 - [ ] 시간·토큰·고유 결함을 기록했다. 이어갈 일이 있으면 인수인계 파일을 갱신했다.
+
+## 9. CLI 명령과 옵션
+
+아래 명령 앞에 `herchestra` 또는 `orch`를 붙인다. `<…>`는 실제 값으로 바꾸고 `[…]`는 선택 사항이다. `<agent>`는 `claude`, `codex`, `opencode` 중 하나다. 작업자 이름은 영문 소문자나 숫자로 시작하고 소문자, 숫자, `-`, `_`를 합쳐 32자까지 쓴다.
+
+### 설치와 설정
+
+| 명령 | 동작 |
+|---|---|
+| `help`, `--help`, `-h` | 사용법을 출력한다. |
+| `version`, `--version` | CLI 버전을 출력한다. |
+| `install [--skip-plugin] [--full-access]` | 운영체제에 맞는 설치 스크립트를 실행한다. `--skip-plugin`은 Claude Code 플러그인 등록을 건너뛴다. |
+| `doctor` | hc, Herdr 창, 에이전트와 승인 설정, OpenCode 상태 플러그인을 점검한다. |
+| `theme on\|off\|status` | 레이아웃과 악기 아이콘을 적용하거나 해제한다. `status`로 설치 및 활성 상태를 확인한다. |
+| `roles [list] [--json]` | 역할별 용도와 Claude Code·Codex 설치본이 원본과 일치하는지 확인한다. |
+| `models` | 에이전트별 모델과 설정 경로를 출력한다. |
+| `tier` | 단계별 모델과 추론 강도, 적용한 설정의 출처를 출력한다. |
+| `tier set <agent> <tier> <model> [--effort <값>] [--repo] [--no-check]` | 단계별 설정을 저장한다. |
+| `tier unset <agent> <tier> [--repo]` | 지정한 범위의 설정을 지운다. |
+
+`install.ps1`에서는 `-SkipPlugin`과 `-FullAccess`를 쓴다. `--full-access`는 기존 설정을 백업한 뒤 Codex의 승인 정책을 `never`, 샌드박스를 `danger-full-access`로 바꾸고 OpenCode의 `permission`을 `allow`로 설정한다. 객체 형태의 `permission`은 유지한다. 승인 없이 파일을 변경할 수 있으므로 신뢰하는 환경에서만 쓴다.
+
+Herdr 설정 폴더(`HERDR_APP_HOME` 또는 `~/.config/herdr-app`)가 없으면 Herdr를 열고 설치를 다시 실행한다. `theme on`은 기존 아이콘을 유지하고 변경 기록을 `~/.herchestra/theme.json`에 저장한다. `theme off`는 기록과 일치하는 아이콘만 제거한다. 현재 레이아웃이 `herchestra`일 때만 이전 레이아웃으로 돌아간다. 이전 레이아웃을 모르면 `main`을 쓴다.
+
+| 단계 | Claude Code 기본 모델 | Codex 기본 추론 강도 | OpenCode |
+|---|---|---|---|
+| `small` | `haiku` | `low` | 기본 모델 |
+| `medium` | `sonnet` | `medium` | 기본 모델 |
+| `large` | `opus` | `high` | 기본 모델 |
+
+- `tier set`과 `tier unset`은 기본적으로 `~/.herchestra/config.json`을 바꾼다. `--repo`를 붙이면 저장소 루트의 `orch.config.json`을 바꾼다. 같은 단계에서는 저장소 설정이 우선한다.
+- 모델 값 `none`은 에이전트 자체 기본값을 선택한다. Codex에서 모델 값 `-`는 기본 모델을 유지하고 `--effort`만 설정한다. `--effort`는 Codex에서만 `low`, `medium`, `high`, `xhigh` 중 하나로 지정한다.
+- OpenCode는 `opencode models` 목록에 없는 ID를 거부한다. 목록 조회가 실패하면 경고 후 저장한다. `--no-check`는 조회를 건너뛴다.
+
+### 작업자 시작
+
+`spawn <agent> <name> [옵션] <작업 내용>` 형식으로 쓴다. 옵션은 작업 내용 앞에 둔다.
+
+| 옵션 | 동작 |
+|---|---|
+| `--cwd <dir>` | 작업 폴더를 지정한다. 기본값은 현재 폴더다. |
+| `--worktree` | `../<repo>-wt-<name>`에 worktree와 `orch/<name>` 브랜치를 만든다. |
+| `--branch <branch>` | 새 worktree의 브랜치 이름을 바꾼다. |
+| `--allow-push` | worktree에 push 차단 훅을 설치하지 않는다. 기본 훅도 `git push --no-verify`로 우회할 수 있다. |
+| `--tier small\|medium\|large` | 모델 단계와 해당 단계의 추론 강도를 적용한다. |
+| `--model <id>` | 단계별 모델을 덮어쓴다. 단계의 추론 강도는 유지한다. OpenCode는 `provider/model` 형식을 쓴다. |
+| `--role <role>` | Claude Code나 Codex에 역할 하나를 적용한다. `reviewer`, `researcher`, `security`는 `--readonly`를 포함한다. |
+| `--readonly` | 파일 쓰기를 메인 체크아웃의 `.orchestra/reports/`로 제한한다. Claude Code는 도구 권한으로 제한하고 Codex와 OpenCode에는 지시로 전달한다. |
+| `--require-enforced` | 읽기 전용이 강제되지 않으면 작업자 예약 전에 거부한다. `--readonly`나 읽기 전용 역할과 함께 쓴다. |
+| `--orchestrator` | 별도 worktree에서 하위 오케스트레이터를 시작한다. 한 단계까지만 허용하며 `--readonly`와 함께 쓸 수 없다. Claude Code와 Codex는 역할을 생략하면 `orchestrator`를 쓴다. |
+| `--tab auto\|here\|new\|<id>` | `auto`는 현재 탭을 우선한다. 일반 작업자의 `new`는 `orch` 탭을 재사용하거나 만든다. 하위 오케스트레이터의 `auto`와 `new`는 전용 탭을 만든다. 좁은 창의 예외는 7절을 본다. `here`는 현재 탭, ID는 해당 탭을 지정한다. |
+| `--hidden` | pane 없이 백그라운드에서 실행한다. |
+| `--task-file <file>` | 명령줄의 작업 내용 대신 파일을 읽는다. |
+| `--agent-arg <arg>` | 에이전트에 인자를 추가한다. 여러 번 쓸 수 있다. |
+| `--no-footer` | 작업 지시 끝에 보고 절차를 붙이지 않는다. |
+
+역할 원본은 [roles/](../roles/)에 있다. `node scripts/build-roles.mjs`가 Claude Code 에이전트와 Codex 프로필을 생성한다. 설치본이 없거나 원본과 다르면 경고와 함께 Claude Code에는 시스템 프롬프트 파일로, Codex에는 첫 메시지로 역할을 전달한다. Claude Code의 읽기 전용 역할은 `spawn`에서 항상 시스템 프롬프트 파일을 쓴다. Claude Code 세션에서 직접 호출한 읽기 전용 하위 에이전트는 Read, Grep, Glob만 쓴다.
+
+시작 실패가 확실하면 새 worktree와 브랜치, 예약을 정리한다. 실행 여부가 불분명하면 자원을 유지하고 `launch-unknown`으로 기록한다. `hc ls --json --all`과 worktree 상태를 확인한 뒤 정리한다.
+
+### 보고와 대기
+
+| 명령 | 동작 |
+|---|---|
+| `report <name> <결과> <요약> [--to <terminal>] [--body-file <file>]` | `DONE`, `STUCK`, `QUESTION` 중 하나로 보고를 저장하고 상위 터미널에 알린다. |
+| `status [--brief] [--json] [--any]` | 작업자와 최근 보고를 확인한다. `--brief`는 요약만 보여 준다. 보고 경로는 `--brief` 없이 `--json`으로 확인한다. |
+| `send <name> <메시지>` | 작업자에게 메시지를 보낸다. |
+| `read <name> [--lines <N>]` | 작업자의 화면과 기록을 읽는다. 기본값은 60줄이다. |
+| `wait done [<name>...] [--timeout <초>] [--json]` | 이름을 생략하면 아직 보고하지 않은 작업자를 기다린다. 이름을 지정하면 해당 작업자의 다음 보고를 기다린다. 기본값은 540초다. |
+| `wait [any\|all] [--timeout <초>]` | 기본값 `any`는 작업자의 새 소식이나 나에게 온 메시지를 기다린다. `all`은 작업 중인 자식 터미널이 없을 때까지 기다린다. 기본값은 180초다. |
+
+작업자에게 지시 끝의 보고 명령을 그대로 준다. `.orchestra/parent.json`에 상위 터미널이 있을 때만 `--to`를 생략할 수 있다. 긴 보고는 메인 체크아웃의 `.orchestra/reports/`에 저장하고 `--body-file`로 경로를 넘긴다. 보고 명령이 실패했을 때만 `hc send`로 요약을 보낸다.
+
+보고는 메인 체크아웃의 `.orchestra/reports/<name>-<번호>.md`에 남는다. 작업자 이름을 재사용하면 터미널, 시간, 커밋을 대조한다. `wait done`의 종료 코드 2는 시간 초과, 3은 차단·`STUCK`·`QUESTION`이다. 종료 코드 0이어도 `status --json`에서 실제 보고를 확인한다.
+
+### 변경 검토와 정리
+
+| 명령 | 동작 |
+|---|---|
+| `diff <name> [--full \| --brief [--json]] [-- <경로>...]` | 기본 출력은 커밋 목록과 통계다. `--full`이나 경로로 패치를 보고 `--brief`로 커밋된 변경량을 본다. |
+| `review <범위> [--agents a,b] [--tier <단계>] [--id <id>] [--focus "<주제>"] [--hidden]` | 서로 다른 에이전트 두 개 이상으로 읽기 전용 리뷰를 시작한다. 기본값은 `claude,codex`다. |
+| `review list` | 리뷰와 수집 가능한 결과 파일을 확인한다. |
+| `review collect <id> [--json]` | `.orchestra/reviews/<id>/report.md`를 쓰고 요약 또는 그룹별 JSON을 출력한다. |
+| `merge <name> [--check "<명령>"] [--message "<메시지>"]` | `--no-ff`로 병합하고 지정한 검사를 실행한다. 충돌하면 병합을 중단한다. 검사 실패 시 병합은 남고 복구 명령을 출력한다. |
+| `cleanup <name...>\|--all [--any] [--keep-worktree] [--force]` | 터미널과 깨끗한 worktree를 정리하고 브랜치와 보고를 남긴다. `--keep-worktree`는 대상 worktree를 보존한다. `--force`는 미커밋 변경도 지울 수 있다. |
+
+- 리뷰 시작 시 두 커밋을 고정한다. `A...B`는 공통 조상부터 B까지, `A..B`는 두 끝 커밋 사이의 차이다. `--tier`를 생략하면 추가·삭제가 합계 300줄 미만일 때 `medium`, 그 외에는 `large`를 쓴다. 리뷰 ID는 매번 새로 쓴다.
+- 병합하려면 원래 체크아웃이 작업자를 시작한 브랜치에 있어야 하고 추적 중인 파일에 변경이 없어야 한다. 작업자 worktree는 깨끗하고 병합할 새 커밋이 있어야 한다.
+- `status`와 `cleanup`은 기본적으로 현재 터미널이 소유하거나 소유자가 없거나 소유 터미널이 종료된 작업자를 대상으로 한다. `--any`를 붙이면 다른 실행 중인 터미널의 작업자도 포함한다.
