@@ -24,6 +24,7 @@
     "herdr/layouts/",
     "herdr/themes/",
     "herdr/mods/",
+    "herdr/icons/herchestra/",
     "herdr/RECIPE.md",
     "skills/",
     "opencode-plugin/orch-status.js",

@@ -8,6 +8,7 @@ A silver-haired conductor stands between the strings and brass in the Herdr side
 
 - The 268 px navy sidebar has a 46 px search and controls row, resizable Spaces and Agents lists, a 108 px stage panel and a 32 px footer.
 - Four musicians sit between red curtains. The conductor stands on a gold podium. The stage is 240 × 72 px at the default width. Hover for the Korean status and count.
+- Session icons show a violin for Claude Code, a trumpet for Codex, a cello for OpenCode and a snare drum for shells. Existing custom icons take precedence.
 - On the right, a 46 px tab bar tops the terminals. Pane headers are 32 px high. A thin gold line marks the focused split. Files and Changes share a collapsible 368 px panel.
 - The terminal is midnight blue (#0e1322) with ivory text (#ebe4d1) and a gold cursor (#d9a441). Chrome is #161c2e, popovers #1e2640, hover #242d4a and dividers and selection #2c3553. Keep the person's terminal and interface fonts.
 
@@ -37,6 +38,7 @@ Agent notifications show a 32 px conductor and “페르마타 — 확인이 필
 - Give both mods `"place": "none"`. Read `agents()` and `theme()` in the conductor. Measure the block with `on_size_change` and account for `settings().zoom`. Call `run("agent.focus", { terminal: target.address })`. Use a native opacity loop between two SVG poses.
 - Adapt Herdr's `toast` mod. Read `props()` for title, body, level, icon, fitHeight, action and overlay. Use `theme()` for colors, `run()` for the supplied action, `closeOverlay()` to dismiss and the clipboard callback for login commands. Leave timeout handling to Herdr.
 - Draw 16 × 16 poses and a 60 × 18 stage as character grids. From the repository root, run `node herdr/art/make-art.mjs` to regenerate the SVGs and Settings thumbnail. Both mods use local full-color images and run no external programs.
+- Generate 16 × 16 instruments in `icons/herchestra/`. Install them in `herchestra-icons/` in the Herdr home. Use `herchestra theme on` to register them in `programs.json` under `claude`, `codex`, `opencode` and `shell`. Set `tint` to false for the two monochrome defaults (OpenCode and shell) unless already set.
 
 ## Watch out
 
@@ -51,3 +53,4 @@ Agent notifications show a 32 px conductor and “페르마타 — 확인이 필
 - With a blocked, a working and a finished agent, the stage shows one blocked agent. After unblocking, the baton moves and a click still reaches the unseen completion.
 - With only unseen completions, the conductor bows. After viewing them all, the conductor sits. Folding and expanding the sidebar keeps the figure visible.
 - Both agent alerts jump to the right terminal. A regular success message keeps its title and the machine login button still copies the command.
+- `herchestra theme status` reports the icons. After switching layouts manually, `herchestra theme off` removes only the unchanged icon settings it added and keeps the selected layout.

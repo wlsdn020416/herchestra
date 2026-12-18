@@ -13,7 +13,7 @@ const manifest = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'
 test('npm exposes herchestra and its orch alias and matches the Claude Code manifests', () => {
   const plugin = JSON.parse(readFileSync(path.join(root, '.claude-plugin/plugin.json'), 'utf8'));
   const marketplace = JSON.parse(readFileSync(path.join(root, '.claude-plugin/marketplace.json'), 'utf8'));
-  for (const dir of ['layouts', 'themes', 'mods']) assert.ok(manifest.files.includes('herdr/' + dir + '/'));
+  for (const dir of ['layouts', 'themes', 'mods', 'icons/herchestra']) assert.ok(manifest.files.includes('herdr/' + dir + '/'));
   assert.equal(manifest.name, 'herchestra');
   assert.deepEqual(manifest.bin, { herchestra: 'bin/herchestra.mjs', orch: 'bin/orch.mjs' });
   assert.equal(manifest.repository.url, 'git+https://github.com/wlsdn020416/herchestra.git');
@@ -30,7 +30,7 @@ test('npm entry installs from a package directory into a temporary home', t => {
   const pkg = path.join(cwd, 'node_modules', manifest.name);
   mkdirSync(pkg, { recursive: true });
   for (const file of ['package.json', ...manifest.files]) {
-    if (file.startsWith('herdr/')) continue;
+    if (file.startsWith('herdr/') && !file.startsWith('herdr/icons/')) continue;
     cpSync(path.join(root, file), path.join(pkg, file), { recursive: true });
   }
 
@@ -70,7 +70,7 @@ test('npm tarball excludes development files and installs into a temporary home'
 
 function themeFixture(pkg) {
   for (const file of ['layouts/herchestra.json', 'themes/herchestra.json', 'mods/herchestra-test/main.js',
-    'layouts/main.json', 'themes/main.json', 'mods/other/main.js', 'art/make-art.mjs', 'preview.png', 'RECIPE.md']) {
+    'layouts/main.json', 'themes/main.json', 'mods/other/main.js', 'icons/other/other.svg', 'art/make-art.mjs', 'preview.png', 'RECIPE.md']) {
     const target = path.join(pkg, 'herdr', file);
     mkdirSync(path.dirname(target), { recursive: true });
     writeFileSync(target, 'fixture');
@@ -113,6 +113,7 @@ function checkPackage(cwd, pkg) {
   mkdirSync(path.join(app, 'layouts'), { recursive: true });
   writeFileSync(path.join(app, 'layouts/main.json'), 'keep');
   writeFileSync(path.join(app, 'layouts/herchestra.json'), 'old');
+  writeFileSync(path.join(app, 'programs.json'), 'keep');
   assert.match(first, /Claude Code plugin: skipped/);
   assert.match(first, /\.herdr-orchestra can be removed/);
   assert.equal(readFileSync(current, 'utf8'), '{"legacy":true}');
@@ -144,7 +145,12 @@ function checkPackage(cwd, pkg) {
     assert.equal(readFileSync(path.join(app, file), 'utf8'), 'fixture');
   }
   assert.equal(readFileSync(path.join(app, 'layouts/main.json'), 'utf8'), 'keep');
-  for (const file of ['themes/main.json', 'mods/other', 'art', 'preview.png', 'RECIPE.md']) {
+  assert.equal(readFileSync(path.join(app, 'programs.json'), 'utf8'), 'keep');
+  for (const icon of ['violin', 'trumpet', 'cello', 'snare']) {
+    assert.deepEqual(readFileSync(path.join(app, 'herchestra-icons', icon + '.svg')),
+      readFileSync(path.join(root, 'herdr/icons/herchestra', icon + '.svg')));
+  }
+  for (const file of ['themes/main.json', 'mods/other', 'icons', 'herchestra-icons/other.svg', 'art', 'preview.png', 'RECIPE.md']) {
     assert.ok(!existsSync(path.join(app, file)), file);
   }
   assert.equal(readFileSync(current, 'utf8'), '{"keep":true}');

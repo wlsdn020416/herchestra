@@ -11,6 +11,9 @@ mkdir "$scratch/source"
 cp -R "$repo/install.sh" "$repo/bin" "$repo/skills" "$repo/opencode-plugin" "$scratch/source/"
 repo="$scratch/source"
 src="$repo/herdr"
+mkdir -p "$src/icons/herchestra" "$src/icons/other"
+echo violin > "$src/icons/herchestra/violin.svg"
+echo unrelated > "$src/icons/other/other.svg"
 mkdir -p "$src/layouts" "$src/themes" "$src/mods/herchestra-test" "$src/mods/other" "$src/art"
 echo new > "$src/layouts/herchestra.json"
 echo new > "$src/themes/herchestra.json"
@@ -184,12 +187,15 @@ test ! -e "$app"
 mkdir -p "$app/layouts"
 echo keep > "$app/layouts/main.json"
 echo old > "$app/layouts/herchestra.json"
+echo keep > "$app/programs.json"
 TARGET_HOME="$theme_home" sh "$theme_home/.herchestra/install.sh" --skip-plugin > "$scratch/theme.log"
 grep -Fx keep "$app/layouts/main.json"
+grep -Fx keep "$app/programs.json"
+cmp "$src/icons/herchestra/violin.svg" "$app/herchestra-icons/violin.svg"
 for file in layouts/herchestra.json themes/herchestra.json mods/herchestra-test/main.js; do
   cmp "$src/$file" "$app/$file"
 done
-for file in themes/main.json mods/other art preview.png RECIPE.md; do
+for file in themes/main.json mods/other icons herchestra-icons/other.svg art preview.png RECIPE.md; do
   test ! -e "$app/$file"
 done
 printf 'PASS Herdr theme installation\n'

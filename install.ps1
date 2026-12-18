@@ -39,7 +39,11 @@ function Backup-File($path) {
   }
 }
 
-function Copy-HerchestraTheme($destination) {
+function Copy-HerchestraTheme($destination, $iconFolder) {
+  $target = Join-Path $destination $iconFolder
+  New-Item -ItemType Directory -Force $target | Out-Null
+  Get-ChildItem -LiteralPath (Join-Path $repo 'herdr\icons\herchestra') -File -Filter '*.svg' |
+    Copy-Item -Destination $target -Force
   foreach ($kind in 'layouts', 'themes', 'mods') {
     $target = Join-Path $destination $kind
     New-Item -ItemType Directory -Force $target | Out-Null
@@ -87,7 +91,7 @@ if (-not $sameBin) {
   if (Test-Path -LiteralPath $orchLib) { Remove-Item -LiteralPath $orchLib -Recurse -Force }
   Copy-Item (Join-Path $repo 'bin\*') $orchBin -Recurse -Force
   Copy-Item -LiteralPath $PSCommandPath, $skills -Destination $dest -Recurse -Force
-  Copy-HerchestraTheme (Join-Path $dest 'herdr')
+  Copy-HerchestraTheme (Join-Path $dest 'herdr') 'icons\herchestra'
   $pluginDir = Join-Path $dest 'opencode-plugin'
   New-Item -ItemType Directory -Force $pluginDir | Out-Null
   Copy-Item (Join-Path $repo 'opencode-plugin\orch-status.js') $pluginDir -Force
@@ -105,7 +109,7 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Write-Note 'warning
 $appHome = $env:HERDR_APP_HOME
 if (!$appHome) { $appHome = Join-Path $TargetHome '.config\herdr-app' }
 if (Test-Path -LiteralPath $appHome -PathType Container) {
-  Copy-HerchestraTheme $appHome
+  Copy-HerchestraTheme $appHome 'herchestra-icons'
   Write-Note "Herdr theme installed in $appHome (enable with herchestra theme on)"
 } else {
   Write-Note "Herdr theme skipped: no Herdr home at $appHome"
