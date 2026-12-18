@@ -1897,7 +1897,11 @@ test('every role source treats task-named files as in scope but read-only roles 
   for (const role of rolesLib.ROLES) {
     const body = rolesLib.readRole(role).body;
     if (rolesLib.readRole(role).readonly) assert.match(body, /does not widen this role/, role);
-    else if (role !== 'orchestrator') assert.match(body, /Files the task or contract names explicitly are in scope/, role);
+    else if (role === 'product') {
+      // product writes only planning documents: named docs are in scope, named code is not.
+      assert.match(body, /Planning documents the task or contract names explicitly are in scope/, role);
+      assert.match(body, /names such files does not widen this role/, role);
+    } else if (role !== 'orchestrator') assert.match(body, /Files the task or contract names explicitly are in scope/, role);
   }
   assert.match(rolesLib.readRole('orchestrator').body, /name that file explicitly in the task/);
 });
