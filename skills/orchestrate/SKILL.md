@@ -125,9 +125,9 @@ node "$HOME/.herchestra/bin/herchestra.mjs" spawn codex frontend --orchestrator 
 
 ### Pick a role per task
 
-Run `node "$HOME/.herchestra/bin/herchestra.mjs" roles` and pick one role per task. Pass it with `--role <role>`. Roles: `worker` (implements), `frontend` (UI), `tester` (tests), `docs` (docs), `reviewer` and `security` (read-only review of a pinned diff), `researcher` (read-only investigation), `orchestrator` (a work stream).
+Run `node "$HOME/.herchestra/bin/herchestra.mjs" roles` and pick one role per task. Pass it with `--role <role>`. Roles: `worker` (implements), `frontend` (UI), `tester` (tests), `docs` (docs), `reviewer` and `security` (read-only review of a pinned diff), `researcher` (read-only investigation), `product` (planning documents: problem, users, requirements, MVP scope; no code), `orchestrator` (a work stream).
 
-- Spawn code-writing workers with `--worktree --role worker` (or `frontend`, `tester`, `docs`). The role carries the scope, commit and report rules, so the task text only needs the goal, files, done criteria and checks.
+- Spawn code-writing workers with `--worktree --role worker` (or `frontend`, `tester`, `docs`, `product`). The role carries the scope, commit and report rules, so the task text only needs the goal, files, done criteria and checks.
 - `reviewer`, `researcher` and `security` always run with `--readonly`.
 - Any role runs on `claude` or `codex`. `opencode` cannot take `--role` yet: spawn it without one.
 - Check `warning` in the spawn JSON: a role that is not installed is passed directly; tell the user to run `herchestra install` again.

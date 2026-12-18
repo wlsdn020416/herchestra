@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import { readText } from './util.mjs';
 
-export const ROLES = ['orchestrator', 'worker', 'frontend', 'reviewer', 'tester', 'docs', 'researcher', 'security'];
+export const ROLES = ['orchestrator', 'worker', 'frontend', 'reviewer', 'tester', 'docs', 'researcher', 'security', 'product'];
 export const ROLE_AGENTS = ['claude', 'codex'];
 export const ROLES_DIR = fileURLToPath(new URL('../../roles/', import.meta.url));
 export const PLUGIN_ID = 'herchestra@herchestra';

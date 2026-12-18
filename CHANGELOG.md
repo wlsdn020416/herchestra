@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New `product` role: drafts and critically reviews planning documents (problem, hypotheses, users, requirements, MVP scope, PRD), separates facts from assumptions, leaves decisions to the person and never writes code.
+
 ## 0.9.3 (2026-12-18)
 
 - README and the manual install with `npx herchestra@latest install` only; the version badge shows the npm version (#34).
