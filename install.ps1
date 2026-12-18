@@ -3,7 +3,7 @@
   Install the herchestra skills for Claude Code, Codex and OpenCode (Windows).
 
 .EXAMPLE
-  .\install.ps1                 # skills only
+  .\install.ps1                 # default install
   .\install.ps1 -FullAccess     # skills + Codex/OpenCode run without approval prompts
   .\install.ps1 -SkipPlugin     # do not register the Claude Code plugin
 #>
@@ -36,6 +36,24 @@ function Backup-File($path) {
   if (Test-Path $path) {
     Copy-Item $path "$path.bak-$stamp"
     Write-Note "backup: $path.bak-$stamp"
+  }
+}
+
+function Copy-HerchestraTheme($destination, $iconFolder) {
+  $target = Join-Path $destination $iconFolder
+  New-Item -ItemType Directory -Force $target | Out-Null
+  Get-ChildItem -LiteralPath (Join-Path $repo 'herdr\icons\herchestra') -File -Filter '*.svg' |
+    Copy-Item -Destination $target -Force
+  foreach ($kind in 'layouts', 'themes', 'mods') {
+    $target = Join-Path $destination $kind
+    New-Item -ItemType Directory -Force $target | Out-Null
+    if ($kind -eq 'mods') {
+      Get-ChildItem -LiteralPath (Join-Path $repo 'herdr\mods') -Directory -Filter 'herchestra-*' |
+        Where-Object { $_.Name -clike 'herchestra-*' } |
+        Copy-Item -Destination $target -Recurse -Force
+    } else {
+      Copy-Item -LiteralPath (Join-Path $repo "herdr\$kind\herchestra.json") -Destination $target -Force
+    }
   }
 }
 
@@ -73,6 +91,7 @@ if (-not $sameBin) {
   if (Test-Path -LiteralPath $orchLib) { Remove-Item -LiteralPath $orchLib -Recurse -Force }
   Copy-Item (Join-Path $repo 'bin\*') $orchBin -Recurse -Force
   Copy-Item -LiteralPath $PSCommandPath, $skills -Destination $dest -Recurse -Force
+  Copy-HerchestraTheme (Join-Path $dest 'herdr') 'icons\herchestra'
   $pluginDir = Join-Path $dest 'opencode-plugin'
   New-Item -ItemType Directory -Force $pluginDir | Out-Null
   Copy-Item (Join-Path $repo 'opencode-plugin\orch-status.js') $pluginDir -Force
@@ -86,6 +105,15 @@ if ((Test-Path -LiteralPath $oldConfig -PathType Leaf) -and !(Test-Path -Literal
 if (Test-Path -LiteralPath $legacy -PathType Container) { Write-Note "$legacy can be removed after you verify the new installation." }
 Write-Note "$orchBin (run: node `"$orchBin\herchestra.mjs`" help)"
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Write-Note 'warning: node is not on PATH; herchestra needs Node 18+' }
+
+$appHome = $env:HERDR_APP_HOME
+if (!$appHome) { $appHome = Join-Path $TargetHome '.config\herdr-app' }
+if (Test-Path -LiteralPath $appHome -PathType Container) {
+  Copy-HerchestraTheme $appHome 'herchestra-icons'
+  Write-Note "Herdr theme installed in $appHome (enable with herchestra theme on)"
+} else {
+  Write-Note "Herdr theme skipped: no Herdr home at $appHome"
+}
 
 # 2. Claude Code plugin
 $marketplace = 'wlsdn020416/herchestra'

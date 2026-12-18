@@ -120,6 +120,26 @@ claude plugin install herchestra@herchestra
 
 오케스트레이터가 `herchestra doctor`로 환경을 점검하고, 작업자 계획(에이전트·모델 단계·worktree)을 보여준 뒤, 확인을 받으면 실행합니다.
 
+## Herdr 테마
+
+![사이드바에 지휘자가 있는 herchestra 레이아웃](herdr/preview.png)
+
+지휘자의 동작으로 에이전트 상태를 확인하세요. 마우스를 올리면 자세한 상태가 보입니다. 클릭하면 입력을 기다리는 첫 에이전트로 이동하고, 없으면 아직 확인하지 않은 첫 완료 항목으로 이동합니다.
+
+`herchestra install`, `install.sh`, `install.ps1`은 현재 레이아웃과 `programs.json`을 그대로 두고 레이아웃, 색상 테마, 모드, 악기 아이콘을 설치합니다. Herdr 홈(`HERDR_APP_HOME` 또는 `~/.config/herdr-app`)에서는 herchestra 파일만 갱신합니다. 폴더가 없어서 설치를 건너뛰었다면 Herdr를 열고 설치 명령을 다시 실행하세요.
+
+```sh
+herchestra theme status  # 설치 여부와 레이아웃 및 아이콘 적용 상태 확인
+herchestra theme on      # herchestra로 전환하고 악기 아이콘 적용
+herchestra theme off     # 아이콘 설정을 정리하고 테마 사용 중이면 이전 레이아웃으로 복귀
+```
+
+`theme on`은 Herdr의 `programs.json`에 `herchestra-icons/`의 악기 아이콘을 등록합니다. Claude Code는 바이올린, Codex는 트럼펫, OpenCode는 첼로, 셸은 스네어 드럼으로 표시합니다. 직접 지정한 아이콘은 그대로 둡니다. 추가한 설정과 이전 레이아웃은 `~/.herchestra/theme.json`에 기록합니다.
+
+`theme off`는 추가한 설정 중 값이 바뀌지 않은 항목만 지웁니다. herchestra를 사용 중이면 이전 레이아웃으로 돌아가고, 이전 이름을 읽지 못했다면 `main`으로 돌아갑니다. 직접 다른 레이아웃으로 전환했다면 그대로 유지합니다. `programs.json`의 JSON 형식이 잘못된 경우 파일을 수정하지 않습니다. 파일을 고친 뒤 명령을 다시 실행하세요.
+
+Herdr에서 `ctrl-shift-l`로 레이아웃을 순환하고 `ctrl-alt-shift-escape`로 레이아웃과 키 설정을 초기화할 수 있습니다.
+
 ## herdr-orchestra에서 업그레이드
 
 새 설치 스크립트를 다시 실행하세요. `~/.herchestra/config.json`이 없으면 `~/.herdr-orchestra/config.json`을 새 경로로 복사합니다. `claude`가 있으면 기존 플러그인과 마켓플레이스도 교체합니다. 이 단계를 건너뛰려면 `--skip-plugin` 또는 `-SkipPlugin`을 붙이세요.

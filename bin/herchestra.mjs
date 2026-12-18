@@ -3,6 +3,7 @@
 // No dependencies. Node 18+. Run `herchestra help` for usage.
 
 import { ORCH_TAB, VERSION } from './lib/constants.mjs';
+import { cmdTheme } from './lib/theme.mjs';
 import { install } from './lib/install.mjs';
 import { die } from './lib/util.mjs';
 import { cmdCleanup, cmdDiff, cmdMerge, cmdRead, cmdReport, cmdSend, cmdStatus, cmdWait } from './lib/workers.mjs';
@@ -19,6 +20,8 @@ usage:
   herchestra install [--full-access] [--skip-plugin]
       --full-access      Run Codex and OpenCode without approval prompts.
       --skip-plugin      Skip Claude Code plugin registration.
+  herchestra theme on|off|status
+      Turn the Herdr layout and instrument icons on or off, or check status.
   herchestra help
   herchestra --version
   herchestra spawn <agent> <name> [options] <task...>
@@ -83,6 +86,7 @@ usage:
 
 const [cmd, ...argv] = process.argv.slice(2);
 switch (cmd) {
+  case 'theme': cmdTheme(argv); break;
   case 'install': process.exitCode = install(argv); break;
   case 'spawn': cmdSpawn(argv); break;
   case 'report': cmdReport(argv); break;

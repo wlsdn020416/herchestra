@@ -120,6 +120,26 @@ Restart any running agents. In a Herdr pane, open your project repository and ru
 
 The orchestrator runs `herchestra doctor`, shows a worker plan (agent, model tier, worktree), and starts the workers once you confirm.
 
+## Herdr theme
+
+![Herchestra layout with the conductor in the sidebar](herdr/preview.png)
+
+The conductor’s pose shows the agent status. Hover for details or click to focus the first agent waiting for input, then the first unseen completion if nobody is waiting.
+
+`herchestra install`, `install.sh` and `install.ps1` install the layout, palette, mods and instrument icons without switching layouts or editing `programs.json`. They update only herchestra files in the Herdr home (`HERDR_APP_HOME` or `~/.config/herdr-app`). If that folder is missing, open Herdr and rerun the installer.
+
+```sh
+herchestra theme status  # Check installation, active layout and icons
+herchestra theme on      # Switch to herchestra and apply instrument icons
+herchestra theme off     # Remove icon overrides and restore the layout if active
+```
+
+`theme on` adds icons from `herchestra-icons/` to Herdr’s `programs.json` for Claude Code (violin), Codex (trumpet), OpenCode (cello) and shells (snare drum). Existing custom icons take precedence. Herchestra records its additions and the previous layout in `~/.herchestra/theme.json`.
+
+`theme off` removes only those additions that still match. If herchestra is active, it restores the previous layout or falls back to `main` when the previous layout was unreadable. If you switched layouts manually, your choice stays active. If `programs.json` contains invalid JSON, Herchestra leaves it untouched. Fix the file and retry the command.
+
+In Herdr, `ctrl-shift-l` cycles layouts and `ctrl-alt-shift-escape` resets the layout and key bindings to defaults.
+
 ## Upgrading from herdr-orchestra
 
 Run the new installer again. It copies `~/.herdr-orchestra/config.json` to `~/.herchestra/config.json` if the new file is missing. With `claude` available, it also replaces the old plugin and marketplace unless you pass `--skip-plugin` or `-SkipPlugin`.
