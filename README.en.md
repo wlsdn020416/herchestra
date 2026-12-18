@@ -79,6 +79,7 @@ Use `--role` with `claude` or `codex`. Run `herchestra roles` to check installat
 | `docs` | Write and synchronize docs across languages |
 | `researcher` | Gather evidence from code and docs (read-only) |
 | `security` | Check permissions, secret exposure and command injection (read-only) |
+| `product` | Plan the problem, users, requirements and MVP scope (no code changes) |
 
 ```sh
 herchestra spawn codex docs --worktree --role docs --tier small "Fix typos in README.md and commit"

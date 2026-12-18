@@ -125,9 +125,9 @@ node "$HOME/.herchestra/bin/herchestra.mjs" spawn codex frontend --orchestrator 
 
 ### Pick a role per task
 
-Run `node "$HOME/.herchestra/bin/herchestra.mjs" roles` and pick one role per task. Pass it with `--role <role>`. Roles: `worker` (implements), `frontend` (UI), `tester` (tests), `docs` (docs), `reviewer` and `security` (read-only review of a pinned diff), `researcher` (read-only investigation), `orchestrator` (a work stream).
+Run `node "$HOME/.herchestra/bin/herchestra.mjs" roles` and pick one role per task. Pass it with `--role <role>`. Roles: `worker` (implements), `frontend` (UI), `tester` (tests), `docs` (docs), `reviewer` and `security` (read-only review of a pinned diff), `researcher` (read-only investigation), `product` (planning documents: problem, users, requirements, MVP scope; no code), `orchestrator` (a work stream).
 
-- Spawn code-writing workers with `--worktree --role worker` (or `frontend`, `tester`, `docs`). The role carries the scope, commit and report rules, so the task text only needs the goal, files, done criteria and checks.
+- Spawn workers that write files with `--worktree --role worker` (or `frontend`, `tester`, `docs`, or `product` for planning documents). The role carries the scope, commit and report rules, so the task text only needs the goal, files, done criteria and checks.
 - `reviewer`, `researcher` and `security` always run with `--readonly`.
 - Any role runs on `claude` or `codex`. `opencode` cannot take `--role` yet: spawn it without one.
 - Check `warning` in the spawn JSON: a role that is not installed is passed directly; tell the user to run `herchestra install` again.
@@ -139,7 +139,7 @@ node "$HOME/.herchestra/bin/herchestra.mjs" spawn codex api-auth --worktree --ro
 node "$HOME/.herchestra/bin/herchestra.mjs" spawn claude landing-ui --worktree --role frontend --tier small "Restyle web/landing.html and web/landing.css. Only those two files. Commit on your branch. Done when the page renders without console errors."
 ```
 
-- `--worktree` creates `../<repo>-wt-<name>` on branch `orch/<name>` and blocks `git push` there with a worktree-only pre-push hook (`--allow-push` to permit; `--no-verify` can still bypass it). Use it for every worker that writes code when more than one worker runs. Read-only workers (review, research) can skip it.
+- `--worktree` creates `../<repo>-wt-<name>` on branch `orch/<name>` and blocks `git push` there with a worktree-only pre-push hook (`--allow-push` to permit; `--no-verify` can still bypass it). Use it for every worker that writes files (code, or planning documents for `product`) when more than one worker runs. Read-only workers (review, research) can skip it.
 - Ask writing workers to commit on their branch; `node "$HOME/.herchestra/bin/herchestra.mjs" merge` refuses a worktree with uncommitted changes.
 - Claude workers get the exact `node "<absolute path to herchestra.mjs>" report` prefix and the `hc send` fallback pre-approved.
 - Add `--readonly` for reviews and research. Write only under the main repository’s `.orchestra/reports/`. Check `readonly` in the spawn JSON. Claude reports `"enforced"` through tool permissions. Tell read-only Claude workers to create and update report and review files only with Write/Edit tools, never through the shell. Limit their shell use to pre-approved commands. Claude pre-approves reads, Git inspection, `npm pack --dry-run --ignore-scripts`, report writes, reporting commands, `gh pr list`, `gh pr view`, `gh pr diff`, `gh pr checks`, `gh pr review <n> --comment` and `gh pr comment` for new comments. Check for other approval requests with `node "$HOME/.herchestra/bin/herchestra.mjs" read <name>`. Codex and OpenCode report `"advisory"`. The Codex sandbox blocked `hc send` on Windows. Add `--require-enforced` to reject advisory workers before launch.

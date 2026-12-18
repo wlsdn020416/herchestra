@@ -79,6 +79,7 @@ Windows, macOS, Linux에서 같은 명령을 씁니다. 업데이트할 때도 �
 | `docs` | 저장소의 언어별 문서 작성과 동기화 |
 | `researcher` | 코드와 문서에서 근거 조사 (읽기 전용) |
 | `security` | 권한, 비밀 정보 노출, 명령 주입 점검 (읽기 전용) |
+| `product` | 문제 정의, 사용자, 요구사항, MVP 범위 기획 (코드 수정 안 함) |
 
 ```sh
 herchestra spawn codex docs --worktree --role docs --tier small "README.md의 오탈자를 고치고 커밋해 줘"
