@@ -72,15 +72,16 @@ function sanitizeForBatch(task) {
 const shellRules = (cmds, suffix = ':*') => cmds.flatMap(c => [`Bash(${c}${suffix})`, `PowerShell(${c}${suffix})`]);
 const CLAUDE_READONLY = ['Read', 'Grep', 'Glob',
   ...shellRules(['npm pack --dry-run --ignore-scripts'], ''),
-  ...shellRules(['git log', 'git diff', 'git show', 'git status', 'git ls-files', 'git grep',
+  ...shellRules(['git log', 'git diff', 'git show', 'git status', 'git ls-files',
     'gh pr list', 'gh pr view', 'gh pr diff', 'gh pr checks', 'gh pr comment']),
   // A trailing space + wildcard after another wildcard requires an argument.
   ...shellRules(['gh pr review * --comment', 'gh pr review * --comment *'], '')];
 
 // git diff/log/show write anywhere with --output: deny it, deny rules win over allow rules.
 const CLAUDE_READONLY_DENY = shellRules(['git * --output *', 'git *--output=*',
-  // git grep can launch an arbitrary pager, including with an attached argument.
-  'git grep* -O*', 'git grep* --open-files-in-pager*',
+  // git grep -O runs any program, also bundled (-nO<cmd>): deny git grep outright so it fails
+  // at once instead of stopping at an approval prompt. Reviewers use the Grep tool.
+  'git grep*',
   // Wildcards can span flags. Never grant another review action alongside --comment.
   'gh pr review* --approve*', 'gh pr review* -a*', 'gh pr review* --request-changes*', 'gh pr review* -r*',
   'gh pr comment* --delete-last*', 'gh pr comment* --edit-last*'], '');
@@ -358,8 +359,8 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
   }
   if (readonly) task += `\n- Read-only task: write only under ${reports}. This overrides any other output location above.`;
   if (readonly === 'enforced' && agent === 'claude') {
-    task += '\n- Search and read with Read, Grep and Glob. Create and update files with the Write/Edit tools only, never the shell (including heredocs and redirection).';
-    task += '\n- Run only these pre-approved shell commands, one at a time without pipes: git log/diff/show/status/ls-files, git grep, npm pack --dry-run --ignore-scripts, gh pr list/view/diff/checks/comment, gh pr review <n> --comment and the reporting commands.';
+    task += '\n- Search and read with Read, Grep and Glob (git grep is denied; use the Grep tool). Create and update files with the Write/Edit tools only, never the shell (including heredocs and redirection).';
+    task += '\n- Run only these pre-approved shell commands, one at a time without pipes: git log/diff/show/status/ls-files, npm pack --dry-run --ignore-scripts, gh pr list/view/diff/checks/comment, gh pr review <n> --comment and the reporting commands.';
   }
 
   // Codex stops at a "Trust this folder?" dialog for repositories it has not trusted yet.
