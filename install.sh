@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # Install the herchestra skills for Claude Code, Codex and OpenCode (macOS / Linux).
-#   ./install.sh                 skills only
+#   ./install.sh                 default install
 #   ./install.sh --full-access   skills + Codex/OpenCode run without approval prompts
 #   ./install.sh --skip-plugin   do not register the Claude Code plugin
 # TARGET_HOME=/some/dir ./install.sh   install into another home (plugin step skipped)
@@ -35,6 +35,17 @@ copy_skills() {
 
 backup() { if [ -f "$1" ]; then cp "$1" "$1.bak-$STAMP"; note "backup: $1.bak-$STAMP"; fi; }
 
+copy_theme() {
+  mkdir -p "$1/layouts" "$1/themes" "$1/mods"
+  for kind in layouts themes; do
+    cp "$REPO/herdr/$kind/herchestra.json" "$1/$kind/"
+  done
+  for mod in "$REPO"/herdr/mods/herchestra-*; do
+    [ -d "$mod" ] || continue
+    cp -R "$mod" "$1/mods/"
+  done
+}
+
 # 1. Codex and OpenCode skills
 step 'Codex skills';    copy_skills "$TARGET_HOME/.codex/skills"
 step 'OpenCode skills'; copy_skills "$TARGET_HOME/.config/opencode/skills"
@@ -55,6 +66,7 @@ if [ "$(cd "$DEST" && pwd -P)" != "$(cd "$REPO" && pwd -P)" ]; then
   # Recreate lib/ so modules removed in a newer release do not linger.
   rm -rf "${ORCH_BIN:?}/lib"
   cp -R "$REPO"/bin/. "$ORCH_BIN/"
+  copy_theme "$DEST/herdr"
   cp -R "$REPO/install.sh" "$REPO/skills" "$DEST/"
   mkdir -p "$DEST/opencode-plugin"
   cp "$REPO/opencode-plugin/orch-status.js" "$DEST/opencode-plugin/"
@@ -67,6 +79,14 @@ fi
 if [ -d "$LEGACY" ]; then note "$LEGACY can be removed after you verify the new installation."; fi
 note "$ORCH_BIN (run: node \"$ORCH_BIN/herchestra.mjs\" help, or add $ORCH_BIN to PATH)"
 command -v node >/dev/null 2>&1 || note 'warning: node is not on PATH; herchestra needs Node 18+'
+
+app_home=${HERDR_APP_HOME:-$TARGET_HOME/.config/herdr-app}
+if [ -d "$app_home" ]; then
+  copy_theme "$app_home"
+  note "Herdr theme installed in $app_home (enable with herchestra theme on)"
+else
+  note "Herdr theme skipped: no Herdr home at $app_home"
+fi
 
 # 2. Claude Code plugin
 MARKETPLACE=wlsdn020416/herchestra

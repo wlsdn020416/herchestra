@@ -13,6 +13,7 @@ const manifest = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'
 test('npm exposes herchestra and its orch alias and matches the Claude Code manifests', () => {
   const plugin = JSON.parse(readFileSync(path.join(root, '.claude-plugin/plugin.json'), 'utf8'));
   const marketplace = JSON.parse(readFileSync(path.join(root, '.claude-plugin/marketplace.json'), 'utf8'));
+  for (const dir of ['layouts', 'themes', 'mods']) assert.ok(manifest.files.includes('herdr/' + dir + '/'));
   assert.equal(manifest.name, 'herchestra');
   assert.deepEqual(manifest.bin, { herchestra: 'bin/herchestra.mjs', orch: 'bin/orch.mjs' });
   assert.equal(manifest.repository.url, 'git+https://github.com/wlsdn020416/herchestra.git');
@@ -29,6 +30,7 @@ test('npm entry installs from a package directory into a temporary home', t => {
   const pkg = path.join(cwd, 'node_modules', manifest.name);
   mkdirSync(pkg, { recursive: true });
   for (const file of ['package.json', ...manifest.files]) {
+    if (file.startsWith('herdr/')) continue;
     cpSync(path.join(root, file), path.join(pkg, file), { recursive: true });
   }
 
@@ -60,16 +62,27 @@ test('npm tarball excludes development files and installs into a temporary home'
   if (tar.error?.code === 'ENOENT') return t.skip('tar unavailable');
   assert.equal(tar.status, 0, tar.error?.message || tar.stderr);
   const pkg = path.join(cwd, 'package');
-  for (const dir of ['tests', '.github', '.orchestra']) {
+  for (const dir of ['tests', '.github', '.orchestra', 'herdr/art', 'herdr/preview.png']) {
     assert.ok(!existsSync(path.join(pkg, dir)), `Unexpected tarball entry: ${dir}`);
   }
   checkPackage(cwd, pkg);
 });
 
+function themeFixture(pkg) {
+  for (const file of ['layouts/herchestra.json', 'themes/herchestra.json', 'mods/herchestra-test/main.js',
+    'layouts/main.json', 'themes/main.json', 'mods/other/main.js', 'art/make-art.mjs', 'preview.png', 'RECIPE.md']) {
+    const target = path.join(pkg, 'herdr', file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, 'fixture');
+  }
+}
+
 function checkPackage(cwd, pkg) {
+  themeFixture(pkg);
+  const app = path.join(cwd, 'Herdr home');
   const home = path.join(cwd, 'fake home');
   mkdirSync(home);
-  const env = { ...process.env, HOME: home, USERPROFILE: home, TARGET_HOME: home };
+  const env = { ...process.env, HOME: home, USERPROFILE: home, TARGET_HOME: home, HERDR_APP_HOME: app };
   const { bin } = JSON.parse(readFileSync(path.join(pkg, 'package.json'), 'utf8'));
   const entry = path.join(pkg, bin.herchestra);
   function run(script, args, status = 0) {
@@ -95,6 +108,11 @@ function checkPackage(cwd, pkg) {
   mkdirSync(path.dirname(legacy));
   writeFileSync(legacy, '{"legacy":true}');
   const first = run(entry, ['install', '--skip-plugin']);
+  assert.match(first, /Herdr theme skipped/);
+  assert.ok(!existsSync(app));
+  mkdirSync(path.join(app, 'layouts'), { recursive: true });
+  writeFileSync(path.join(app, 'layouts/main.json'), 'keep');
+  writeFileSync(path.join(app, 'layouts/herchestra.json'), 'old');
   assert.match(first, /Claude Code plugin: skipped/);
   assert.match(first, /\.herdr-orchestra can be removed/);
   assert.equal(readFileSync(current, 'utf8'), '{"legacy":true}');
@@ -122,6 +140,13 @@ function checkPackage(cwd, pkg) {
   assert.ok(!existsSync(codex) && !existsSync(opencode));
   run(installed, ['install', '--full-access', '--skip-plugin']);
   assert.equal(run(installed, ['--version']), VERSION);
+  for (const file of ['layouts/herchestra.json', 'themes/herchestra.json', 'mods/herchestra-test/main.js']) {
+    assert.equal(readFileSync(path.join(app, file), 'utf8'), 'fixture');
+  }
+  assert.equal(readFileSync(path.join(app, 'layouts/main.json'), 'utf8'), 'keep');
+  for (const file of ['themes/main.json', 'mods/other', 'art', 'preview.png', 'RECIPE.md']) {
+    assert.ok(!existsSync(path.join(app, file)), file);
+  }
   assert.equal(readFileSync(current, 'utf8'), '{"keep":true}');
   assert.equal(readFileSync(legacy, 'utf8'), '{"legacy":true}');
   assert.match(readFileSync(codex, 'utf8'), /approval_policy = "never"/);
