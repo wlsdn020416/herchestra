@@ -316,12 +316,12 @@ herchestra spawn claude sec --role security "main...orch/api 의 diff를 검사�
 ```
 
 - 원본은 저장소의 `roles/<역할>.md` 하나입니다. Claude Code 플러그인 에이전트(`agents/herchestra-<역할>.md`)와 Codex 프로필(`roles/codex/herchestra-<역할>.config.toml`)은 `node scripts/build-roles.mjs`로 생성하며, 테스트가 원본과 일치하는지 확인합니다.
-- Claude Code: 작업자는 `--agent herchestra:<역할>`로 시작합니다. 에이전트 파일은 도구나 권한을 추가하지 않으므로 `--readonly` 권한은 그대로입니다.
+- Claude Code: 작업자는 `--agent herchestra:<역할>`로 시작합니다. 에이전트 파일은 도구나 권한을 추가하지 않습니다. 읽기 전용 역할(`reviewer`, `researcher`, `security`)은 `--agent` 대신 `--append-system-prompt-file roles/<역할>.md`로 시작하므로 권한이 일반 `--readonly`와 똑같습니다.
 - Codex: 설치 스크립트가 `~/.codex`(또는 `CODEX_HOME`)에 `herchestra-*.config.toml` 프로필만 쓰고, 작업자는 `-p herchestra-<역할>`로 시작합니다. 프로필에는 `developer_instructions`만 있어 사용자 설정과 `--tier`가 그대로 적용됩니다. 사용자의 `config.toml`은 건드리지 않습니다. Codex가 없으면 이 단계를 건너뜁니다.
-- 설치된 사본이 없거나 원본과 다르면 Claude는 `--append-system-prompt-file`로, Codex는 첫 메시지 앞에 역할 내용을 붙여 실행하고 경고를 냅니다. `herchestra install`을 다시 실행하면 해결됩니다.
+- 설치된 사본이 없거나 원본과 다르면 Claude는 `--append-system-prompt-file`로, Codex는 첫 메시지 앞에 역할 내용을 붙여 실행하고 경고를 냅니다. 이때 보고 지시와 읽기 전용 경계는 역할 내용보다 앞에 둡니다. Claude 에이전트는 플러그인에 들어 있으므로 `claude plugin update herchestra@herchestra`(또는 `install.ps1`/`install.sh`)로 플러그인을 갱신한 뒤 Claude Code를 다시 시작하세요. Codex 프로필은 `herchestra install`로 다시 설치합니다.
 - `reviewer`, `researcher`, `security`는 항상 `--readonly`로 실행됩니다. `--orchestrator`는 `--role`이 없으면 `--role orchestrator`를 뜻합니다(claude, codex). `--role` 없이 띄운 작업자는 이전과 똑같이 동작합니다. `--worktree` 작업자에 `--role worker`를 기본으로 붙이는 것은 아직 하지 않습니다. 필요하면 직접 지정하세요.
 
-Claude Code 세션 안에서도 서브에이전트로 부를 수 있습니다. 플러그인 에이전트 이름은 `herchestra:<역할>`이고, @-멘션에는 `(agent)`가 붙습니다. Agent 도구에서는 `subagent_type`에 `herchestra:<역할>`을 씁니다.
+Claude Code 세션 안에서도 서브에이전트로 부를 수 있습니다. 플러그인 에이전트 이름은 `herchestra:<역할>`이고, @-멘션에는 `(agent)`가 붙습니다. Agent 도구에서는 `subagent_type`에 `herchestra:<역할>`을 씁니다. 읽기 전용 역할은 서브에이전트로 불러도 읽기 전용입니다. 에이전트 파일의 `tools`가 Read, Grep, Glob만 허용하므로 셸 명령이나 파일 쓰기 없이 결과를 마지막 메시지로 돌려줍니다.
 
 ```text
 @"herchestra:orchestrator (agent)" bin/lib/를 모듈 둘로 나누는 작업을 계획하고 작업자를 띄워 주세요
