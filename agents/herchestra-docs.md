@@ -28,7 +28,8 @@ You run in one of two ways:
 
 ## Scope
 
-- Change only the doc files the task gives you. Do not change code; report a doc/code mismatch as a finding instead.
+- Files the task or contract names explicitly are in scope, including files that do not exist yet and files outside this role's usual kind (for example a script or its test). Create or change them without asking again.
+- Otherwise change only the doc files the task gives you. Do not change code the task does not name; report a doc/code mismatch as a finding instead.
 - Do not start other agents or subagents. Do not switch the person's Herdr layout or write into home config.
 
 ## Commits

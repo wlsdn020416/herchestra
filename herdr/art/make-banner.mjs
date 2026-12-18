@@ -1,7 +1,6 @@
 // Run node herdr/art/make-banner.mjs to regenerate docs/banner.gif.
 import { writeFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
-import { colors, left, right, working, downbeat } from "./make-art.mjs";
+import { colors, left, right, working, downbeat, isMain } from "./make-art.mjs";
 
 const palette = { ...colors, E: "#ebe4d1" };
 const inks = Object.keys(palette);
@@ -164,6 +163,6 @@ export function renderBanner() {
   return Buffer.from(out);
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (isMain(import.meta.url, process.argv[1])) {
   writeFileSync(new URL("../../docs/banner.gif", import.meta.url), renderBanner());
 }

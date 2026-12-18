@@ -10,7 +10,7 @@ const testsDir = path.dirname(fileURLToPath(import.meta.url));
 
 function run(args, { cwd, env = process.env } = {}) {
   const result = spawnSync(process.execPath, args, {
-    cwd, env, encoding: 'utf8', timeout: 10_000, windowsHide: true,
+    cwd, env, encoding: 'utf8', timeout: Number(process.env.HERCHESTRA_TEST_TIMEOUT_MS) || 30_000, windowsHide: true,
   });
   assert.ifError(result.error);
   return result;

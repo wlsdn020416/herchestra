@@ -2,10 +2,20 @@
 // . transparent, S stage, C chrome, B border, V velvet, R curtain folds,
 // r vermilion, G gold, g brass, Y light, W ivory, H silver, h hair shadow,
 // F skin, f blush, K ink, J jacket, L lapel, A piping, M mint, o rosewood.
-import { mkdirSync, writeFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-export { colors, left, right, working, downbeat };
+export { colors, left, right, working, downbeat, isMain };
+
+// True when the module is the script being run, also through a symlinked path.
+function isMain(moduleUrl, argv1) {
+  if (!argv1) return false;
+  try {
+    return realpathSync(argv1) === realpathSync(fileURLToPath(moduleUrl));
+  } catch {
+    return pathToFileURL(argv1).href === moduleUrl;
+  }
+}
 
 const colors = {
   S: "#0e1322", C: "#161c2e", B: "#2c3553", V: "#542338", R: "#94394b",
@@ -262,7 +272,7 @@ ${content}
   writeFileSync(new URL(`${name}.svg`, folder), svg);
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (isMain(import.meta.url, process.argv[1])) {
   for (const [name, grid] of Object.entries({ violin, trumpet, cello, snare })) {
     if (grid.length !== 16) throw new Error(`Expected 16 rows for ${name}`);
     write("icons", name, 16, 16, pixels(grid, 16));
