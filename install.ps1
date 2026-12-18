@@ -90,7 +90,9 @@ if (-not $sameBin) {
   $orchLib = Join-Path $orchBin 'lib'
   if (Test-Path -LiteralPath $orchLib) { Remove-Item -LiteralPath $orchLib -Recurse -Force }
   Copy-Item (Join-Path $repo 'bin\*') $orchBin -Recurse -Force
-  Copy-Item -LiteralPath $PSCommandPath, $skills -Destination $dest -Recurse -Force
+  $destRoles = Join-Path $dest 'roles'
+  if (Test-Path -LiteralPath $destRoles) { Remove-Item -LiteralPath $destRoles -Recurse -Force }
+  Copy-Item -LiteralPath $PSCommandPath, $skills, (Join-Path $repo 'roles') -Destination $dest -Recurse -Force
   Copy-HerchestraTheme (Join-Path $dest 'herdr') 'icons\herchestra'
   $pluginDir = Join-Path $dest 'opencode-plugin'
   New-Item -ItemType Directory -Force $pluginDir | Out-Null
@@ -113,6 +115,20 @@ if (Test-Path -LiteralPath $appHome -PathType Container) {
   Write-Note "Herdr theme installed in $appHome (enable with herchestra theme on)"
 } else {
   Write-Note "Herdr theme skipped: no Herdr home at $appHome"
+}
+
+# 1c. Codex role profiles (codex -p herchestra-<role>). Only herchestra-* files are written.
+if (($TargetHome -eq $HOME) -and $env:CODEX_HOME) { $codexDir = $env:CODEX_HOME } else { $codexDir = Join-Path $TargetHome '.codex' }
+if (Get-Command codex -ErrorAction SilentlyContinue) {
+  Write-Step 'Codex role profiles'
+  New-Item -ItemType Directory -Force $codexDir | Out-Null
+  foreach ($profile in Get-ChildItem -LiteralPath (Join-Path $repo 'roles\codex') -File -Filter 'herchestra-*.config.toml' |
+      Where-Object { $_.Name -clike 'herchestra-*.config.toml' }) {
+    Copy-Item -LiteralPath $profile.FullName -Destination $codexDir -Force
+    Write-Note "$($profile.Name) -> $codexDir"
+  }
+} else {
+  Write-Step 'Codex role profiles: skipped (codex not found; run herchestra install again after installing Codex)'
 }
 
 # 2. Claude Code plugin

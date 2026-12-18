@@ -11,6 +11,7 @@ import { cmdTier, cmdModels } from './lib/tier.mjs';
 import { cmdDoctor } from './lib/doctor.mjs';
 import { cmdSpawn } from './lib/spawn.mjs';
 import { cmdReview, REVIEW_LARGE_FROM } from './lib/review.mjs';
+import { cmdRoles } from './lib/roles.mjs';
 
 const HELP = `herchestra ${VERSION}
 Orchestrate coding agents in the Herdr desktop app.
@@ -38,6 +39,9 @@ usage:
       --hidden           no pane (background worker)
       --orchestrator     start a sub-orchestrator for a large work stream: own worktree, own tab,
                          may run its own workers and merge them into its branch (one level only)
+      --role <role>      apply a role preset (see herchestra roles); claude and codex only.
+                         reviewer, researcher and security imply --readonly.
+                         --orchestrator implies --role orchestrator for claude and codex
       --readonly         write only in the main repo's .orchestra/reports/
                          Claude uses tool permissions; Codex and OpenCode are advisory
       --require-enforced refuse advisory --readonly workers before launch
@@ -72,6 +76,8 @@ usage:
                                         --all covers this terminal and legacy workers
                                         --any includes workers owned by other terminals
                                         stop workers, remove clean worktrees, close the orch tab
+  herchestra roles [list] [--json]      role presets: description, when to use, where installed
+                                        for Claude and Codex and whether that copy matches the source
   herchestra models                     model per agent and tier, and where to configure them
   herchestra tier                       effective table: agent, tier, model, effort and source (default, user, repo)
   herchestra tier set <agent> <tier> <model> [--effort low|medium|high|xhigh] [--repo] [--no-check]
@@ -97,6 +103,7 @@ switch (cmd) {
   case 'cleanup': cmdCleanup(argv); break;
   case 'diff': cmdDiff(argv); break;
   case 'review': cmdReview(argv); break;
+  case 'roles': cmdRoles(argv); break;
   case 'merge': cmdMerge(argv); break;
   case 'models': cmdModels(); break;
   case 'tier': cmdTier(argv); break;

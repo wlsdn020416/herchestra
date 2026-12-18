@@ -20,7 +20,7 @@ If `HC_TERMINAL_ID` is empty you are not inside Herdr: say so and stop.
 
 | Command | What it does |
 |---|---|
-| `node "$HOME/.herchestra/bin/herchestra.mjs" spawn <agent> <name> [--tier small\|medium\|large] [--model M] [--worktree] [--readonly [--require-enforced]] [--orchestrator] [--tab auto\|here\|new\|<id>] [--hidden] <task>` | start a worker with its first task and the report protocol appended |
+| `node "$HOME/.herchestra/bin/herchestra.mjs" spawn <agent> <name> [--role <role>] [--tier small\|medium\|large] [--model M] [--worktree] [--readonly [--require-enforced]] [--orchestrator] [--tab auto\|here\|new\|<id>] [--hidden] <task>` | start a worker with its first task and the report protocol appended |
 | `node "$HOME/.herchestra/bin/herchestra.mjs" report <name> <DONE\|STUCK\|QUESTION> <summary...> [--to <terminal>] [--body-file <file>]` | save a numbered report and send its path to the orchestrator |
 | `node "$HOME/.herchestra/bin/herchestra.mjs" status [--brief] [--json]` | workers, terminals, hc status, branches, latest reports |
 | `node "$HOME/.herchestra/bin/herchestra.mjs" send <name> <text>` | message a worker (adds the Enter Codex sometimes needs) |
@@ -32,6 +32,7 @@ If `HC_TERMINAL_ID` is empty you are not inside Herdr: say so and stop.
 | `node "$HOME/.herchestra/bin/herchestra.mjs" review list` | check which review files exist |
 | `node "$HOME/.herchestra/bin/herchestra.mjs" review collect <id> [--json]` | group findings and write the review report |
 | `node "$HOME/.herchestra/bin/herchestra.mjs" merge <name> [--check "<cmd>"]` | merge its branch with `--no-ff`, abort on conflict, then run the check |
+| `node "$HOME/.herchestra/bin/herchestra.mjs" roles` | role presets: description, when to use each, install state |
 | `node "$HOME/.herchestra/bin/herchestra.mjs" models` | the model behind each agent and tier, and where to configure it |
 | `node "$HOME/.herchestra/bin/herchestra.mjs" tier [set\|unset ...]` | show or change the model per agent and tier |
 | `node "$HOME/.herchestra/bin/herchestra.mjs" cleanup <name...>\|--all [--force]` | stop workers, remove clean worktrees (branches kept), close the orch tab |
@@ -115,16 +116,27 @@ node "$HOME/.herchestra/bin/herchestra.mjs" spawn codex frontend --orchestrator 
 - **2-4 workers.** More makes merging and verifying the bottleneck and fills your context.
 - **Split by file ownership**: give each piece folders or files that no other piece touches. If two pieces must touch the same file, run them one after the other.
 - **Fix the contracts first**: when pieces meet (a function one writes and another calls, a file path, a data format), write the exact names and shapes into both tasks.
-- For each piece decide: agent, tier (or model), name (`a-z0-9-_`, max 32), files it may change, what "done" means, and the check that proves it (for example "done when `npm test` passes, then commit").
+- For each piece decide: role, agent, tier (or model), name (`a-z0-9-_`, max 32), files it may change, what "done" means, and the check that proves it (for example "done when `npm test` passes, then commit").
 - Choose at least two distinct reviewers who did not build the piece. Ask the user if authorship is unclear.
 - Assign each worker a counterexample and related tests. Require their results before DONE. Leave full verification optional for workers.
 - Tell the user the plan in a few lines (workers, agents, tiers, reviewers) before launching more than one worker.
 
 ## 2. Launch
 
+### Pick a role per task
+
+Run `node "$HOME/.herchestra/bin/herchestra.mjs" roles` and pick one role per task. Pass it with `--role <role>`. Roles: `worker` (implements), `frontend` (UI), `tester` (tests), `docs` (docs), `reviewer` and `security` (read-only review of a pinned diff), `researcher` (read-only investigation), `orchestrator` (a work stream).
+
+- Spawn code-writing workers with `--worktree --role worker` (or `frontend`, `tester`, `docs`). The role carries the scope, commit and report rules, so the task text only needs the goal, files, done criteria and checks.
+- `reviewer`, `researcher` and `security` always run with `--readonly`.
+- Any role runs on `claude` or `codex`. `opencode` cannot take `--role` yet: spawn it without one.
+- Check `warning` in the spawn JSON: a role that is not installed is passed directly; tell the user to run `herchestra install` again.
+- Inside a Claude Code session the same roles are subagents: `@"herchestra:<role> (agent)"` or the Agent tool with `subagent_type: herchestra:<role>`.
+
+
 ```sh
-node "$HOME/.herchestra/bin/herchestra.mjs" spawn opencode api-auth --worktree --tier medium "Add token refresh to src/auth/. Only change files in src/auth/ and tests/auth/. Commit on your branch. Done when npm test passes."
-node "$HOME/.herchestra/bin/herchestra.mjs" spawn codex landing-ui --worktree --tier small "Restyle web/landing.html and web/landing.css. Only those two files. Commit on your branch. Done when the page renders without console errors."
+node "$HOME/.herchestra/bin/herchestra.mjs" spawn codex api-auth --worktree --role worker --tier medium "Add token refresh to src/auth/. Only change files in src/auth/ and tests/auth/. Commit on your branch. Done when npm test passes."
+node "$HOME/.herchestra/bin/herchestra.mjs" spawn claude landing-ui --worktree --role frontend --tier small "Restyle web/landing.html and web/landing.css. Only those two files. Commit on your branch. Done when the page renders without console errors."
 ```
 
 - `--worktree` creates `../<repo>-wt-<name>` on branch `orch/<name>` and blocks `git push` there with a worktree-only pre-push hook (`--allow-push` to permit; `--no-verify` can still bypass it). Use it for every worker that writes code when more than one worker runs. Read-only workers (review, research) can skip it.

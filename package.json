@@ -8,7 +8,15 @@
     "type": "git",
     "url": "git+https://github.com/wlsdn020416/herchestra.git"
   },
-  "keywords": ["herdr", "hc", "orchestration", "multi-agent", "claude-code", "codex", "opencode"],
+  "keywords": [
+    "herdr",
+    "hc",
+    "orchestration",
+    "multi-agent",
+    "claude-code",
+    "codex",
+    "opencode"
+  ],
   "type": "module",
   "engines": {
     "node": ">=18"
@@ -20,6 +28,8 @@
   "files": [
     ".claude-plugin/",
     "bin/",
+    "agents/",
+    "roles/",
     "commands/",
     "herdr/layouts/",
     "herdr/themes/",

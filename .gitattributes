@@ -4,3 +4,5 @@
 bin/orch text eol=lf
 *.ps1 text eol=crlf
 *.cmd text eol=crlf
+roles/** text eol=lf
+agents/*.md text eol=lf

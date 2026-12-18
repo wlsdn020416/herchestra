@@ -20,6 +20,7 @@ It ships as:
 | `bin/lib/` | `herchestra` modules (`.mjs`); `VERSION` lives in `bin/lib/constants.mjs`. |
 | `skills/herdr-app/SKILL.md` | How to drive Herdr with `herdr-app` and `hc` |
 | `skills/orchestrate/SKILL.md` | The orchestration workflow, tier rubric and rules for workers |
+| `roles/*.md` | Role presets, the single source. `node scripts/build-roles.mjs` generates `agents/herchestra-*.md` (Claude Code plugin agents) and `roles/codex/herchestra-*.config.toml` (Codex profiles); never edit those by hand. |
 | `commands/*.md` | Claude Code slash commands (`/herchestra:orchestrate`, `:review`, `:status`, `:cleanup`) |
 | `opencode-plugin/` | OpenCode status plugin and its README |
 | `package.json`, `install.mjs` | npm package `herchestra` and the installer used by `herchestra install`. |
