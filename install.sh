@@ -116,13 +116,17 @@ elif command -v claude >/dev/null 2>&1; then
     note 'already installed: updating herchestra@herchestra'
     claude plugin update herchestra@herchestra || note 'Could not update herchestra@herchestra. Run: claude plugin update herchestra@herchestra'
   fi
-  if ! plugins=$(claude plugin list --json); then
-    note 'Could not check for the legacy Claude Code plugin.'
-  else
+  # Same as install.ps1: print the version when the list succeeds, and remove the legacy
+  # plugin only from a successful list.
+  if plugins=$(claude plugin list --json); then
     version=$(printf '%s' "$plugins" | tr -d '\n' | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"herchestra@herchestra"[^}]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
     if [ -n "$version" ]; then note "herchestra@herchestra version: $version"; fi
+    list_ok=1
+  else
+    note 'Could not check for the legacy Claude Code plugin.'
+    list_ok=0
   fi
-  if [ -n "${plugins:-}" ] && printf '%s\n' "$plugins" | grep -Eq '"id"[[:space:]]*:[[:space:]]*"herchestra@herchestra"' &&
+  if [ "$list_ok" = 1 ] && printf '%s\n' "$plugins" | grep -Eq '"id"[[:space:]]*:[[:space:]]*"herchestra@herchestra"' &&
        printf '%s\n' "$plugins" | grep -Eq '"id"[[:space:]]*:[[:space:]]*"herdr-orchestra@herdr-orchestra"'; then
     if claude plugin uninstall herdr-orchestra@herdr-orchestra; then
       note 'Uninstalled herdr-orchestra@herdr-orchestra'

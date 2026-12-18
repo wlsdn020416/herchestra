@@ -149,59 +149,117 @@ export function cmdStatus(argv) {
   for (const r of rows) console.log(line(r));
 }
 
+// ORCH_TEST_SEND_* are test-only knobs, like ORCH_TEST_POLL_MS: not a user setting.
+function msEnv(name, fallback) {
+  const raw = process.env[name];
+  const n = Number(raw);
+  return raw !== undefined && raw !== '' && Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+// The draft is pending while its end is still in the input box: the last non-empty lines of
+// the screen (Codex draws the composer and its footer at the bottom). Whitespace is dropped so
+// a wrapped line still matches. A copy higher up in the transcript does not count.
+const INPUT_LINES = 3;
+const squash = s => s.replace(/\s+/g, '');
+function draftPending(screen, text) {
+  const tail = squash(text).slice(-12);
+  if (!tail) return false;
+  const zone = screen.split(/\r?\n/).filter(line => line.trim()).slice(-INPUT_LINES).join('');
+  return squash(zone).includes(tail);
+}
+
 export function cmdSend(argv) {
   const [name, ...rest] = argv;
   if (!name || !rest.length) die('usage: herchestra send <name> <text...>');
   const state = loadState();
   const w = worker(state, name);
   const text = rest.join(' ');
-  const res = runJson('hc', ['send', '--json', w.terminal, text], { allowFail: true });
-  if (!res) die(`hc send to ${w.terminal} failed`);
+  const timeout = msEnv('ORCH_TEST_SEND_TIMEOUT_MS', 30000);
+  const poll = msEnv('ORCH_TEST_SEND_POLL_MS', 500) || 1;
+  const settle = msEnv('ORCH_TEST_SEND_SETTLE_MS', 1500);
+  // One deadline for the whole send: every hc call gets only the time that is left.
+  const deadline = Date.now() + timeout;
+  const left = () => deadline - Date.now();
+  const hc = args => {
+    const ms = left();
+    if (ms <= 0) return { ok: false, out: '', err: 'deadline reached', timedOut: true };
+    return run('hc', args, { allowFail: true, timeout: ms, killSignal: 'SIGKILL' });
+  };
+  const hcJson = args => {
+    const r = hc(args);
+    if (!r.ok) return { ...r, json: null };
+    try { return { ...r, json: JSON.parse(r.out) }; } catch { return { ...r, ok: false, json: null }; }
+  };
+
+  const sent = hcJson(['send', '--json', w.terminal, text]);
+  if (!sent.json) die(sent.timedOut ? `hc send to ${w.terminal} timed out after ${timeout}ms; check with ${CLI_COMMAND} read ${name}` : `hc send to ${w.terminal} failed`);
+  const res = sent.json;
   res.delivered = 'delivered';
   if (w.agent === 'codex' && res.started === false) {
     res.enter_sent = false;
-    const timeout = Number(process.env.ORCH_TEST_SEND_TIMEOUT_MS) || 30000;
-    const poll = Number(process.env.ORCH_TEST_SEND_POLL_MS) || 500;
-    const deadline = Date.now() + timeout;
+    let enters = 0;
+    let lastStatus = null;
     const normalize = s => s.trim().replace(/\s+/g, ' ');
     const prefix = normalize(text).slice(0, 30);
+    const stop = (delivered, reason) => { res.delivered = delivered; res.reason = reason; };
+    // Let Codex draw the pasted text before the first look (it used to get 1.5 s).
+    sleep(Math.max(0, Math.min(settle, left())));
     for (;;) {
-      const terminal = runJson('hc', ['get', w.terminal, '--json'], { allowFail: true });
-      if (!terminal) {
-        res.delivered = 'failed';
-        res.reason = 'cannot check worker status';
+      const got = hcJson(['get', w.terminal, '--json']);
+      if (!got.json) {
+        if (got.timedOut && lastStatus === 'working' && !enters) stop('queued', `worker still working after ${timeout}ms; message remains in input`);
+        else if (got.timedOut) stop('queued', `worker status not available within ${timeout}ms; message may remain in input`);
+        else stop(enters ? 'queued' : 'failed', 'cannot check worker status');
         break;
       }
-      const status = terminal.status?.state ?? terminal.status;
-      if (status === 'working') {
-        const remaining = deadline - Date.now();
-        if (remaining > 0) {
-          sleep(Math.min(poll, remaining));
-          continue;
+      const status = got.json.status?.state ?? got.json.status;
+      lastStatus = status;
+      if (status === 'blocked') { stop('queued', 'worker is blocked'); break; }
+      let screen = null;
+      if (status !== 'working' || enters) {
+        const read = hc(['read', w.terminal, '--lines', '12']);
+        if (!read.ok) {
+          if (read.timedOut) stop('queued', `worker screen not readable within ${timeout}ms; message may remain in input`);
+          else stop(enters ? 'queued' : 'failed', 'cannot read worker screen');
+          break;
         }
-        res.delivered = 'queued';
-        res.reason = `worker still working after ${timeout}ms; message remains in input`;
+        screen = read.out;
+        if (enters && !draftPending(screen, text)) {
+          stop('delivered', 'message left the input box after Enter');
+          break;
+        }
+        if (!enters && status !== 'working' && (!prefix || !normalize(screen).includes(prefix))) {
+          stop('failed', 'message not visible');
+          break;
+        }
+      }
+      if (status === 'working' || enters >= 3) {
+        const remaining = left();
+        if (remaining > 0 && status === 'working') { sleep(Math.min(poll, remaining)); continue; }
+        stop('queued', enters
+          ? `Enter sent ${enters}x but the message is still in the input box`
+          : `worker still working after ${timeout}ms; message remains in input`);
         break;
       }
-      if (status === 'blocked') {
-        res.delivered = 'queued';
-        res.reason = 'worker is blocked';
+      if (left() <= 0) {
+        stop('queued', enters
+          ? `Enter sent ${enters}x but the message is still in the input box`
+          : `no time left to submit within ${timeout}ms; message remains in input`);
         break;
       }
-      const screen = run('hc', ['read', w.terminal, '--lines', '12'], { allowFail: true });
-      if (!screen.ok) {
-        res.delivered = 'failed';
-        res.reason = 'cannot read worker screen';
-      } else if (!prefix || !normalize(screen.out).includes(prefix)) {
-        res.delivered = 'failed';
-        res.reason = 'message not visible';
-      } else {
-        res.enter_sent = run('hc', ['keys', w.terminal, 'enter'], { allowFail: true }).ok;
-        res.delivered = res.enter_sent ? 'delivered' : 'failed';
-        res.reason = res.enter_sent ? 'message visible on screen; Enter sent after worker settled' : 'failed to send Enter';
+      // Idle and the draft is in the input box: press Enter, then look again.
+      const keys = hc(['keys', w.terminal, 'enter']);
+      if (!keys.ok) {
+        // A timed-out key write may or may not have landed: do not press again blindly.
+        if (keys.timedOut) stop('queued', 'hc keys enter timed out; submission not confirmed');
+        else stop(enters ? 'queued' : 'failed', 'failed to send Enter');
+        break;
       }
-      break;
+      enters += 1;
+      res.enter_sent = true;
+      sleep(Math.max(0, Math.min(poll, left())));
     }
+    res.enter_count = enters;
     if (res.delivered !== 'delivered') res.hint = `${CLI_COMMAND} read ${name}`;
   }
   console.log(JSON.stringify(res));
