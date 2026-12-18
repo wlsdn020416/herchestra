@@ -138,12 +138,22 @@ if ($SkipPlugin -or $TargetHome -ne $HOME) {
 } elseif (Get-Command claude -ErrorAction SilentlyContinue) {
   Write-Step 'Claude Code plugin'
   & claude plugin marketplace add $marketplace
-  if ($LASTEXITCODE -ne 0) { Write-Note 'already registered? run: claude plugin marketplace update herchestra' }
+  if ($LASTEXITCODE -ne 0) { Write-Note 'already registered? updating the marketplace instead' }
+  & claude plugin marketplace update herchestra
+  if ($LASTEXITCODE -ne 0) { Write-Note 'Could not update the herchestra marketplace.' }
   & claude plugin install 'herchestra@herchestra'
   if ($LASTEXITCODE -ne 0) {
-    Write-Note 'already installed? run: claude plugin update herchestra@herchestra'
+    Write-Note 'already installed: updating herchestra@herchestra'
+    & claude plugin update 'herchestra@herchestra'
+    if ($LASTEXITCODE -ne 0) { Write-Note 'Could not update herchestra@herchestra. Run: claude plugin update herchestra@herchestra' }
   }
   $plugins = & claude plugin list --json
+  if ($LASTEXITCODE -eq 0) {
+    $flat = ($plugins | Out-String) -replace '\s*\r?\n\s*', ' '
+    if ($flat -cmatch '"id"\s*:\s*"herchestra@herchestra"[^}]*"version"\s*:\s*"([^"]*)"') {
+      Write-Note "herchestra@herchestra version: $($Matches[1])"
+    }
+  }
   if ($LASTEXITCODE -ne 0) {
     Write-Note 'Could not check for the legacy Claude Code plugin.'
   } elseif (($plugins -cmatch '"id"\s*:\s*"herchestra@herchestra"') -and

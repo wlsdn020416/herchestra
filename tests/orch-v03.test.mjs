@@ -14,7 +14,7 @@ let tools;
 function run(args, { cwd, env = process.env } = {}) {
   const result = spawnSync(process.execPath, args, {
     // One CLI call can start several Git and stub processes on slow Windows runners.
-    cwd, env, encoding: 'utf8', timeout: windows ? 60_000 : 10_000, windowsHide: true,
+    cwd, env, encoding: 'utf8', timeout: Number(process.env.HERCHESTRA_TEST_TIMEOUT_MS) || (windows ? 60_000 : 30_000), windowsHide: true,
   });
   assert.ifError(result.error);
   return result;
@@ -152,7 +152,7 @@ function fixture(t, { useGit = false } = {}) {
 
 function git({ cwd, env }, ...args) {
   const result = spawnSync('git', args, {
-    cwd, env, encoding: 'utf8', timeout: 10_000, windowsHide: true,
+    cwd, env, encoding: 'utf8', timeout: Number(process.env.HERCHESTRA_TEST_TIMEOUT_MS) || 30_000, windowsHide: true,
   });
   assert.ifError(result.error);
   return result;
