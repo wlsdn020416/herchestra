@@ -16,16 +16,16 @@
 
 - 예: `refactor/modularize`, `feat/pr-command`, `docs/conventions`
 - `type`은 아래 커밋 타입과 같습니다.
-- orch 작업자 브랜치는 orch가 만드는 `orch/<name>`을 그대로 씁니다. 작업 브랜치 안에서만 쓰고 PR 대상으로 쓰지 않습니다.
+- 작업자 브랜치는 herchestra가 만드는 `orch/<name>`을 그대로 씁니다. 작업 브랜치 안에서만 쓰고 PR 대상으로 쓰지 않습니다.
 
-## orch로 작업하는 순서
+## herchestra로 작업하는 순서
 
-`orch merge`는 메인 체크아웃이 작업자가 시작한 브랜치에 있어야 병합합니다. 그래서 작업 브랜치를 먼저 체크아웃한 뒤 작업자를 띄웁니다.
+`herchestra merge`는 메인 체크아웃이 작업자가 시작한 브랜치에 있어야 병합합니다. 그래서 작업 브랜치를 먼저 체크아웃한 뒤 작업자를 띄웁니다.
 
 1. 오케스트레이터가 메인 체크아웃에서 작업 브랜치를 만들고 체크아웃합니다: `git switch -c <type>/<name> main`
-2. 그 상태에서 `orch spawn ... --worktree`로 작업자를 띄웁니다. 작업자 브랜치 `orch/<name>`은 작업 브랜치에서 갈라집니다.
+2. 그 상태에서 `herchestra spawn ... --worktree`로 작업자를 띄웁니다. 작업자 브랜치 `orch/<name>`은 작업 브랜치에서 갈라집니다.
 3. 작업자는 지정받은 반례와 관련 테스트를 실행하고 자기 worktree의 `orch/<name>`에 커밋합니다. 작업자 단계의 전체 검증은 선택입니다.
-4. 오케스트레이터는 검토한 브랜치를 `orch merge <name> --check "<연결 검사>"`로 하나씩 합칩니다. 매번 변경한 부분이 함께 동작하는지 확인합니다. 이 저장소에서 Claude Code로 오케스트레이션할 때는 `CLAUDE.md`에 따라 연결 검사로 전체 `node --test`를 실행합니다.
+4. 오케스트레이터는 검토한 브랜치를 `herchestra merge <name> --check "<연결 검사>"`로 하나씩 합칩니다. 매번 변경한 부분이 함께 동작하는지 확인합니다. 이 저장소에서 Claude Code로 오케스트레이션할 때는 `CLAUDE.md`에 따라 연결 검사로 전체 `node --test`를 실행합니다.
 5. 오케스트레이터는 [최종 검증](#병합-전-확인)을 마친 작업 브랜치를 push하고 `main`으로 PR을 엽니다. 수정 후에도 push 전에 같은 절차를 따릅니다.
 
 ## 커밋 메시지
@@ -128,12 +128,12 @@ chore: 0.8.0 릴리스
 
 ### 수정 답변과 재확인
 
-- `gh pr view <번호> --json reviews --jq '.reviews[] | [.id, .body]'`로 리뷰 ID와 본문을 조회합니다. 지적 번호에는 GitHub의 전체 노드 ID를 써서 `PRR_…/순번`으로 표시합니다. 이 ID는 `orch review --id`로 지정하는 검토 작업 ID와 구별합니다.
+- `gh pr view <번호> --json reviews --jq '.reviews[] | [.id, .body]'`로 리뷰 ID와 본문을 조회합니다. 지적 번호에는 GitHub의 전체 노드 ID를 써서 `PRR_…/순번`으로 표시합니다. 이 ID는 `herchestra review --id`로 지정하는 검토 작업 ID와 구별합니다.
 - 작성자는 모든 리뷰의 지적(`low` 포함)에 **한 코멘트**로 답합니다. 작성자가 여럿이면 답변을 모아 올립니다. 각 지적을 `PR 리뷰 ID/리뷰 내 순번`(1부터)으로 표시하고, 모든 번호를 빠짐없이 한 번씩 해당 결함의 답변에 붙입니다.
-- 실패 입력·결과·수정 방법이 모두 같을 때만 한 결함으로 묶습니다. 가장 높은 심각도를 적용하고 결함마다 `수정함: <커밋>` 또는 `수정 안 함: <이유>`를 한 번 씁니다. `orch review collect`의 3줄 이내 묶음은 탐색에만 씁니다.
+- 실패 입력·결과·수정 방법이 모두 같을 때만 한 결함으로 묶습니다. 가장 높은 심각도를 적용하고 결함마다 `수정함: <커밋>` 또는 `수정 안 함: <이유>`를 한 번 씁니다. `herchestra review collect`의 3줄 이내 묶음은 탐색에만 씁니다.
 - 오케스트레이터는 결정 0001에 따라 각 수정 diff의 등급을 정하고, R2이면 독립 리뷰어 두 명 모두가 새 리비전마다 새 리뷰 ID로 수정 diff를 검토하며, 그 외에는 직접 `high`나 `medium`을 낸 리뷰어만 재확인합니다.
 - 오케스트레이터는 CI와 재확인을 병행합니다. 직접 `high`나 `medium`을 낸 각 리뷰어의 기존 세션에 이전 SHA, 현재 SHA, 그 리뷰어의 해당 지적 번호와 내용, 반례, 새 검증 증거 JSON 경로를 보냅니다.
-- 지적 범위를 넘어 실행 동작을 추가하거나 바꾼 수정은 R2입니다. R2의 독립 검토에는 새 `orch review --id`를 씁니다. 개별 지적의 재확인 대상은 각자의 원래 심각도로 정합니다.
+- 지적 범위를 넘어 실행 동작을 추가하거나 바꾼 수정은 R2입니다. R2의 독립 검토에는 새 `herchestra review --id`를 씁니다. 개별 지적의 재확인 대상은 각자의 원래 심각도로 정합니다.
 - 대상 리뷰어는 자기 지적에 대해 `확인함` 또는 남은 문제를 PR에 적습니다.
 - 오케스트레이터가 의견이 갈린 지적을 최종 판단하고, 그 결정을 코멘트로 남깁니다.
 
@@ -163,7 +163,7 @@ gh pr comment <번호> --body-file .orchestra/reports/reply-body.md
   4. `medium` 지적은 수정되었거나, 수정하지 않는 이유에 오케스트레이터가 동의했습니다.
 - 병합 직전 오케스트레이터는 확인 결과를 `[orchestrator/<에이전트>] 병합 조건 충족: ...` 코멘트로 남깁니다.
 - 스쿼시 커밋 제목은 PR 제목, 본문은 PR 본문입니다.
-- 작업 브랜치 안에서 orch 작업자 브랜치를 합칠 때는 `orch merge`(`--no-ff`)를 씁니다. 이 커밋들은 스쿼시 머지 때 하나로 합쳐집니다.
+- 작업 브랜치 안에서 herchestra 작업자 브랜치를 합칠 때는 `herchestra merge`(`--no-ff`)를 씁니다. 이 커밋들은 스쿼시 머지 때 하나로 합쳐집니다.
 
 ## 릴리스
 
@@ -175,7 +175,7 @@ gh pr comment <번호> --body-file .orchestra/reports/reply-body.md
 4. `git switch main && git pull`로 병합된 커밋을 받은 뒤 `git tag vX.Y.Z && git push origin vX.Y.Z`로 태그만 push합니다.
 5. Release 워크플로 결과를 확인합니다. CI 통과 후 태그가 `main`에 포함된 커밋을 가리키고 `package.json`의 정식 버전과 일치하는지 확인합니다. `NPM_TOKEN`이 있으면 출처 증명과 함께 npm에 먼저 배포한 뒤 변경 기록으로 GitHub Release를 만듭니다. 토큰이 없으면 GitHub Release만 만듭니다.
 
-npm 패키지 이름은 `herchestra`입니다. npm의 `herdr-orchestra`는 이 프로젝트와 무관한 다른 패키지이므로 쓰지 마세요.
+npm 패키지 이름은 `herchestra`입니다.
 
 ## 병합 전 확인
 
@@ -187,7 +187,7 @@ npm 패키지 이름은 `herchestra`입니다. npm의 `herdr-orchestra`는 이 �
 - PR #11 병합 후 처음 열리는 세 PR은 작업자 검사·병합별 연결 검사·최종 검증의 실행 횟수와 소요 시간(초), 통합에서만 발견한 실패 건수를 PR의 작업 방식에 기록합니다.
 
 ```sh
-node --check bin/orch.mjs     # bin/lib/*.mjs도 하나씩 검사
+node --check bin/herchestra.mjs     # bin/lib/*.mjs도 하나씩 검사
 node --check install.mjs
 node --test
 sh tests/install.test.sh

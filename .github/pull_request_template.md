@@ -27,7 +27,7 @@ SHA나 환경이 바뀌면 다시 실행하세요. 작업자 JSON으로 대체�
 - OS / Node 버전:
 - 실패 시 인계 (해당 없으면 삭제): 담당자 | SHA | 첫 실패 검사 | 다음 행동 | 중단 사유 (모르면 미상)
 
-- [ ] `node --check bin/orch.mjs` 및 `bin/lib/*.mjs` 전체, `install.mjs`
+- [ ] `node --check bin/herchestra.mjs`, `node --check bin/orch.mjs` 및 `bin/lib/*.mjs` 전체, `install.mjs`
 - [ ] `node --test`
 - [ ] `sh tests/install.test.sh`
 - [ ] `claude plugin validate .`

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { after, before, test } from 'node:test';
 
-const cli = fileURLToPath(new URL('../bin/orch.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/herchestra.mjs', import.meta.url));
 const testsDir = path.dirname(fileURLToPath(import.meta.url));
 const windows = process.platform === 'win32';
 let tools;
@@ -185,7 +185,7 @@ test('models loads user overrides and gives repo-root overrides precedence', (t)
   const fx = fixture(t, { useGit: true });
   gitOutput(fx, 'init');
   const subdir = path.join(fx.cwd, 'nested');
-  const userConfigDir = path.join(fx.home, '.herdr-orchestra');
+  const userConfigDir = path.join(fx.home, '.herchestra');
   mkdirSync(subdir);
   mkdirSync(userConfigDir);
   writeFileSync(path.join(userConfigDir, 'config.json'), JSON.stringify({
@@ -223,7 +223,7 @@ test('hidden Codex spawn passes high reasoning effort for the large tier', (t) =
 
 test('explicit Codex model overrides the small tier model and keeps low effort', (t) => {
   const fx = fixture(t);
-  const userConfigDir = path.join(fx.home, '.herdr-orchestra');
+  const userConfigDir = path.join(fx.home, '.herchestra');
   mkdirSync(userConfigDir);
   writeFileSync(path.join(userConfigDir, 'config.json'), JSON.stringify({
     tiers: { codex: { small: { model: 'tier-model', effort: 'low' } } },
@@ -239,7 +239,7 @@ test('Claude allows the exact report prefix and hc send fallback in both shells'
   assert.deepEqual(spawnArgv(fx, 'claude'), ['claude', '--allowedTools', rules, '--']);
 });
 
-test('a bin shim keeps the real orch.mjs path quoted in the footer and both report rules', t => {
+test('a bin shim keeps the real herchestra.mjs path quoted in the footer and both report rules', t => {
   const fx = fixture(t);
   const shim = path.join(fx.root, windows ? 'global orch.mjs' : 'global orch');
   // Windows file symlinks can require privileges. A wrapper also changes argv[1].
@@ -263,10 +263,13 @@ test('Claude --readonly limits built-ins and only permits report edits', (t) => 
   // git diff/log/show --output would write anywhere despite the git inspection rules
   const denied = argv[argv.indexOf('--disallowedTools') + 1].split(',');
   assert.deepEqual(denied.filter(rule => rule.includes('(git ')),
-    ['Bash(git * --output *)', 'PowerShell(git * --output *)', 'Bash(git *--output=*)', 'PowerShell(git *--output=*)']);
+    ['Bash(git * --output *)', 'PowerShell(git * --output *)', 'Bash(git *--output=*)', 'PowerShell(git *--output=*)',
+      'Bash(git grep*)', 'PowerShell(git grep*)']);
   assert.equal(argv[argv.indexOf('--disallowedTools') + 2], '--permission-mode');
   const tools = argv[argv.indexOf('--allowedTools') + 1].split(',');
   for (const shell of ['Bash', 'PowerShell']) {
+    // git grep -nO<cmd> runs a program: not pre-approved, denied above
+    assert.ok(!tools.some(rule => rule.includes('git grep')));
     assert.ok(!tools.includes(`${shell}(npm pack --dry-run)`));
     assert.deepEqual(tools.filter(rule => rule.startsWith(shell + '(npm')), [`${shell}(npm pack --dry-run --ignore-scripts)`]);
     // Exact set excludes generic gh, pr or review access, merge, approve, edit and api.
@@ -291,7 +294,7 @@ test('Claude --readonly limits built-ins and only permits report edits', (t) => 
   const task = JSON.parse(readFileSync(fx.hcLog, 'utf8')).at(-1);
   assert.ok(task.includes('write only under ' + reports));
   assert.match(task, /Write\/Edit tools only, never the shell/);
-  assert.match(task, /Run only these pre-approved shell commands.*npm pack --dry-run --ignore-scripts.*gh pr list/);
+  assert.match(task, /Run only these pre-approved shell commands.*ls-files, npm pack --dry-run --ignore-scripts.*gh pr list/);
   assert.equal(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo.readonly, 'enforced');
 });
 
@@ -332,7 +335,7 @@ test('refuse missing --readonly and Claude permission overrides before reservati
 
 test('a config file with a UTF-8 BOM still parses', (t) => {
   const fx = fixture(t);
-  const userConfigDir = path.join(fx.home, '.herdr-orchestra');
+  const userConfigDir = path.join(fx.home, '.herchestra');
   mkdirSync(userConfigDir);
   writeFileSync(path.join(userConfigDir, 'config.json'),
     '\uFEFF' + JSON.stringify({ tiers: { claude: { small: 'bom-model' } } }));
@@ -391,7 +394,7 @@ test('review pins both endpoints, saves the exact diff and launches independent 
   const reviewers = ['demo-claude', 'demo-codex'];
   // one changed line: the reviewers are sized medium automatically
   assert.deepEqual(JSON.parse(succeed(result)), { id: 'demo', dir, base, head, tier: 'medium', reviewers });
-  assert.match(result.stderr, /orch wait all.*orch review collect demo/);
+  assert.ok(result.stderr.includes(`node "${cli}" wait all, then node "${cli}" review collect demo`));
   const meta = JSON.parse(readFileSync(path.join(dir, 'meta.json'), 'utf8'));
   assert.deepEqual(meta, { id: 'demo', range, base, head, agents, focus, started: meta.started, results: meta.results,
     tier: 'medium', tierSource: 'auto' });
@@ -666,7 +669,7 @@ test('worktree spawn creates the sibling checkout and installs its push-blocking
   const hook = ['hook', 'run', '--ignore-missing', 'pre-push', '--', 'origin', origin];
   const blocked = git(worktree, ...hook);
   assert.equal(blocked.status, 1);
-  assert.match(blocked.stderr, /orch: git push is blocked/);
+  assert.match(blocked.stderr, /herchestra: git push is blocked/);
   succeed(git(main, ...hook));
 });
 
@@ -691,7 +694,7 @@ test('merge times failed checks and keeps the original undo command', t => {
   commit(worktree, 'Worker change', '--allow-empty');
   const result = run([cli, 'merge', 'w1', '--check', 'exit 3'], main);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /^orch: check failed in \d+\.\ds after merge \(exit 3\)\./m);
+  assert.match(result.stderr, /^herchestra: check failed in \d+\.\ds after merge \(exit 3\)\./m);
   assert.ok(result.stderr.includes(`Undo with: git -C "${main.cwd}" reset --hard ${base}`));
 });
 
@@ -1142,17 +1145,40 @@ for (const [scenario, status, screen, enter] of [
     assert.ok(result.reason);
     if (!enter) {
       assert.equal(result.delivered, 'uncertain');
-      assert.equal(result.hint, 'orch read w');
+      assert.equal(result.hint, `node "${cli}" read w`);
       if (scenario === 'blocked') assert.equal(result.reason, 'worker is blocked');
     }
   });
 }
 
-// ---------- orch tier ----------
+// ---------- herchestra tier ----------
 
 function tierEnv(fx, extra = {}) { return { ...fx.env, ...extra }; }
 function tierRun(fx, ...args) { return run([cli, 'tier', ...args], { cwd: fx.cwd, env: fx.env }); }
-function userConfig(fx) { return JSON.parse(readFileSync(path.join(fx.home, '.herdr-orchestra', 'config.json'), 'utf8')); }
+function userConfig(fx) { return JSON.parse(readFileSync(path.join(fx.home, '.herchestra', 'config.json'), 'utf8')); }
+
+test('tier reads legacy config until the first user edit and never writes to the legacy file', t => {
+  const fx = fixture(t);
+  const legacy = path.join(fx.home, '.herdr-orchestra', 'config.json');
+  const current = path.join(fx.home, '.herchestra', 'config.json');
+  const original = JSON.stringify({ other: 1, tiers: { claude: { small: 'legacy' } } });
+  mkdirSync(path.dirname(legacy));
+  writeFileSync(legacy, original);
+  const table = succeed(tierRun(fx));
+  assert.ok(table.includes(legacy));
+  assert.match(table, /claude\s+small\s+legacy\s+\(user\)/);
+  assert.match(modelRows(fx)[0], /small=legacy/);
+  assert.equal(existsSync(current), false);
+
+  assert.ok(succeed(tierRun(fx, 'set', 'claude', 'large', 'custom')).includes(current));
+  assert.deepEqual(userConfig(fx), { other: 1, tiers: { claude: { small: 'legacy', large: 'custom' } } });
+  succeed(tierRun(fx, 'unset', 'claude', 'small'));
+  assert.match(succeed(tierRun(fx)), /claude\s+small\s+haiku\s+\(default\)/);
+  assert.equal(readFileSync(legacy, 'utf8'), original);
+
+  writeFileSync(current, '{ bad');
+  assert.match(tierRun(fx).stderr, /cannot parse .*\.herchestra[/\\]config\.json/);
+});
 
 test('tier prints the table with sources and set/unset edit the user config', (t) => {
   const fx = fixture(t, { useGit: true });
@@ -1214,7 +1240,7 @@ test('tier set only warns when opencode cannot run', (t) => {
 test('doctor hints when all OpenCode tiers are unset and stops when one is set', (t) => {
   const fx = fixture(t, { useGit: true });
   gitOutput(fx, 'init');
-  const hint = /opencode tiers are unset: --tier uses OpenCode's default model; set them with orch tier set opencode <tier> <provider\/model>/;
+  const hint = /opencode tiers are unset: --tier uses OpenCode's default model; set them with node ".+herchestra\.mjs" tier set opencode <tier> <provider\/model>/;
   assert.match(run([cli, 'doctor'], fx).stdout, hint);
   succeed(tierRun(fx, 'set', 'opencode', 'medium', 'a/b', '--no-check'));
   assert.doesNotMatch(run([cli, 'doctor'], fx).stdout, hint);
@@ -1304,7 +1330,7 @@ for (const [cols, options] of [[44, []], [116, ['--tab', 'new']], [159, ['--tab'
     const fx = scriptedFixture(t, {}, { get: { cols, rows: 32 } });
     fx.env.ORCH_TEST_LAYOUT = singlePaneLayout;
     const result = JSON.parse(succeed(run([cli, 'spawn', 'opencode', 'demo', ...options, 'task'], fx)));
-    assert.equal(result.warning, `window ${cols} cols is too narrow; started hidden, view it with orch read demo`);
+    assert.equal(result.warning, `window ${cols} cols is too narrow; started hidden, view it with node "${cli}" read demo`);
     assert.equal(result.tab, null);
     assert.equal(existsSync(path.join(fx.root, 'tabs')), false);
     const calls = fx.calls();
@@ -1411,11 +1437,11 @@ test('OpenCode warns without failing when the model stays hidden or hc read fail
   }
 });
 
-// ---------- orch tier: review fixes ----------
+// ---------- herchestra tier: review fixes ----------
 
 test('tier set refuses array or non-object sections and leaves the file alone', (t) => {
   const fx = fixture(t);
-  const file = path.join(fx.home, '.herdr-orchestra', 'config.json');
+  const file = path.join(fx.home, '.herchestra', 'config.json');
   mkdirSync(path.dirname(file));
   for (const body of ['{"tiers":[]}', '{"tiers":{"claude":[]}}', '[]']) {
     writeFileSync(file, body);
@@ -1442,13 +1468,13 @@ test('tier unset of a missing entry writes nothing', (t) => {
   gitOutput(fx, 'init');
   assert.match(succeed(tierRun(fx, 'unset', 'claude', 'small')), /nothing to unset/);
   assert.match(succeed(tierRun(fx, 'unset', 'claude', 'small', '--repo')), /nothing to unset/);
-  assert.equal(existsSync(path.join(fx.home, '.herdr-orchestra', 'config.json')), false);
+  assert.equal(existsSync(path.join(fx.home, '.herchestra', 'config.json')), false);
   assert.equal(existsSync(path.join(fx.cwd, 'orch.config.json')), false);
 });
 
 test('tier set keeps the file mode and leaves no temp files', { skip: windows }, (t) => {
   const fx = fixture(t);
-  const dir = path.join(fx.home, '.herdr-orchestra');
+  const dir = path.join(fx.home, '.herchestra');
   const file = path.join(dir, 'config.json');
   mkdirSync(dir);
   writeFileSync(file, '{"tiers":{}}', { mode: 0o600 });
@@ -1460,7 +1486,7 @@ test('tier set keeps the file mode and leaves no temp files', { skip: windows },
 
 test('tier set waits for the config lock', (t) => {
   const fx = fixture(t);
-  const dir = path.join(fx.home, '.herdr-orchestra');
+  const dir = path.join(fx.home, '.herchestra');
   mkdirSync(dir);
   const lock = path.join(dir, 'config.lock');
   writeFileSync(lock, 'other');
@@ -1475,7 +1501,7 @@ test('tier set waits for the config lock', (t) => {
 
 test('doctor reports an unparseable config as a warning and keeps going', (t) => {
   const fx = fixture(t);
-  const dir = path.join(fx.home, '.herdr-orchestra');
+  const dir = path.join(fx.home, '.herchestra');
   mkdirSync(dir);
   writeFileSync(path.join(dir, 'config.json'), '{ nope');
   const r = run([cli, 'doctor'], fx);

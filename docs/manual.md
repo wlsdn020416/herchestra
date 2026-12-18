@@ -1,4 +1,4 @@
-# herdr-orchestra 운영 매뉴얼
+# herchestra 운영 매뉴얼
 
 Herdr에서 최상위 오케스트레이터 한 명에게 계획·검증·병합을 맡긴다.
 Codex, OpenCode, Claude Code 중 가용한 도구를 고른다. 역할은 작업마다 정한다. 아래 명령은 이 저장소의 메인 체크아웃과 macOS·Linux 셸을 기준으로 한다.
@@ -30,32 +30,32 @@ Codex, OpenCode, Claude Code 중 가용한 도구를 고른다. 역할은 작업
 Herdr 데스크톱 앱과 hc, Git, Node 18 이상, 사용할 에이전트 CLI, GitHub CLI를 준비한다.
 npm 패키지 `herchestra`는 아직 배포되지 않았다. 지금은 Herdr 터미널에서 Git으로 설치한다. 이미 복제했다면 저장소 루트에서 설치 스크립트만 실행한다.
 ```sh
-git clone https://github.com/wlsdn020416/herdr-orchestra
-cd herdr-orchestra
+git clone https://github.com/wlsdn020416/herchestra
+cd herchestra
 ./install.sh
 ```
 Windows는 `git clone` 이후 `./install.sh` 대신 `.\install.ps1`을 실행한다는 점만 다르다. npm 배포 후에는 `npx herchestra install`로도 설치할 수 있다.
 
 메인 체크아웃에서 환경을 점검한다.
 ```sh
-export PATH="$HOME/.herdr-orchestra/bin:$PATH"
+export PATH="$HOME/.herchestra/bin:$PATH"
 echo "$HC_TERMINAL_ID"
-orch doctor
+herchestra doctor
 gh auth status
-orch tier
+herchestra tier
 ```
 터미널 ID가 비면 Herdr 안에서 다시 시작한다. hc 연결, 승인 설정, OpenCode 상태 플러그인을 확인한다.
-`orch`가 PATH에 없으면 `node "$HOME/.herdr-orchestra/bin/orch.mjs" doctor`처럼 호출한다.
+`herchestra`가 PATH에 없으면 `node "$HOME/.herchestra/bin/herchestra.mjs" doctor`처럼 호출한다.
 
 계정에서 쓸 수 있는 모델을 고른다. 다음 예시는 사용자 설정에 Codex 모델 하나를 고정하고 추론 노력만 바꾼다.
 ```sh
-orch tier set codex small gpt-6.3-astra --effort low
-orch tier set codex medium gpt-6.3-astra --effort medium
-orch tier set codex large gpt-6.3-astra --effort high
-orch tier
+herchestra tier set codex small gpt-6.3-astra --effort low
+herchestra tier set codex medium gpt-6.3-astra --effort medium
+herchestra tier set codex large gpt-6.3-astra --effort high
+herchestra tier
 ```
 OpenCode는 `--tier`로 선택한 단계에 모델이 없으면 기본 모델을 쓴다.
-`opencode models`에서 모델 ID를 확인하고 `orch tier set opencode medium <provider/model>`의 자리표시자를 실제 ID로 바꿔 실행한다. small과 large도 같은 방식으로 설정하고 `orch tier`로 확인한다.
+`opencode models`에서 모델 ID를 확인하고 `herchestra tier set opencode medium <provider/model>`의 자리표시자를 실제 ID로 바꿔 실행한다. small과 large도 같은 방식으로 설정하고 `herchestra tier`로 확인한다.
 저장소의 `orch.config.json`이 사용자 설정에 우선한다. `--model`은 단계별 모델보다 우선한다.
 기계적 수정은 small, 일반 구현은 medium, 잠금·권한·설계는 large로 시작한다.
 새 worktree마다 신뢰 창을 확인한다. 에이전트는 경로와 중단 상태를 알린다. 소유자가 직접 경로를 확인하고 승인 여부를 결정한다.
@@ -76,7 +76,7 @@ mkdir -p "$ROOT/.orchestra/reports"
 2. 함수마다 제공 파일, 이름, 입력, 반환값, 실패 동작, 소비자를 양쪽 지시에 적는다. 중복·누락을 없앤다.
 3. 예를 들어 `bin/lib/util.mjs`가 `resolveProgram(name) → { prefix, batch }`를 제공한다. `spawn.mjs`와 `tier.mjs`가 소비한다. 각 호출 경로를 검사한다.
 4. 공용 함수가 없으면 먼저 구현하고 작업 브랜치에 합친다. 그 커밋에서 소비자 작업을 시작한다.
-5. 진입점 `bin/orch.mjs`의 원본 삭제와 import 연결은 통합 담당 한 명에게만 맡긴다. 파일을 공유하면 순차 실행한다.
+5. 진입점 `bin/herchestra.mjs`의 원본 삭제와 import 연결은 통합 담당 한 명에게만 맡긴다. 파일을 공유하면 순차 실행한다.
 
 ### 작업 지시와 대기
 
@@ -84,29 +84,29 @@ mkdir -p "$ROOT/.orchestra/reports"
 작업자는 지정된 검사를 실행하고 자기 브랜치에 커밋한다. 지시 끝에 붙은 명령으로 결과를 한 번 보고한다. 작업자 단계의 전체 검증은 선택이다.
 `목표 | 허용 파일 | 제공·소비 심벌 | 금지 변경 | 합격 예시 | 검사`
 ```sh
-orch spawn codex resolver --worktree --tier medium '경로 해석 회귀 테스트 추가 후 커밋 | tests/resolve.test.mjs | util.mjs의 resolveProgram(name) 소비 | 구현 변경 금지 | Unix에서 foo는 prefix가 ["foo"], batch가 false | node --test tests/resolve.test.mjs'
-orch spawn opencode tiers --worktree --tier medium '모델 조회 회귀 테스트 추가 후 커밋 | tests/tier-models.test.mjs | tier.mjs의 cmdTier가 resolveProgram을 쓰는 경로 소비 | 실계정·사용자 설정 변경 금지 | 임시 환경에서 가짜 opencode models 목록 밖 ID 거부 | node --test tests/tier-models.test.mjs'
-orch wait done
+herchestra spawn codex resolver --worktree --tier medium '경로 해석 회귀 테스트 추가 후 커밋 | tests/resolve.test.mjs | util.mjs의 resolveProgram(name) 소비 | 구현 변경 금지 | Unix에서 foo는 prefix가 ["foo"], batch가 false | node --test tests/resolve.test.mjs'
+herchestra spawn opencode tiers --worktree --tier medium '모델 조회 회귀 테스트 추가 후 커밋 | tests/tier-models.test.mjs | tier.mjs의 cmdTier가 resolveProgram을 쓰는 경로 소비 | 실계정·사용자 설정 변경 금지 | 임시 환경에서 가짜 opencode models 목록 밖 ID 거부 | node --test tests/tier-models.test.mjs'
+herchestra wait done
 ```
-- 종료 3이면 차단·QUESTION·STUCK부터 처리한다. 종료 2이면 `orch status --brief`와 `orch read tiers --lines 30`으로 원인을 확인한다.
-- 종료 0에도 보고 없이 멈춘 터미널이 섞일 수 있다. `orch status --json`에서 `report`가 null이면 보고 여부를 확인한다. 보고가 있으면 `report.path` 파일을 열어 헤더의 `terminal`과 `head`를 작업자 터미널 ID와 해당 worktree의 HEAD에 각각 대조한다.
-- 계약이 빠졌으면 한 번에 답한다. 예를 들어 `orch send tiers "임시 HOME만 사용하고 검사 후 다시 보고해."` 다음에 `orch wait done tiers`로 새 보고를 기다린다.
+- 종료 3이면 차단·QUESTION·STUCK부터 처리한다. 종료 2이면 `herchestra status --brief`와 `herchestra read tiers --lines 30`으로 원인을 확인한다.
+- 종료 0에도 보고 없이 멈춘 터미널이 섞일 수 있다. `herchestra status --json`에서 `report`가 null이면 보고 여부를 확인한다. 보고가 있으면 `report.path` 파일을 열어 헤더의 `terminal`과 `head`를 작업자 터미널 ID와 해당 worktree의 HEAD에 각각 대조한다.
+- 계약이 빠졌으면 한 번에 답한다. 예를 들어 `herchestra send tiers "임시 HOME만 사용하고 검사 후 다시 보고해."` 다음에 `herchestra wait done tiers`로 새 보고를 기다린다.
 
 ### 브랜치 검증과 통합
 ```sh
-orch status --brief
-orch diff resolver --brief
-orch diff tiers --brief
-orch diff resolver -- tests/resolve.test.mjs
+herchestra status --brief
+herchestra diff resolver --brief
+herchestra diff tiers --brief
+herchestra diff resolver -- tests/resolve.test.mjs
 git -C "${ROOT}-wt-resolver" status --short
 git -C "${ROOT}-wt-tiers" status --short
 ```
-허용 파일, 미커밋 변경, 계약, 반례를 대조한다. 필요하면 `orch diff tiers --full`로 패치를 확인한다.
+허용 파일, 미커밋 변경, 계약, 반례를 대조한다. 필요하면 `herchestra diff tiers --full`로 패치를 확인한다.
 새 모듈은 export를 직접 호출한다. 진입점 연결 후에는 기존 CLI 예시도 실행한다.
 검토가 끝난 브랜치만 하나씩 합친다. 통합 담당자는 병합마다 연결 검사 결과를 확인한 뒤 다음 명령을 실행한다.
 ```sh
-orch merge resolver --check "node --test tests/resolve.test.mjs"
-orch merge tiers --check "node --test tests/resolve.test.mjs tests/tier-models.test.mjs"
+herchestra merge resolver --check "node --test tests/resolve.test.mjs"
+herchestra merge tiers --check "node --test tests/resolve.test.mjs tests/tier-models.test.mjs"
 ```
 충돌하면 자동으로 병합이 중단된다. 담당자에게 최신 작업 브랜치 위에서 충돌을 풀도록 요청하고 다시 검증한다.
 `--check` 실패 시 병합 커밋은 이미 생겼다. 다음 병합을 멈추고 HEAD와 변경을 확인한 뒤 수정하거나 안내된 복구 절차를 따른다.
@@ -152,23 +152,23 @@ SHA=$(git rev-parse HEAD)
   다른 리뷰를 읽기 전에 SHA, 깨질 계약, 구체적 실패 입력, 확인 방법·결과, 미검증 범위를 기록한다. 검사 실행만으로는 부족하다.
 
 첫 리뷰는 같은 검증 증거를 공유하고 독립적으로 진행한다. 한 명은 실환경 반례, 다른 한 명은 호환성과 실패 경로에 집중한다. 범위가 겹쳐도 된다.
-두 명 이상의 독립 리뷰는 `orch review`로 시작한다. 아래 예시는 구현에 참여하지 않은 새 세션 두 개를 쓴다.
+두 명 이상의 독립 리뷰는 `herchestra review`로 시작한다. 아래 예시는 구현에 참여하지 않은 새 세션 두 개를 쓴다.
 각 명령의 결과를 확인하고 다음 명령을 실행한다. 시작 출력의 `head`가 검증한 SHA와 같은지 확인한다.
 ```sh
 RID="pr-$PR-$(git rev-parse --short=8 HEAD)"
-orch review main...HEAD --agents codex,opencode --id "$RID" --focus "codex는 실환경 경로 해석 반례, opencode는 호환성과 실패 경로에 집중. 범위 중복 허용. 검증 증거는 $ROOT/.orchestra/verify/$SHA.json"
-orch wait done "$RID-codex" "$RID-opencode"
-orch review list
+herchestra review main...HEAD --agents codex,opencode --id "$RID" --focus "codex는 실환경 경로 해석 반례, opencode는 호환성과 실패 경로에 집중. 범위 중복 허용. 검증 증거는 $ROOT/.orchestra/verify/$SHA.json"
+herchestra wait done "$RID-codex" "$RID-opencode"
+herchestra review list
 ```
 리뷰어는 고정된 패치를 검토하고 다른 리뷰어의 파일을 열지 않는다. 각자 지정된 JSON 파일에만 지적을 쓴다.
 Claude 읽기 전용 리뷰어는 `$ROOT/.orchestra/reports/` 아래에서만 Write 도구로 파일을 만들고 Write 또는 Edit로 수정한다. 셸로 파일을 쓰지 않는다.
 PR 변경 사항은 `gh pr diff <번호>`로 확인한다. SHA와 환경이 모두 일치할 때만 검증 증거를 재사용한다.
 사전 허용된 `gh pr list`, `gh pr view`, `gh pr diff`, `gh pr checks`, `gh pr comment`(새 댓글), `gh pr review <n> --comment`, `npm pack --dry-run --ignore-scripts`는 파이프 없이 하나씩 실행한다. `gh pr review`의 `--approve`, `--request-changes`와 `gh pr comment`의 `--edit-last`, `--delete-last`는 허용되지 않는다.
 
-모두 보고할 때까지 판정을 공개하지 않는다. 두 결과 파일을 확인한 뒤 `orch review collect "$RID"`를 실행한다.
+모두 보고할 때까지 판정을 공개하지 않는다. 두 결과 파일을 확인한 뒤 `herchestra review collect "$RID"`를 실행한다.
 `no result`는 미완료로 처리한다. `.orchestra/reviews/$RID/report.md`에서 공통 지적과 개별 지적을 확인한다. 3줄 이내 묶음은 탐색에만 쓴다.
 
-수집 후 각 리뷰어에게 자기 결과를 PR 리뷰로 게시하도록 요청한다(`orch send`). PR 번호와 ROOT를 실제 값으로 전달한다.
+수집 후 각 리뷰어에게 자기 결과를 PR 리뷰로 게시하도록 요청한다(`herchestra send`). PR 번호와 ROOT를 실제 값으로 전달한다.
 리뷰어는 리뷰 본문을 `$ROOT/.orchestra/reports/` 아래에 직접 만든 파일로 쓴다. 첫 줄은 `[reviewer/<에이전트>-<모델>]`, 지적은 `- high: 파일:줄 문제와 수정안` 형식으로 한 줄씩 쓴다.
 리뷰어별 판정을 남기고 통합 보고서 전문은 다시 게시하지 않는다.
 ```sh
@@ -187,11 +187,11 @@ gh pr comment "$PR" --body-file "$ROOT/.orchestra/reports/<답글 파일>.md"
 ```
 수정 커밋 후 `PREV_SHA=$SHA`와 `SHA=$(git rev-parse HEAD)`로 두 SHA를 보관한다. 위 최종 검증을 거쳐 push하고 PR의 증거를 갱신한다.
 오케스트레이터는 결정 0001에 따라 각 수정 diff의 등급을 정하고, R2이면 독립 리뷰어 두 명 모두가 새 리비전마다 새 리뷰 ID로 수정 diff를 검토하며, 그 외에는 직접 `high`나 `medium`을 낸 리뷰어만 재확인한다.
-지적 범위를 넘어 실행 동작을 추가하거나 바꾼 수정은 R2다. 이때 `orch review`의 `--id`에 새 값을 쓴다.
+지적 범위를 넘어 실행 동작을 추가하거나 바꾼 수정은 R2다. 이때 `herchestra review`의 `--id`에 새 값을 쓴다.
 CI와 재확인을 병행한다. 직접 high나 medium을 낸 각 리뷰어의 기존 세션에 이전·현재 SHA, 본인의 해당 지적, 반례, 새 증거 경로를 보낸다.
 예시의 축약된 PR 리뷰 ID는 GitHub의 전체 노드 ID로 바꾸고 순번과 반례도 실제 값으로 바꾼다.
 ```sh
-orch send "$RID-codex" "$PREV_SHA → $SHA | PRR_…A/2 high 실행 경로 해석 실패 | 공백이 있는 경로에서 foo 실행 | $ROOT/.orchestra/verify/$SHA.json"
+herchestra send "$RID-codex" "$PREV_SHA → $SHA | PRR_…A/2 high 실행 경로 해석 실패 | 공백이 있는 경로에서 foo 실행 | $ROOT/.orchestra/verify/$SHA.json"
 ```
 리뷰어는 자기 지적에 대해 `확인함` 또는 남은 문제를 PR에 적는다.
 
@@ -206,15 +206,15 @@ gh pr checks "$PR" --watch
 gh pr comment "$PR" --body-file "$ROOT/.orchestra/reports/merge.md"
 gh pr merge "$PR" --squash --match-head-commit "$SHA"
 git switch main && git pull --ff-only
-orch cleanup resolver tiers
+herchestra cleanup resolver tiers
 ```
-정리하면 작업자와 깨끗한 worktree가 사라지고 브랜치가 남는다. 리뷰어도 재사용이 끝나면 `orch cleanup "$RID-codex" "$RID-opencode"`로 정리한다.
+정리하면 작업자와 깨끗한 worktree가 사라지고 브랜치가 남는다. 리뷰어도 재사용이 끝나면 `herchestra cleanup "$RID-codex" "$RID-opencode"`로 정리한다.
 
 ## 4. 토큰 절약 규칙
 
-- `orch status --brief`로 작업자별 상태·최신 보고 요약·짧은 브랜치 SHA를 한 줄씩 읽는다.
-- `orch diff <name> --brief`로 커밋된 파일별 상태와 추가·삭제 줄 수, 합계와 HEAD SHA를 확인한다. `orch diff <name>`의 기본 출력은 커밋 목록과 변경 통계(`--stat`)다.
-- `orch diff <name> -- <path>`로 필요한 파일의 패치만 연다. 계약 경계·권한·예상 밖 파일·설명과 다른 부분부터 확인한다.
+- `herchestra status --brief`로 작업자별 상태·최신 보고 요약·짧은 브랜치 SHA를 한 줄씩 읽는다.
+- `herchestra diff <name> --brief`로 커밋된 파일별 상태와 추가·삭제 줄 수, 합계와 HEAD SHA를 확인한다. `herchestra diff <name>`의 기본 출력은 커밋 목록과 변경 통계(`--stat`)다.
+- `herchestra diff <name> -- <path>`로 필요한 파일의 패치만 연다. 계약 경계·권한·예상 밖 파일·설명과 다른 부분부터 확인한다.
 - 성공 로그, 보고 원문과 복사본, 이미 검토한 전체 diff를 반복해서 읽지 않는다. 실패 구간과 새 커밋만 추가로 읽는다.
 - DONE에는 결과와 미검증 범위, QUESTION에는 막힌 계약과 추천안, STUCK에는 실패한 검사와 재현 경로를 받는다.
 - 긴 지시는 `--task-file`로 전달해도 전문이 입력된다. 공통 규칙은 자동으로 붙는 지시에 맡긴다.
@@ -227,12 +227,12 @@ orch cleanup resolver tiers
 2. 토의자 두 명에게 서로의 제안을 보여 주지 않고 같은 질문을 준다. 구현과 커밋은 금지한다.
 ```sh
 TOPIC="$ROOT/.orchestra/discussion/context.md 읽기. 한국어 180줄 이내. 아이디어 10~20개, 리뷰 병목, 토큰 비용, 병렬화 경계, 우선순위 5개와 성공 지표, 예상 이견 2~3개 순으로 작성 후 보고."
-orch spawn codex think-a --readonly --tier large "$TOPIC 결과 파일은 $ROOT/.orchestra/reports/think-a-r1.md"
-orch spawn opencode think-b --readonly --tier large "$TOPIC 결과 파일은 $ROOT/.orchestra/reports/think-b-r1.md"
-orch wait done
+herchestra spawn codex think-a --readonly --tier large "$TOPIC 결과 파일은 $ROOT/.orchestra/reports/think-a-r1.md"
+herchestra spawn opencode think-b --readonly --tier large "$TOPIC 결과 파일은 $ROOT/.orchestra/reports/think-b-r1.md"
+herchestra wait done
 ```
 3. 합의점은 닫는다. 이견만 `disputes.md`에 요약한다. 이견이 없으면 2차를 생략한다.
-4. `orch send think-a "$ROOT/.orchestra/discussion/disputes.md의 쟁점별 반례와 양보 조건만 30줄 이내로 보고해."`를 보낸다. think-b에도 보내고 `orch wait done think-a think-b`로 기다린다.
+4. `herchestra send think-a "$ROOT/.orchestra/discussion/disputes.md의 쟁점별 반례와 양보 조건만 30줄 이내로 보고해."`를 보낸다. think-b에도 보내고 `herchestra wait done think-a think-b`로 기다린다.
 5. 오케스트레이터가 결정한다. `.orchestra/discussion/decision.md`에 날짜, 참여자, 근거, 채택안, 기각 이유, 보류 항목, 재평가 기준을 남긴다.
 
 ## 6. 인수인계
@@ -243,16 +243,16 @@ orch wait done
 codex "$(git rev-parse --show-toplevel)/.orchestra/handoff.md를 읽고 최상위 오케스트레이터로 이어가. 먼저 실제 상태와 대조해."
 ```
 `--orchestrator`는 별도 worktree의 하위 담당자를 만든다. 인계에는 쓰지 않는다.
-새 세션은 `git status -sb`, `git rev-parse HEAD`, `orch status --json`과 최신 보고를 대조한다. 기존 보고가 이전 터미널로 갈 수 있으니 새 보고 대상 ID를 작업자에게 알린다.
+새 세션은 `git status -sb`, `git rev-parse HEAD`, `herchestra status --json`과 최신 보고를 대조한다. 기존 보고가 이전 터미널로 갈 수 있으니 새 보고 대상 ID를 작업자에게 알린다.
 
 ## 7. 알려진 함정과 대처
 
 | 증상 | 대처 |
 |---|---|
-| 좁은 창에서 작업자 pane이 보이지 않음 | 분할되지 않은 탭에서 창 너비가 160열 미만으로 측정되면 `--tab auto`(기본값)와 `--tab new` 모두 작업자를 숨김 상태로 시작한다. `--tab here`는 숨김으로 바꾸지 않고 오류로 끝난다. `orch spawn` 결과 JSON의 `warning`을 확인하고 `orch read <name>`으로 화면을 읽는다. |
+| 좁은 창에서 작업자 pane이 보이지 않음 | 분할되지 않은 탭에서 창 너비가 160열 미만으로 측정되면 `--tab auto`(기본값)와 `--tab new` 모두 작업자를 숨김 상태로 시작한다. `--tab here`는 숨김으로 바꾸지 않고 오류로 끝난다. `herchestra spawn` 결과 JSON의 `warning`을 확인하고 `herchestra read <name>`으로 화면을 읽는다. |
 | worktree에서 상대 경로가 없음 | 작업 지시 끝의 `Orchestrator checkout` 경로를 기준으로 `.orchestra/` 파일을 읽는다. |
-| Claude `--readonly`에서 승인 요청이 뜸 | `orch read <name>`으로 요청을 확인하고 소유자에게 알린다. Codex와 OpenCode의 읽기 전용은 권고 수준이다. |
-| OpenCode 모델 경고가 뜸 | 요청한 모델과 화면 표시가 다르거나 모델을 확인할 수 없으면 `orch spawn` 결과 JSON의 `warning`에 표시된다. 세션에서 실제 모델을 확인하고 요청값과 다르면 기록한 뒤 리뷰 독립성을 다시 판단한다. |
+| Claude `--readonly`에서 승인 요청이 뜸 | `herchestra read <name>`으로 요청을 확인하고 소유자에게 알린다. Codex와 OpenCode의 읽기 전용은 권고 수준이다. |
+| OpenCode 모델 경고가 뜸 | 요청한 모델과 화면 표시가 다르거나 모델을 확인할 수 없으면 `herchestra spawn` 결과 JSON의 `warning`에 표시된다. 세션에서 실제 모델을 확인하고 요청값과 다르면 기록한 뒤 리뷰 독립성을 다시 판단한다. |
 | 로컬 통과 뒤 CI 실패 | shellcheck와 Windows 결과까지 기다린다. 새 커밋마다 CI를 다시 확인한 뒤 준비 완료를 알린다. |
 | 같은 위치에 import를 추가해 충돌 | 통합 담당자만 해당 위치를 고친다. 이미 갈라졌으면 한 브랜치씩 갱신하고 다시 검사한다. |
 

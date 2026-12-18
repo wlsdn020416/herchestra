@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { AGENTS, NAME_RE } from './constants.mjs';
+import { CLI_COMMAND, AGENTS, NAME_RE } from './constants.mjs';
 import { die, parseArgs, run } from './util.mjs';
 import { loadState, reportsDir, stateRoot, stripBom } from './state.mjs';
 import { prepareSpawn, spawnWorker } from './spawn.mjs';
@@ -45,7 +45,7 @@ function startReview(argv, root, reviews) {
   const [range] = a._;
   const parts = range?.split(/(\.{2,})/);
   if (a._.length !== 1 || parts.length !== 3 || !parts[0] || !parts[2] || parts[1].length > 3) {
-    die('usage: orch review <A...B|A..B> [--agents a,b] [--tier T] [--id ID] [--focus text] [--hidden]');
+    die('usage: herchestra review <A...B|A..B> [--agents a,b] [--tier T] [--id ID] [--focus text] [--hidden]');
   }
   const pin = ref => run('git', ['rev-parse', '--verify', '--end-of-options', ref + '^{commit}'], { cwd: root }).out;
   const base = pin(parts[0]);
@@ -93,13 +93,13 @@ function startReview(argv, root, reviews) {
   } catch (e) {
     // Once a reviewer has started it may already be writing a result.
     if (e.launchUnknown) die(e.message);
-    if (reviewers.length) die(`${e.message}\nReview ${id} partially started: ${reviewers.join(', ')}. Check orch status.`);
+    if (reviewers.length) die(`${e.message}\nReview ${id} partially started: ${reviewers.join(', ')}. Check ${CLI_COMMAND} status.`);
     try { fs.rmdirSync(results); } catch { /* absent or already in use */ }
     fs.rmSync(dir, { recursive: true, force: true });
     die(e.message);
   }
   console.log(JSON.stringify({ id, dir, base, head, tier, reviewers }, null, 2));
-  console.error('Next: orch wait all, then orch review collect ' + id);
+  console.error(`Next: ${CLI_COMMAND} wait all, then ${CLI_COMMAND} review collect ${id}`);
 }
 
 const SEVERITIES = ['high', 'medium', 'low'];
@@ -209,7 +209,7 @@ export function cmdReview(argv) {
   const root = stateRoot();
   const reviews = path.join(root, '.orchestra', 'reviews');
   if (argv[0] === 'list') {
-    if (argv.length !== 1) die('usage: orch review list');
+    if (argv.length !== 1) die('usage: herchestra review list');
     const entries = fs.existsSync(reviews) ? fs.readdirSync(reviews, { withFileTypes: true }) : [];
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
@@ -225,7 +225,7 @@ export function cmdReview(argv) {
   if (argv[0] === 'collect') {
     const a = parseArgs(argv.slice(1), { flags: ['json'] });
     const [id] = a._;
-    if (a._.length !== 1 || !NAME_RE.test(id)) die('usage: orch review collect <id> [--json]');
+    if (a._.length !== 1 || !NAME_RE.test(id)) die('usage: herchestra review collect <id> [--json]');
     const dir = path.join(reviews, id);
     const meta = reviewMeta(dir);
     if (!meta) die('missing or invalid review metadata for ' + id);

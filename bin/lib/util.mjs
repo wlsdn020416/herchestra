@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export function die(msg, code = 1) {
-  process.stderr.write(`orch: ${msg}\n`);
+  process.stderr.write(`herchestra: ${msg}\n`);
   process.exit(code);
 }
 
@@ -80,7 +80,7 @@ export function parseArgs(argv, spec) {
 
 export function me() {
   const id = process.env.HC_TERMINAL_ID;
-  if (!id) die('HC_TERMINAL_ID is not set: run orch inside a Herdr terminal');
+  if (!id) die('HC_TERMINAL_ID is not set: run herchestra inside a Herdr terminal');
   return id;
 }
 
