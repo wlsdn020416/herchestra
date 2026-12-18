@@ -3,7 +3,7 @@
 ## 0.9.3 (2026-12-18)
 
 - README and the manual install with `npx herchestra@latest install` only; the version badge shows the npm version (#34).
-- The release workflow no longer runs `npm publish` with verbose logging (#33, #34).
+- The release workflow drops the verbose `npm publish` logging that was added to diagnose the 0.9.2 release (#33, #34).
 
 ## 0.9.2 (2026-12-18)
 
