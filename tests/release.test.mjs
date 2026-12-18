@@ -56,6 +56,7 @@ test('release publishes through npm trusted publishing and waits for optional pu
   assert.match(publish, /if: needs\.prepare\.outputs\.publish == 'true'/);
   assert.match(publish, /id-token: write/);
   assert.match(publish, /npm publish --provenance/);
+  assert.doesNotMatch(publish, /registry-url/);
   assert.doesNotMatch(prepare + release, /id-token: write|NODE_AUTH_TOKEN/);
   assert.match(release, /needs: \[prepare, publish\]/);
   assert.match(release, /needs\.prepare\.result == 'success'/);
