@@ -19,7 +19,7 @@ function fixture(t) {
     '-c', 'commit.gpgSign=false', ...args], { cwd, windowsHide: true });
   git('init', '-q', '-b', 'main');
   mkdirSync(path.join(cwd, 'bin/lib'), { recursive: true });
-  for (const file of ['orch.mjs', 'lib/b.mjs', 'lib/a.mjs', 'lib/ignore.txt']) {
+  for (const file of ['herchestra.mjs', 'orch.mjs', 'lib/b.mjs', 'lib/a.mjs', 'lib/ignore.txt']) {
     writeFileSync(path.join(cwd, 'bin', file), 'original\n');
   }
   writeFileSync(path.join(cwd, 'install.mjs'), 'installer\n');
@@ -60,6 +60,7 @@ test('verification pins the patch and writes reproducible command and log eviden
   assert.equal(evidence.node, process.version);
   assert.equal(new Date(evidence.timestamp).toISOString(), evidence.timestamp);
   assert.deepEqual(calls, [
+    ['node', '--check', 'bin/herchestra.mjs'],
     ['node', '--check', 'bin/orch.mjs'],
     ['node', '--check', 'bin/lib/a.mjs'],
     ['node', '--check', 'bin/lib/b.mjs'],
@@ -236,8 +237,8 @@ test('failures retain stderr and exit codes without suppressing later checks', t
   assert.equal(base, 'HEAD~1');
   assert.ok(existsSync(path.join(cwd, 'results', head + '.json')));
   assert.equal(checks.filter(c => c.status === 'fail').length, 3);
-  assert.equal(checks[2].exitCode, 2);
-  assert.equal(readFileSync(path.join(cwd, 'results', checks[2].logPath), 'utf8'), 'broken\n');
+  assert.equal(checks[3].exitCode, 2);
+  assert.equal(readFileSync(path.join(cwd, 'results', checks[3].logPath), 'utf8'), 'broken\n');
   assert.equal(checks.at(-1).status, 'pass');
 });
 

@@ -77,9 +77,11 @@ elif command -v claude >/dev/null 2>&1; then
   claude plugin marketplace add "$MARKETPLACE" || note 'already registered? run: claude plugin marketplace update herchestra'
   if ! claude plugin install herchestra@herchestra; then
     note 'already installed? run: claude plugin update herchestra@herchestra'
-  elif ! plugins=$(claude plugin list --json); then
+  fi
+  if ! plugins=$(claude plugin list --json); then
     note 'Could not check for the legacy Claude Code plugin.'
-  elif printf '%s\n' "$plugins" | grep -Eq '"id"[[:space:]]*:[[:space:]]*"herdr-orchestra@herdr-orchestra"'; then
+  elif printf '%s\n' "$plugins" | grep -Eq '"id"[[:space:]]*:[[:space:]]*"herchestra@herchestra"' &&
+       printf '%s\n' "$plugins" | grep -Eq '"id"[[:space:]]*:[[:space:]]*"herdr-orchestra@herdr-orchestra"'; then
     if claude plugin uninstall herdr-orchestra@herdr-orchestra; then
       note 'Uninstalled herdr-orchestra@herdr-orchestra'
       if claude plugin marketplace remove herdr-orchestra; then

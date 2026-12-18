@@ -131,24 +131,28 @@ check_marketplace() (
   cat > "$scratch/tools/claude" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$@" >> "$HOME/calls"
-if [ "$2" = list ]; then
-  printf '[{"id": "%s"}]\n' "$PLUGIN_ID"
+if [ "$2" = install ]; then
+  exit "$INSTALL_STATUS"
+elif [ "$2" = list ]; then
+  printf '[{"id": "%s"}, {"id": "%s"}]\n' "$PLUGIN_ID" "$NEW_ID"
 fi
 EOF
   chmod +x "$scratch/tools/claude"
   sh "$source_dir/install.sh" --skip-plugin
   TARGET_HOME="$scratch/other" sh "$source_dir/install.sh"
   test ! -e "$HOME/calls"
-  for source in npm clone worktree; do
-    export PLUGIN_ID=other@herdr-orchestra
+  for source in npm clone worktree retry missing; do
+    export PLUGIN_ID=other@herdr-orchestra NEW_ID=herchestra@herchestra INSTALL_STATUS=0
     case "$source" in
       clone) mkdir "$source_dir/.git"; PLUGIN_ID=herdr-orchestra@herdr-orchestra ;;
+      retry) PLUGIN_ID=herdr-orchestra@herdr-orchestra; INSTALL_STATUS=1 ;;
+      missing) PLUGIN_ID=herdr-orchestra@herdr-orchestra; NEW_ID=other@herchestra; INSTALL_STATUS=1 ;;
       worktree) rmdir "$source_dir/.git"; : > "$source_dir/.git" ;;
     esac
     : > "$HOME/calls"
     sh "$source_dir/install.sh" > "$scratch/output"
     printf '%s\n' plugin marketplace add wlsdn020416/herchestra plugin install herchestra@herchestra plugin list --json > "$scratch/expected"
-    if [ "$source" = clone ]; then
+    if [ "$source" = clone ] || [ "$source" = retry ]; then
       printf '%s\n' plugin uninstall herdr-orchestra@herdr-orchestra plugin marketplace remove herdr-orchestra >> "$scratch/expected"
       grep -F 'Uninstalled herdr-orchestra@herdr-orchestra' "$scratch/output"
       grep -F 'Removed the herdr-orchestra marketplace' "$scratch/output"
