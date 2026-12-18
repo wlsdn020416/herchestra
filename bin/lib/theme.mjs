@@ -30,13 +30,13 @@ export function cmdTheme(args) {
       die(`Herdr theme not installed: missing ${target}. Run herchestra install.`);
     }
   }
-  if (action === 'off') {
-    run('herdr-app', ['do', 'layout.switch', '--name', previousLayout()]);
-    return;
-  }
-
   const layout = runJson('herdr-app', ['status'], { allowFail: true })?.layout;
   const readable = typeof layout === 'string' && layout.length > 0;
+  if (action === 'off') {
+    if (layout === 'herchestra') run('herdr-app', ['do', 'layout.switch', '--name', previousLayout()]);
+    else console.log(readable ? 'Herchestra theme is not on.' : 'Cannot read layout from herdr-app status. Layout unchanged.');
+    return;
+  }
   if (action === 'status') {
     console.log('installed: yes');
     if (!readable) die('cannot read layout from herdr-app status. Check PATH and open Herdr.');
@@ -44,13 +44,11 @@ export function cmdTheme(args) {
     return;
   }
   if (layout === 'herchestra') return;
-  if (readable) {
-    try {
-      fs.mkdirSync(path.dirname(memory), { recursive: true });
-      fs.writeFileSync(memory, JSON.stringify({ previous: layout }) + '\n');
-    } catch (err) {
-      die(`cannot remember previous layout: ${err.message}`);
-    }
+  try {
+    fs.mkdirSync(path.dirname(memory), { recursive: true });
+    fs.writeFileSync(memory, JSON.stringify(readable ? { previous: layout } : {}) + '\n');
+  } catch (err) {
+    die(`cannot remember previous layout: ${err.message}`);
   }
   run('herdr-app', ['do', 'layout.switch', '--name', 'herchestra']);
 }

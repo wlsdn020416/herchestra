@@ -64,4 +64,14 @@ if (!windows || path.basename(process.execPath) === 'herdr-app.exe') {
   assert.match(theme('status'), /active: yes/);
   theme('off');
   assert.equal(fs.readFileSync(layout, 'utf8'), 'my layout');
+  theme('on');
+  fs.writeFileSync(layout, 'sheet-side');
+  assert.match(theme('off'), /not on/);
+  assert.equal(fs.readFileSync(layout, 'utf8'), 'sheet-side');
+  fs.writeFileSync(layout, '');
+  assert.match(theme('off'), /unchanged/);
+  assert.equal(fs.readFileSync(layout, 'utf8'), '');
+  theme('on');
+  theme('off');
+  assert.equal(fs.readFileSync(layout, 'utf8'), 'main');
 });

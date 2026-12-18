@@ -2,7 +2,7 @@
 
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, closeOverlay, run, theme } from "herdr";
+import { agents, props, closeOverlay, run, theme } from "herdr";
 
 const DOT = { error: "blocked", warning: "working", success: "done", info: "accent" };
 const PHRASES = {
@@ -15,7 +15,7 @@ const PHRASES = {
 function agentNotice(p) {
   if (!["agent.focus", "pane.focus", "terminal.peek"].includes(p.action?.name)) return null;
   const match = /^(.+) (needs you|finished)$/.exec(p.title);
-  if (!match) return null;
+  if (!match || !agents().some(a => a.address === p.action.args?.terminal)) return null;
   const status = match[2] === "needs you" ? "blocked" : "done";
   return {
     icon: `mods/herchestra-toast/${status}.svg`,

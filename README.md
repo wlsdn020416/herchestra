@@ -124,6 +124,8 @@ claude plugin install herchestra@herchestra
 
 ![사이드바에 지휘자가 있는 herchestra 레이아웃](herdr/preview.png)
 
+지휘자의 동작으로 에이전트 상태를 확인하세요. 마우스를 올리면 자세한 상태가 보입니다. 클릭하면 입력을 기다리는 첫 에이전트로 이동하고, 없으면 아직 확인하지 않은 첫 완료 항목으로 이동합니다.
+
 `herchestra install`, `install.sh`, `install.ps1`은 현재 레이아웃을 유지하면서 레이아웃, 색상 테마, 모드를 설치합니다. Herdr 홈(`HERDR_APP_HOME` 또는 `~/.config/herdr-app`)에서는 herchestra 파일만 갱신합니다. 폴더가 없어서 설치를 건너뛰었다면 Herdr를 열고 설치 명령을 다시 실행하세요.
 
 ```sh

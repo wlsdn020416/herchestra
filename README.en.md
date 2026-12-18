@@ -124,6 +124,8 @@ The orchestrator runs `herchestra doctor`, shows a worker plan (agent, model tie
 
 ![Herchestra layout with the conductor in the sidebar](herdr/preview.png)
 
+The conductor’s pose shows the agent status. Hover for details or click to focus the first agent waiting for input, then the first unseen completion if nobody is waiting.
+
 `herchestra install`, `install.sh` and `install.ps1` install the layout, palette and mods without switching layouts. They update only herchestra files in the Herdr home (`HERDR_APP_HOME` or `~/.config/herdr-app`). If that folder is missing, open Herdr and rerun the installer.
 
 ```sh
