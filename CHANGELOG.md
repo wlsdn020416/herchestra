@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- README and the manual install with `npx herchestra@latest install` only; the version badge shows the npm version.
+- The release workflow no longer runs `npm publish` with verbose logging.
+
 ## 0.9.2 (2026-12-18)
 
 - Release workflow publishes to npm through npm trusted publishing (GitHub OIDC) instead of an `NPM_TOKEN` secret; the repository variable `NPM_PUBLISH=true` turns publishing on (#30).

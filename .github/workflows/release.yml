@@ -70,7 +70,7 @@ jobs:
         run: |
           node -e "const [a,b,c]=process.argv[1].split('.').map(Number); if (a<11||(a===11&&(b<5||(b===5&&c<1)))) { console.error('npm '+process.argv[1]+' is too old for trusted publishing'); process.exit(1) }" "$(npm --version)"
       - name: Publish to npm
-        run: npm publish --provenance --access public --loglevel verbose
+        run: npm publish --provenance --access public
 
   release:
     needs: [prepare, publish]

@@ -28,13 +28,10 @@ Codex, OpenCode, Claude Code 중 가용한 도구를 고른다. 역할은 작업
 ## 2. 준비
 
 Herdr 데스크톱 앱과 hc, Git, Node 18 이상, 사용할 에이전트 CLI, GitHub CLI를 준비한다.
-Herdr 터미널에서 Git으로 설치한다. 이미 복제했다면 저장소 루트에서 설치 스크립트만 실행한다.
+Herdr 터미널에서 npm으로 설치한다. 운영체제와 관계없이 같은 명령이고, 업데이트도 같은 명령으로 한다.
 ```sh
-git clone https://github.com/wlsdn020416/herchestra
-cd herchestra
-./install.sh
+npx herchestra@latest install
 ```
-Windows는 `git clone` 이후 `./install.sh` 대신 `.\install.ps1`을 실행한다는 점만 다르다.
 
 메인 체크아웃에서 환경을 점검한다.
 ```sh

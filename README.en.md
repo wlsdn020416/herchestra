@@ -5,7 +5,7 @@
 **Split work across Claude Code, Codex and OpenCode in Herdr, then review and merge the results.**
 
 [![CI](https://github.com/wlsdn020416/herchestra/actions/workflows/ci.yml/badge.svg)](https://github.com/wlsdn020416/herchestra/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/github/v/tag/wlsdn020416/herchestra?label=version&color=7c3aed)](CHANGELOG.md)
+[![npm](https://img.shields.io/npm/v/herchestra?color=7c3aed)](https://www.npmjs.com/package/herchestra)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e)](LICENSE)
 
 [Quick start](#quick-start) · [CLI](#herchestra-cli) · [Manual in Korean](docs/manual.md) · [한국어](README.md)
@@ -17,23 +17,15 @@
 - Track progress in Herdr, read worker reports and inspect changes by file.
 - Ask independent agents to review the changes and run tests after each merge.
 
-## Install from Git
+## Install
 
 You need the Herdr desktop app (`herdr-app` and `hc`), Git, Node.js 18+ and the agent CLIs you plan to use. Open Herdr before installing.
 
-**Windows (PowerShell)**
-
-```powershell
-git clone https://github.com/wlsdn020416/herchestra; if ($LASTEXITCODE -eq 0) { .\herchestra\install.ps1 }
-```
-
-**macOS / Linux**
-
 ```sh
-git clone https://github.com/wlsdn020416/herchestra && sh herchestra/install.sh
+npx herchestra@latest install
 ```
 
-Already cloned the repository? Run `node bin/herchestra.mjs install` at its root. The installer copies the CLI, skills, OpenCode status plugin and theme. It also registers the Claude Code plugin if `claude` is available.
+The same command works on Windows, macOS and Linux. Run it again to update. The installer copies the CLI, skills, OpenCode status plugin and theme. It also registers the Claude Code plugin if `claude` is available.
 
 ## Quick start
 
