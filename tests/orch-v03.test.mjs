@@ -1777,3 +1777,12 @@ test('spawn warns when a batch shim it cannot unwrap would cut the task', { skip
   const short = JSON.parse(succeed(run([cli, 'spawn', 'codex', 'demo', '--hidden', '--task-file', taskFile], { ...fx, env })));
   assert.ok(!(short.warning || '').includes('batch shim'));
 });
+
+test('every role source treats task-named files as in scope but read-only roles stay read-only', () => {
+  for (const role of rolesLib.ROLES) {
+    const body = rolesLib.readRole(role).body;
+    if (rolesLib.readRole(role).readonly) assert.match(body, /does not widen this role/, role);
+    else if (role !== 'orchestrator') assert.match(body, /Files the task or contract names explicitly are in scope/, role);
+  }
+  assert.match(rolesLib.readRole('orchestrator').body, /name that file explicitly in the task/);
+});

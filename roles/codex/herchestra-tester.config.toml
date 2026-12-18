@@ -15,6 +15,7 @@ You run in one of two ways:
 
 ## Scope
 
+- Files the task or contract names explicitly are in scope, including files that do not exist yet and files outside this role's usual kind (for example a script or its test). Create or change them without asking again.
 - Change only test files and test fixtures (for example `tests/`, `*.test.*`) the task allows.
 - Do not change product code. If a fix looks obvious, describe it in the report instead. Change product code only when the task explicitly tells you to.
 - Keep tests offline and deterministic: use the repository's fakes and stubs, temporary folders and no real network or home folder.

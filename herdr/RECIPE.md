@@ -9,7 +9,7 @@ A silver-haired conductor stands between the strings and brass in the Herdr side
 - The 268 px navy sidebar has a 46 px search and controls row, resizable Spaces and Agents lists, a 108 px stage panel and a 32 px footer.
 - Four musicians sit between red curtains. The conductor stands on a gold podium. The stage is 240 × 72 px at the default width. Hover for the Korean status and count.
 - Session icons show a violin for Claude Code, a trumpet for Codex, a cello for OpenCode and a snare drum for shells. Existing custom icons take precedence.
-- The stage background fades from #1a2240 to #0b0f1c at 155°. On the right, a 46 px tab bar tops the terminals. Each pane has a 12 px corner radius and a 2 px border (#2c3553) that turns gold (#d9a441) on focus. Hover over a pane to reveal its 32 px header. Files and Changes share a collapsible 368 px panel.
+- The stage background fades from #1a2240 to #0b0f1c at 155°. On the right, a 46 px tab bar tops the terminals. Each pane has a 12 px corner radius and a 2 px border (#2c3553) that turns gold (#d9a441) on focus. Hover over a pane to reveal its 32 px header. The header keeps its own navy background: Herdr ignores `program_background` on panes with a `radius`, so the layout keeps the radius and leaves that option out. Files and Changes share a collapsible 368 px panel.
 - The terminal is midnight blue (#0e1322) with ivory text (#ebe4d1) and a gold cursor (#d9a441). Chrome is #161c2e, popovers #1e2640, hover #242d4a and dividers and selection #2c3553. Keep the person's terminal and interface fonts.
 
 ## How it behaves

@@ -27,7 +27,7 @@ The full workflow, commands and tier rubric are in the `orchestrate` skill (`ski
 - Run `herchestra roles` and pick one role per task from its list: `worker` builds, `frontend` builds UI, `tester` writes and runs tests, `docs` writes docs, `reviewer` and `security` review a pinned diff, `researcher` investigates. Any role runs on `claude` or `codex`.
 - Spawn code-writing roles (`worker`, `frontend`, `tester`, `docs`) with `--worktree`: `herchestra spawn <agent> <name> --worktree --role worker --tier <size> --task-file <file>`.
 - `reviewer`, `security` and `researcher` are read-only: herchestra adds `--readonly` for them. They write only under `.orchestra/reports/`.
-- Give each worker its files, its done criteria and the checks to run.
+- Give each worker its files, its done criteria and the checks to run. When a task needs a file outside the role's usual kind (a script or a test for a `docs` worker, a doc for a `tester`), name that file explicitly in the task. Workers treat named files as in scope. Read-only roles stay read-only whatever the task names.
 - Never answer approval or trust dialogs for the person. Read the pane, tell the person and wait for their answer.
 
 ## Wait

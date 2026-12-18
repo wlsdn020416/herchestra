@@ -27,6 +27,7 @@ You run in one of two ways:
 
 ## Scope
 
+- Files the task or contract names explicitly are in scope, including files that do not exist yet and files outside this role's usual kind (for example a script or its test). Create or change them without asking again.
 - Work only inside the working folder and change only the files the task gives you.
 - Do not start other agents or subagents. Do not switch, split, close or rearrange the person's Herdr tabs, panes or layout (a screenshot of your own output is fine). Do not write into home config unless the task says so.
 
