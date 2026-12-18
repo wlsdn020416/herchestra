@@ -58,7 +58,16 @@ $dest = Join-Path $TargetHome '.herchestra'
 $legacy = Join-Path $TargetHome '.herdr-orchestra'
 $orchBin = Join-Path $dest 'bin'
 New-Item -ItemType Directory -Force $orchBin | Out-Null
-if ((Resolve-Path -LiteralPath $dest).Path -ne $repo) {
+# Resolve-Path preserves junctions. Probe directory identity even when Node is absent.
+$marker = [IO.Path]::GetRandomFileName()
+$probe = Join-Path $orchBin $marker
+New-Item -ItemType File -Path $probe | Out-Null
+try {
+  $sameBin = Test-Path -LiteralPath (Join-Path $repo "bin\$marker")
+} finally {
+  Remove-Item -LiteralPath $probe -Force
+}
+if (-not $sameBin) {
   # Recreate lib/ so modules removed in a newer release do not linger.
   $orchLib = Join-Path $orchBin 'lib'
   if (Test-Path -LiteralPath $orchLib) { Remove-Item -LiteralPath $orchLib -Recurse -Force }
@@ -89,20 +98,20 @@ if ($SkipPlugin -or $TargetHome -ne $HOME) {
   & claude plugin install 'herchestra@herchestra'
   if ($LASTEXITCODE -ne 0) {
     Write-Note 'already installed? run: claude plugin update herchestra@herchestra'
-  } else {
-    $plugins = & claude plugin list --json
-    if ($LASTEXITCODE -ne 0) {
-      Write-Note 'Could not check for the legacy Claude Code plugin.'
-    } elseif ($plugins -cmatch '"id"\s*:\s*"herdr-orchestra@herdr-orchestra"') {
-      & claude plugin uninstall 'herdr-orchestra@herdr-orchestra'
-      if ($LASTEXITCODE -eq 0) {
-        Write-Note 'Uninstalled herdr-orchestra@herdr-orchestra'
-        & claude plugin marketplace remove herdr-orchestra
-        if ($LASTEXITCODE -eq 0) { Write-Note 'Removed the herdr-orchestra marketplace' }
-        else { Write-Note 'Could not remove the herdr-orchestra marketplace.' }
-      } else {
-        Write-Note 'Could not uninstall herdr-orchestra@herdr-orchestra. Kept its marketplace.'
-      }
+  }
+  $plugins = & claude plugin list --json
+  if ($LASTEXITCODE -ne 0) {
+    Write-Note 'Could not check for the legacy Claude Code plugin.'
+  } elseif (($plugins -cmatch '"id"\s*:\s*"herchestra@herchestra"') -and
+          ($plugins -cmatch '"id"\s*:\s*"herdr-orchestra@herdr-orchestra"')) {
+    & claude plugin uninstall 'herdr-orchestra@herdr-orchestra'
+    if ($LASTEXITCODE -eq 0) {
+      Write-Note 'Uninstalled herdr-orchestra@herdr-orchestra'
+      & claude plugin marketplace remove herdr-orchestra
+      if ($LASTEXITCODE -eq 0) { Write-Note 'Removed the herdr-orchestra marketplace' }
+      else { Write-Note 'Could not remove the herdr-orchestra marketplace.' }
+    } else {
+      Write-Note 'Could not uninstall herdr-orchestra@herdr-orchestra. Kept its marketplace.'
     }
   }
 } else {

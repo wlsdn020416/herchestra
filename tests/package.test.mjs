@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -112,10 +112,16 @@ function checkPackage(cwd, pkg) {
   assert.equal(run(installed, ['--version']), VERSION);
   assert.equal(run(path.join(home, '.herchestra', bin.orch), ['models']), run(installed, ['models']));
 
+  // Node resolves the CLI path through the link before invoking the installer.
+  const physical = path.join(cwd, 'physical install');
+  renameSync(path.dirname(current), physical);
+  symlinkSync(physical, path.dirname(current), 'junction');
+
   const codex = path.join(home, '.codex/config.toml');
   const opencode = path.join(home, '.config/opencode/opencode.jsonc');
   assert.ok(!existsSync(codex) && !existsSync(opencode));
   run(installed, ['install', '--full-access', '--skip-plugin']);
+  assert.equal(run(installed, ['--version']), VERSION);
   assert.equal(readFileSync(current, 'utf8'), '{"keep":true}');
   assert.equal(readFileSync(legacy, 'utf8'), '{"legacy":true}');
   assert.match(readFileSync(codex, 'utf8'), /approval_policy = "never"/);
@@ -125,12 +131,16 @@ function checkPackage(cwd, pkg) {
   const windows = process.platform === 'win32';
   const pathKey = Object.keys(env).find(key => key.toUpperCase() === 'PATH');
   env[pathKey] = cwd + path.delimiter + env[pathKey];
+  env.PLUGINS = '[{"id":"herdr-orchestra@herdr-orchestra"},{"id":"herchestra@herchestra"}]';
   writeFileSync(path.join(cwd, windows ? 'claude.cmd' : 'claude'), windows
-    ? '@echo off\r\nif "%2"=="list" (echo [{"id":"herdr-orchestra@herdr-orchestra"}]) else echo %*\r\n'
-    : '#!/bin/sh\nif [ "$2" = list ]; then echo \'[{"id":"herdr-orchestra@herdr-orchestra"}]\'; else echo "$@"; fi\n', { mode: 0o755 });
+    ? '@echo off\r\nif "%2"=="list" (echo %PLUGINS%) else echo %*\r\nif "%2"=="install" exit /b 1\r\nexit /b 0\r\n'
+    : '#!/bin/sh\nif [ "$2" = list ]; then echo "$PLUGINS"; else echo "$@"; fi\nif [ "$2" = install ]; then exit 1; fi\n', { mode: 0o755 });
   const log = run(entry, ['install']);
   assert.match(log, /^plugin marketplace add wlsdn020416\/herchestra$/m);
   assert.match(log, /^plugin install herchestra@herchestra$/m);
+  assert.match(log, /already installed/);
   assert.match(log, /^plugin uninstall herdr-orchestra@herdr-orchestra$/m);
   assert.match(log, /^plugin marketplace remove herdr-orchestra$/m);
+  env.PLUGINS = '[{"id":"herdr-orchestra@herdr-orchestra"}]';
+  assert.doesNotMatch(run(entry, ['install']), /plugin (uninstall|marketplace remove)/);
 }

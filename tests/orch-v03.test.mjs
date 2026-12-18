@@ -263,10 +263,13 @@ test('Claude --readonly limits built-ins and only permits report edits', (t) => 
   // git diff/log/show --output would write anywhere despite the git inspection rules
   const denied = argv[argv.indexOf('--disallowedTools') + 1].split(',');
   assert.deepEqual(denied.filter(rule => rule.includes('(git ')),
-    ['Bash(git * --output *)', 'PowerShell(git * --output *)', 'Bash(git *--output=*)', 'PowerShell(git *--output=*)']);
+    ['Bash(git * --output *)', 'PowerShell(git * --output *)', 'Bash(git *--output=*)', 'PowerShell(git *--output=*)',
+      'Bash(git grep* -O*)', 'PowerShell(git grep* -O*)',
+      'Bash(git grep* --open-files-in-pager*)', 'PowerShell(git grep* --open-files-in-pager*)']);
   assert.equal(argv[argv.indexOf('--disallowedTools') + 2], '--permission-mode');
   const tools = argv[argv.indexOf('--allowedTools') + 1].split(',');
   for (const shell of ['Bash', 'PowerShell']) {
+    assert.ok(tools.includes(`${shell}(git grep:*)`));
     assert.ok(!tools.includes(`${shell}(npm pack --dry-run)`));
     assert.deepEqual(tools.filter(rule => rule.startsWith(shell + '(npm')), [`${shell}(npm pack --dry-run --ignore-scripts)`]);
     // Exact set excludes generic gh, pr or review access, merge, approve, edit and api.
@@ -291,7 +294,7 @@ test('Claude --readonly limits built-ins and only permits report edits', (t) => 
   const task = JSON.parse(readFileSync(fx.hcLog, 'utf8')).at(-1);
   assert.ok(task.includes('write only under ' + reports));
   assert.match(task, /Write\/Edit tools only, never the shell/);
-  assert.match(task, /Run only these pre-approved shell commands.*npm pack --dry-run --ignore-scripts.*gh pr list/);
+  assert.match(task, /Run only these pre-approved shell commands.*git grep.*npm pack --dry-run --ignore-scripts.*gh pr list/);
   assert.equal(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo.readonly, 'enforced');
 });
 
