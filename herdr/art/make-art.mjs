@@ -3,6 +3,9 @@
 // r vermilion, G gold, g brass, Y light, W ivory, H silver, h hair shadow,
 // F skin, f blush, K ink, J jacket, L lapel, A piping, M mint, o rosewood.
 import { mkdirSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
+export { colors, left, right, working, downbeat };
 
 const colors = {
   S: "#0e1322", C: "#161c2e", B: "#2c3553", V: "#542338", R: "#94394b",
@@ -259,24 +262,25 @@ ${content}
   writeFileSync(new URL(`${name}.svg`, folder), svg);
 }
 
-for (const [name, grid] of Object.entries({ violin, trumpet, cello, snare })) {
-  if (grid.length !== 16) throw new Error(`Expected 16 rows for ${name}`);
-  write("icons", name, 16, 16, pixels(grid, 16));
-}
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  for (const [name, grid] of Object.entries({ violin, trumpet, cello, snare })) {
+    if (grid.length !== 16) throw new Error(`Expected 16 rows for ${name}`);
+    write("icons", name, 16, 16, pixels(grid, 16));
+  }
 
-for (const [name, grid] of Object.entries({ blocked, working, downbeat, done, idle })) {
-  if (grid.length !== 16) throw new Error(`Expected 16 rows for ${name}`);
-  // Both beats have the same opaque backdrop, even on the narrow rail.
-  const beat = name === "working" || name === "downbeat";
-  const rows = beat ? grid.map(row => row.replaceAll(".", "S")) : grid;
-  const art = pixels(rows, 16);
-  write("conductor", name, 16, 16, art);
-  if (name === "blocked" || name === "done") write("toast", name, 16, 16, art);
-}
-write("conductor", "stage", 60, 18, pixels(stage, 60));
+  for (const [name, grid] of Object.entries({ blocked, working, downbeat, done, idle })) {
+    if (grid.length !== 16) throw new Error(`Expected 16 rows for ${name}`);
+    // Both beats have the same opaque backdrop, even on the narrow rail.
+    const beat = name === "working" || name === "downbeat";
+    const rows = beat ? grid.map(row => row.replaceAll(".", "S")) : grid;
+    const art = pixels(rows, 16);
+    write("conductor", name, 16, 16, art);
+    if (name === "blocked" || name === "done") write("toast", name, 16, 16, art);
+  }
+  write("conductor", "stage", 60, 18, pixels(stage, 60));
 
-// Settings loads this installed thumbnail. The recipe uses the full screenshot.
-write("conductor", "preview", 144, 92, `  <rect width="144" height="92" rx="6" fill="${colors.C}"/>
+  // Settings loads this installed thumbnail. The recipe uses the full screenshot.
+  write("conductor", "preview", 144, 92, `  <rect width="144" height="92" rx="6" fill="${colors.C}"/>
   <path fill="${colors.S}" d="M44 15h7V6h30v9h58v72H44z"/>
   <path fill="${colors.B}" d="M44 50h95v1H44zM6 32h32v1H6zM6 82h32v1H6z"/>
   <path fill="${colors.h}" d="M6 8h29v3H6zM13 18h18v2H13zM13 25h12v2H13zM13 39h21v2H13zM13 46h16v2H13zM51 30h37v2H51zM51 65h49v2H51z"/>
@@ -285,3 +289,4 @@ write("conductor", "preview", 144, 92, `  <rect width="144" height="92" rx="6" f
   <g transform="translate(6 50) scale(2)">
 ${pixels(working, 16)}
   </g>`);
+}
