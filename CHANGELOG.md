@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.1 (2026-12-18)
+
+- Installers update an already installed Claude Code plugin (`claude plugin update herchestra@herchestra`) and print the resulting version; `install.sh` and `install.ps1` use the same legacy-cleanup condition (#28).
+- `herchestra send` to a busy Codex waits until it settles before pressing Enter, confirms the draft left the input box and retries within a deadline, bounds every `hc` call with a timeout, and reports `delivered`, `queued` or `failed` (#28).
+- Roles treat files the task names explicitly as in scope (read-only roles stay read-only); the orchestrator role says to name such files (#28).
+- Herdr layout keeps rounded panes and drops the ineffective header `program_background`; art generators work when run through a symlinked path; CLI test helpers allow 30 s per spawn (#28).
+
 ## 0.9.0 (2026-12-18)
 
 - Herdr theme: the `herchestra` layout ships with the installers (copy only, never switched on by itself). A pixel-art conductor in the sidebar follows the agents' state (blocked, working, done, idle; pane-less sub-agents included) and jumps to the agent that needs you; toasts use conductor phrases only for agent notifications; stage background and framed panes; instrument icons per session (Claude violin, Codex trumpet, OpenCode cello, shell snare drum) merged into Herdr's `programs.json` without touching the person's own entries. `herchestra theme on|off|status` switches the layout and icons and restores the previous layout (#24).
