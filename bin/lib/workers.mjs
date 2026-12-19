@@ -689,7 +689,13 @@ export function cmdMerge(argv) {
   }
   console.log(`merged ${w.worktree.branch} into ${cur}`);
   if (a.check) {
-    const shell = process.platform === 'win32' ? ['powershell', ['-NoProfile', '-Command', a.check]] : ['sh', ['-c', `if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi\n${a.check}`]];
+    let shell;
+    if (process.platform === 'win32') shell = ['powershell', ['-NoProfile', '-Command', a.check]];
+    else if (spawnSync('bash', ['-c', 'true'], { stdio: 'ignore' }).status === 0) shell = ['bash', ['-o', 'pipefail', '-c', a.check]];
+    else {
+      console.error('herchestra: bash not found; sh may not support pipefail, so a pipeline\'s exit status is its last command\'s');
+      shell = ['sh', ['-c', `if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi\n${a.check}`]];
+    }
     const start = performance.now();
     const r = spawnSync(shell[0], shell[1], { cwd: repo, stdio: 'inherit', windowsHide: true });
     const seconds = ((performance.now() - start) / 1000).toFixed(1);

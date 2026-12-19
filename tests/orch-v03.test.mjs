@@ -748,6 +748,7 @@ test('merge main-checkout refusal omits untracked and allowed .orchestra entries
 });
 
 test('merge --check fails on a failing pipeline stage (pipefail)', { skip: process.platform === 'win32' }, (t) => {
+  if (spawnSync('bash', ['-c', 'true'], { stdio: 'ignore' }).status !== 0) return t.skip('bash not available');
   const { main, worktree } = workerFixture(t);
   commit(worktree, 'Worker change', '--allow-empty');
   const result = run([cli, 'merge', 'w1', '--check', 'false | true'], main);
