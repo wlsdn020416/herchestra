@@ -25,18 +25,24 @@ export const ORCH_TAB = 'orch';
 
 export const OPENCODE_HINT = `opencode tiers are unset: --tier uses OpenCode's default model; set them with ${CLI_COMMAND} tier set opencode <tier> <provider/model>`;
 
-// Provider usage-limit messages seen on a worker screen (matched case-insensitively against
-// the last lines only, so a task text that mentions them higher up does not count).
+// Provider "limit exhausted" messages, matched case-insensitively against the last screen lines
+// only. Keep them narrow: generic text such as "limit reached", "try again at" or remaining-amount
+// notes ("80% of weekly usage limit used") also appears in healthy tool output.
 export const QUOTA_PATTERNS = [
-  /weekly usage limit/i,
-  /usage limit (reached|exceeded)/i,
-  /(hit|reached) (your|the) (usage |rate |weekly |daily |monthly )?limit/i,
-  /rate limit(ed| reached| exceeded)/i,
-  /limit reached/i,
-  /quota (exceeded|reached|exhausted)/i,
-  /exceeded your .{0,30}quota/i,
-  /out of (usage|credits)/i,
-  /try again at/i,
+  // OpenCode: "weekly usage limit reached. It will reset in 1 day 21 hours ... [retrying in ~1 day attempt #1]"
+  /weekly usage limit reached/i,
+  // Claude Code / OpenCode: "5-hour usage limit reached", "Claude usage limit reached"
+  /usage limit reached/i,
+  // OpenCode Go: "Go limit reached"
+  /\bGo limit reached/i,
+  // Claude Code: "You've hit your limit", "You\u2019ve hit your session limit \u00b7 resets 5pm", "...weekly limit"
+  /you['\u2019]ve hit your (usage |session |weekly )?limit/i,
+  // Codex: "You've hit your usage limit. Upgrade to Pro ... or try again at ..."
+  /you['\u2019]ve (hit|reached) your usage limit/i,
+  // API style: "quota exceeded", "You exceeded your current quota"
+  /\bquota exceeded/i,
+  /exceeded your (current )?quota/i,
 ];
 export const QUOTA_LINES = 15;
 export const QUOTA_CHECK_MS = 30000;
+export const QUOTA_READ_MS = 5000;

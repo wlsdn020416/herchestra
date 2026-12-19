@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { after, before, test } from 'node:test';
+import { QUOTA_PATTERNS } from '../bin/lib/constants.mjs';
 
 const cli = fileURLToPath(new URL('../bin/herchestra.mjs', import.meta.url));
 const testsDir = path.dirname(fileURLToPath(import.meta.url));
@@ -69,7 +70,7 @@ if (name === 'hc' || name === 'herdr-app') {
     if (process.env.ORCH_TEST_HANG === args.join(' ')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000);
     if (args[0] === 'ls') {
       const calls = fs.readFileSync(path.join(process.env.ORCH_TEST_LOG_DIR, 'calls'), 'utf8');
-      const poll = calls.trim().split('\n').length;
+      const poll = calls.trim().split('\n').filter(line => JSON.parse(line)[0] === 'ls').length;
       if (poll === Number(process.env.ORCH_TEST_FAIL_POLL)) process.exit(1);
       if (poll === 1 && process.env.ORCH_TEST_NEXT_STATE) {
         fs.writeFileSync(path.join('.orchestra', 'state.json'), process.env.ORCH_TEST_NEXT_STATE);
@@ -1148,7 +1149,7 @@ test('wait done walks back to the new matching report without consuming messages
   assert.deepEqual(JSON.parse(succeed(fx.wait('a', '--json'))), [
     { name: 'a', outcome: 'DONE', detail: path.join(fx.dir, 'a-2.md') },
   ]);
-  assert.deepEqual(fx.calls(), Array(2).fill(['ls', '--json', '--all']));
+  assert.deepEqual(fx.calls().filter(c => c[0] === 'ls'), Array(2).fill(['ls', '--json', '--all']));
 });
 
 test('wait done ignores existing, foreign and pre-start reports and lists pending on timeout', t => {
@@ -1206,7 +1207,7 @@ test('wait done keeps live workers pending across a transient ls failure', t => 
   fx.env.ORCH_TEST_REPORT_POLL = '3';
   fx.env.ORCH_TEST_REPORTS = JSON.stringify({ 'a-1.md': waitReport });
   assert.match(succeed(fx.wait('a')), /a  DONE/);
-  assert.equal(fx.calls().length, 3);
+  assert.equal(fx.calls().filter(c => c[0] === 'ls').length, 3);
 });
 
 test('wait done skips sparse attempt gaps and selects the newest matching report', t => {
@@ -2088,4 +2089,40 @@ test('status --brief shows quota for a working worker whose screen shows a limit
   assert.match(out, /^a  codex  quota  /m);
   fx.env.ORCH_TEST_REPLIES = JSON.stringify({ ls: JSON.parse(fx.env.ORCH_TEST_REPLIES).ls, read: 'fine' });
   assert.match(succeed(run([cli, 'status', '--brief'], fx)), /^a  codex  working  /m);
+});
+
+test('wait done checks the screen right away without lowering the 30 s interval', t => {
+  const fx = waitFixture(t);
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify({
+    ls: JSON.parse(fx.env.ORCH_TEST_REPLIES).ls, read: 'weekly usage limit reached. It will reset in 1 day',
+  });
+  const r = fx.wait('a', '--timeout', '10');
+  assert.equal(r.status, 3, r.stderr);
+  assert.match(r.stdout, /^a  quota  weekly usage limit reached/);
+});
+
+test('quota patterns match real provider limit messages', () => {
+  for (const line of [
+    'weekly usage limit reached. It will reset in 1 day 21 hours [retrying in ~1 day attempt #1]',
+    'Go limit reached',
+    "You've hit your limit",
+    'You\u2019ve hit your session limit \u00b7 resets 5pm',
+    "You've hit your usage limit. Upgrade to Pro",
+    'Error: quota exceeded for this project',
+  ]) assert.ok(QUOTA_PATTERNS.some(re => re.test(line)), line);
+  for (const line of [
+    'File size limit reached', '80% of weekly usage limit used', 'FAIL retry limit reached',
+    'try again at 5pm', 'rate limit handler added',
+  ]) assert.ok(!QUOTA_PATTERNS.some(re => re.test(line)), line);
+});
+
+test('status skips the quota read for orchestrator rows', t => {
+  const fx = waitFixture(t);
+  const state = JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'), 'utf8'));
+  state.workers.a.role = 'orchestrator';
+  writeFileSync(path.join(fx.cwd, '.orchestra', 'state.json'), JSON.stringify(state));
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify({
+    ls: JSON.parse(fx.env.ORCH_TEST_REPLIES).ls, read: "You've hit your limit",
+  });
+  assert.match(succeed(run([cli, 'status', '--brief'], fx)), /^a  codex \(orch\)  working  /m);
 });
