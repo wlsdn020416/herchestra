@@ -242,6 +242,8 @@ function planTakeover(a, name, cwd) {
   if (!head.ok || head.out !== `refs/heads/${old.worktree.branch}`) {
     die(`${old.worktree.path} is on ${head.ok ? head.out.replace(/^refs\/heads\//, '') : 'a detached or unreadable HEAD'}, but ${from} recorded ${old.worktree.branch}: switch back to ${old.worktree.branch}, or merge it yourself`);
   }
+  const ref = run('git', ['-C', old.worktree.path, 'rev-parse', '--verify', '--quiet', `refs/heads/${old.worktree.branch}^{commit}`], { allowFail: true });
+  if (!ref.ok) die(`branch ${old.worktree.branch} recorded by ${from} does not resolve to a commit: nothing was changed`);
   return { from, worktree: old.worktree, terminal: old.terminal, close: t ? old.terminal : null };
 }
 

@@ -210,50 +210,46 @@ export function cmdSend(argv) {
 
   const begun = Date.now();
   let sent = hcJson(['send', '--json', w.terminal, text]);
-  // A worker spawned in the last 60 s may not accept input yet. Retry only a clean failure
-  // (non-zero exit, empty stdout) and only after the message is not already on screen.
+  // A worker spawned in the last 60 s may not accept input yet. Retry only a clear refusal:
+  // hc reports delivered "failed" with enter_sent false and "not visible", or it exits non-zero
+  // with empty stdout. Anything else is ambiguous: fail with "delivery unknown", never retry.
   const age = begun - Date.parse(w.started);
-  const refused = r => !r.json && !r.timedOut && typeof r.code === 'number' && r.code !== 0 && !r.out;
-  if (!sent.json && !sent.timedOut && sent.code === 0) {
-    die(`hc send to ${w.terminal} returned unreadable output; delivery unknown: check with ${CLI_COMMAND} read ${name}`);
-  }
-  let seen = false;
+  const refused = r => {
+    if (r.timedOut) return false;
+    if (r.json) return r.json.delivered === 'failed' && r.json.enter_sent === false && /not visible/i.test(String(r.json.reason ?? ''));
+    return typeof r.code === 'number' && r.code !== 0 && !r.out;
+  };
+  const unknown = why => die(`hc send to ${w.terminal} ${why}; delivery unknown: check with ${CLI_COMMAND} read ${name}`);
+  if (!sent.json && !sent.timedOut && sent.code === 0) unknown('returned unreadable output');
   if (refused(sent) && age >= 0 && age <= msEnv('ORCH_TEST_SEND_YOUNG_MS', 60000)) {
     const retryMs = msEnv('ORCH_TEST_SEND_RETRY_MS', 30000);
     const every = msEnv('ORCH_TEST_SEND_RETRY_POLL_MS', 2000);
     const firstFail = Date.now();
     const retryEnd = firstFail + retryMs;
     const remain = () => retryEnd - Date.now();
-    const squashed = s => s.trim().replace(/\s+/g, ' ');
-    const head = squashed(text).slice(0, 40);
     console.error(`${name} is still starting; retrying`);
     while (remain() >= SEND_MIN_CALL_MS) {
       sleep(Math.max(0, Math.min(every, remain() - SEND_MIN_CALL_MS)));
       if (remain() < SEND_MIN_CALL_MS) break;
-      const screen = run('hc', ['read', w.terminal, '--lines', '30'],
-        { allowFail: true, timeout: Math.max(1, Math.min(timeout, remain())), killSignal: 'SIGKILL' });
-      if (!screen.ok) die(`hc read ${w.terminal} failed while retrying send: delivery unknown: check with ${CLI_COMMAND} read ${name}${screen.err ? `: ${screen.err}` : ''}`);
-      if (head && squashed(screen.out).includes(head)) { seen = true; break; }
-      if (remain() < SEND_MIN_CALL_MS) break;
       sent = run('hc', ['send', '--json', w.terminal, text],
         { allowFail: true, timeout: Math.max(1, Math.min(timeout, remain())), killSignal: 'SIGKILL' });
       try { sent.json = sent.ok ? JSON.parse(sent.out) : null; } catch { sent.json = null; }
-      if (sent.json || !refused(sent)) break;
+      if (!refused(sent)) break;
     }
-    if (!seen && !sent.json && sent.ok) die(`hc send to ${w.terminal} returned unreadable output; delivery unknown: check with ${CLI_COMMAND} read ${name}`);
+    if (!sent.json && sent.ok) unknown('returned unreadable output');
+    if (!sent.json && !sent.timedOut && typeof sent.code === 'number' && sent.code !== 0 && sent.out) unknown('failed with output');
     deadline = Date.now() + timeout;
-    if (!seen && !sent.json) {
+    if (refused(sent) || (!sent.json && sent.timedOut)) {
       const waited = Math.round((Date.now() - firstFail) / 1000);
-      die(`hc send to ${w.terminal} ${sent.timedOut ? 'timed out' : 'failed'} after ${waited}s of retries${sent.err ? `: ${sent.err}` : ''}; check with ${CLI_COMMAND} read ${name}`);
+      die(`hc send to ${w.terminal} ${sent.timedOut ? 'timed out' : 'failed'} after ${waited}s of retries${sent.err ? `: ${sent.err}` : ''}; delivery unknown: check with ${CLI_COMMAND} read ${name}`);
     }
   }
-  if (seen) { console.log(JSON.stringify({ delivered: 'delivered', note: 'seen on screen' })); return; }
   if (!sent.json) {
     const detail = sent.err ? `: ${sent.err}` : '';
     die(sent.timedOut ? `hc send to ${w.terminal} timed out after ${timeout}ms; check with ${CLI_COMMAND} read ${name}` : `hc send to ${w.terminal} failed${detail}`);
   }
   const res = sent.json;
-  res.delivered = 'delivered';
+  res.delivered ??= 'delivered';
   if (w.agent === 'codex' && res.started === false) {
     res.enter_sent = false;
     let enters = 0;
@@ -526,8 +522,9 @@ export function cmdCleanup(argv) {
   const removed = [];
   for (const name of names) {
     const w = state.workers[name];
-    if (w.takenOverFrom && !w.terminal && w.worktree) {
+    if (w.takenOverFrom && !w.terminal && w.worktree && w.status !== 'launch-unknown') {
       console.log(`${name}: takeover in progress (reservation holds the worktree of ${w.takenOverFrom}); nothing removed. Retry when spawn finishes`);
+      process.exitCode = 1;
       continue;
     }
     const t = w.terminal ? live[w.terminal] : null;
@@ -741,13 +738,15 @@ export function cmdMerge(argv) {
   if (a.check) {
     let shell;
     if (process.platform === 'win32') shell = ['powershell', ['-NoProfile', '-Command', a.check]];
-    else if (spawnSync('bash', ['-c', 'true'], { stdio: 'ignore' }).status === 0) shell = ['bash', ['-o', 'pipefail', '-c', a.check]];
+    else if (spawnSync('bash', ['-c', 'true'], { stdio: 'ignore' }).status === 0) shell = ['bash', ['--noprofile', '--norc', '-o', 'pipefail', '-c', `set -o pipefail\n${a.check}`]];
     else {
       console.error('herchestra: bash not found; sh may not support pipefail, so a pipeline\'s exit status is its last command\'s');
       shell = ['sh', ['-c', `if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi\n${a.check}`]];
     }
     const start = performance.now();
-    const r = spawnSync(shell[0], shell[1], { cwd: repo, stdio: 'inherit', windowsHide: true });
+    const checkEnv = { ...process.env };
+    if (shell[0] === 'bash') { delete checkEnv.BASH_ENV; delete checkEnv.ENV; } // a startup file could undo pipefail
+    const r = spawnSync(shell[0], shell[1], { cwd: repo, stdio: 'inherit', windowsHide: true, env: checkEnv });
     const seconds = ((performance.now() - start) / 1000).toFixed(1);
     if (r.status !== 0) {
       // single quotes keep $ and backticks literal in sh and PowerShell

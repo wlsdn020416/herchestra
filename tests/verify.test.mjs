@@ -535,13 +535,33 @@ test('an explicit --skip installer wins over the Windows platform skip', t => {
   assert.equal(platform.exitCode, 0);
 });
 
+test('a SIGKILLed verify still stops the check group (parent liveness watch)', { skip: process.platform === 'win32' }, async t => {
+  const { cwd } = fixture(t);
+  const pidFile = path.join(cwd, 'child kill.pid');
+  const module = new URL('../scripts/verify.mjs', import.meta.url).href;
+  const child = spawn(process.execPath, ['--input-type=module', '-e',
+    `import { execute } from ${JSON.stringify(module)};
+     execute(['sh', '-c', 'sleep 60 & echo $! > "${pidFile}"; wait'], ${JSON.stringify(cwd)}, process.platform, undefined, 120000);`]);
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  for (let i = 0; i < 50 && !existsSync(pidFile); i++) await sleep(100);
+  await sleep(200);
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  child.kill('SIGKILL');
+  let alive = true;
+  for (let i = 0; i < 40 && alive; i++) {
+    await sleep(100);
+    try { process.kill(pid, 0); } catch { alive = false; }
+  }
+  assert.equal(alive, false);
+});
+
 test('killing verify stops the running check group', { skip: process.platform === 'win32' }, async t => {
   const { cwd } = fixture(t);
   const pidFile = path.join(cwd, 'child.pid');
   const module = new URL('../scripts/verify.mjs', import.meta.url).href;
   const child = spawn(process.execPath, ['--input-type=module', '-e',
     `import { execute } from ${JSON.stringify(module)};
-     execute(['sh', '-c', 'sleep 60 & echo $! > ${pidFile}; wait'], ${JSON.stringify(cwd)}, process.platform, undefined, 120000);`]);
+     execute(['sh', '-c', 'sleep 60 & echo $! > "${pidFile}"; wait'], ${JSON.stringify(cwd)}, process.platform, undefined, 120000);`]);
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   for (let i = 0; i < 50 && !existsSync(pidFile); i++) await sleep(100);
   await sleep(200);
