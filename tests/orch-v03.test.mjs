@@ -2208,3 +2208,59 @@ test('wait done without names skips the quota read for orchestrator rows', t => 
   assert.equal(r.status, 2, r.stderr);
   assert.deepEqual(fx.calls().filter(c => c[0] === 'read'), []);
 });
+
+function takeoverEnv(main, terminals) {
+  return { ...main, env: { ...main.env, ORCH_TEST_REPLIES: JSON.stringify({ ls: { terminals } }) } };
+}
+const liveA = { address: 't-worker', state: 'live', status: 'working' };
+
+test('spawn --cwd takes over the worktree of a finished worker and merge works', (t) => {
+  const { main, worktree } = workerFixture(t);
+  commit(worktree, 'A change', '--allow-empty');
+  const fx = takeoverEnv(main, [{ address: 't-worker', state: 'finished', exit_code: 0 }]);
+  const out = JSON.parse(succeed(run([cli, 'spawn', 'codex', 'w2', '--cwd', worktree.cwd, '--hidden', 'continue'], fx)));
+  assert.equal(out.takeover, 'w1');
+  assert.equal(out.takenOverFrom, 'w1');
+  assert.equal(out.worktree.path, worktree.cwd);
+  assert.equal(out.worktree.branch, 'orch/w1');
+  const state = JSON.parse(readFileSync(path.join(main.cwd, '.orchestra', 'state.json'), 'utf8'));
+  assert.equal(state.workers.w1.worktree, null);
+  assert.equal(state.workers.w2.worktree.branch, 'orch/w1');
+  // cleaning up A must not delete the worktree or branch
+  succeed(run([cli, 'cleanup', 'w1'], fx));
+  assert.equal(existsSync(worktree.cwd), true);
+  assert.equal(gitOutput(main, 'branch', '--list', 'orch/w1').includes('orch/w1'), true);
+  const merged = succeed(run([cli, 'merge', 'w2'], fx));
+  assert.match(merged, /merged orch\/w1 into main/);
+});
+
+test('spawn --cwd refuses a running worker unless --takeover, which closes its terminal', (t) => {
+  const { main, worktree } = workerFixture(t);
+  const fx = takeoverEnv(main, [liveA]);
+  const refused = run([cli, 'spawn', 'codex', 'w2', '--cwd', worktree.cwd, '--hidden', 'continue'], fx);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /w1 is still running in .*pass --takeover to stop w1 and take over its worktree/);
+  const state = JSON.parse(readFileSync(path.join(main.cwd, '.orchestra', 'state.json'), 'utf8'));
+  assert.equal(state.workers.w2, undefined);
+  const out = JSON.parse(succeed(run([cli, 'spawn', 'codex', 'w2', '--cwd', worktree.cwd, '--takeover', '--hidden', 'continue'], fx)));
+  assert.equal(out.takeover, 'w1');
+  const calls = readFileSync(path.join(main.root, 'calls'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.ok(calls.some(c => c[0] === 'kill' && c[1] === 't-worker'));
+  assert.ok(calls.some(c => c[0] === 'rm' && c[1] === 't-worker'));
+});
+
+test('spawn --cwd --adopt owns an unowned orch worktree whose record is gone', (t) => {
+  const { main, worktree } = workerFixture(t);
+  commit(worktree, 'A change', '--allow-empty');
+  succeed(run([cli, 'cleanup', 'w1', '--keep-worktree'], main));
+  const hint = JSON.parse(succeed(run([cli, 'spawn', 'codex', 'w2', '--cwd', worktree.cwd, '--hidden', 'continue'], main)));
+  assert.match(hint.warning, /unowned worktree on orch\/w1: pass --adopt/);
+  assert.equal(hint.worktree, null);
+  succeed(run([cli, 'cleanup', 'w2'], main));
+  const out = JSON.parse(succeed(run([cli, 'spawn', 'codex', 'w2', '--cwd', worktree.cwd, '--adopt', '--hidden', 'continue'], main)));
+  assert.equal(out.worktree.branch, 'orch/w1');
+  assert.equal(out.worktree.base, 'main');
+  assert.equal(out.worktree.repo, main.cwd);
+  assert.equal(out.worktree.baseSha, gitOutput(main, 'rev-parse', 'main'));
+  assert.match(succeed(run([cli, 'merge', 'w2'], main)), /merged orch\/w1 into main/);
+});
