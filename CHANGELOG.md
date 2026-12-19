@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- OpenCode workers get the task as one `--prompt=<task>` argument, so a task that starts with `-` (for example `---` role front matter pasted into a task file) no longer parses as an option and exits with the help text.
+
 ## 0.9.4 (2026-12-18)
 
 - New `product` role: drafts and critically reviews planning documents (problem, hypotheses, users, requirements, MVP scope, PRD), separates facts from assumptions, leaves decisions to the person and never writes code (#36).
