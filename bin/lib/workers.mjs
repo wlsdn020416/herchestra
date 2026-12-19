@@ -205,21 +205,46 @@ export function cmdSend(argv) {
     try { return { ...r, json: JSON.parse(r.out) }; } catch { return { ...r, ok: false, json: null }; }
   };
 
+  const begun = Date.now();
   let sent = hcJson(['send', '--json', w.terminal, text]);
-  // A worker spawned in the last 60 s may not accept input yet: retry for up to 30 s.
-  const age = Date.now() - Date.parse(w.started);
-  if (!sent.json && !sent.timedOut && age >= 0 && age <= msEnv('ORCH_TEST_SEND_YOUNG_MS', 60000)) {
+  // A worker spawned in the last 60 s may not accept input yet. Retry only a clean failure
+  // (non-zero exit, empty stdout) and only after the message is not already on screen.
+  const age = begun - Date.parse(w.started);
+  const refused = r => !r.json && !r.timedOut && typeof r.code === 'number' && r.code !== 0 && !r.out;
+  if (!sent.json && !sent.timedOut && sent.code === 0) {
+    die(`hc send to ${w.terminal} returned unreadable output; delivery unknown: check with ${CLI_COMMAND} read ${name}`);
+  }
+  let seen = false;
+  if (refused(sent) && age >= 0 && age <= msEnv('ORCH_TEST_SEND_YOUNG_MS', 60000)) {
     const retryMs = msEnv('ORCH_TEST_SEND_RETRY_MS', 30000);
     const every = msEnv('ORCH_TEST_SEND_RETRY_POLL_MS', 2000);
-    const retryEnd = Date.now() + retryMs;
+    const firstFail = Date.now();
+    const retryEnd = firstFail + retryMs;
+    const remain = () => retryEnd - Date.now();
+    const squashed = s => s.trim().replace(/\s+/g, ' ');
+    const head = squashed(text).slice(0, 40);
     console.error(`${name} is still starting; retrying`);
-    deadline = retryEnd + timeout;
-    while (!sent.json && !sent.timedOut && Date.now() < retryEnd) {
-      sleep(Math.max(0, Math.min(every, retryEnd - Date.now())));
-      sent = hcJson(['send', '--json', w.terminal, text]);
+    while (remain() > 0) {
+      sleep(Math.max(0, Math.min(every, remain())));
+      if (remain() <= 0) break;
+      const screen = run('hc', ['read', w.terminal, '--lines', '30'],
+        { allowFail: true, timeout: Math.max(1, Math.min(timeout, remain())), killSignal: 'SIGKILL' });
+      if (!screen.ok) die(`hc read ${w.terminal} failed while retrying send: delivery unknown: check with ${CLI_COMMAND} read ${name}${screen.err ? `: ${screen.err}` : ''}`);
+      if (head && squashed(screen.out).includes(head)) { seen = true; break; }
+      if (remain() <= 0) break;
+      sent = run('hc', ['send', '--json', w.terminal, text],
+        { allowFail: true, timeout: Math.max(1, Math.min(timeout, remain())), killSignal: 'SIGKILL' });
+      try { sent.json = sent.ok ? JSON.parse(sent.out) : null; } catch { sent.json = null; }
+      if (sent.json || !refused(sent)) break;
     }
+    if (!seen && !sent.json && sent.ok) die(`hc send to ${w.terminal} returned unreadable output; delivery unknown: check with ${CLI_COMMAND} read ${name}`);
     deadline = Date.now() + timeout;
+    if (!seen && !sent.json) {
+      const waited = Math.round((Date.now() - firstFail) / 1000);
+      die(`hc send to ${w.terminal} ${sent.timedOut ? 'timed out' : 'failed'} after ${waited}s of retries${sent.err ? `: ${sent.err}` : ''}; check with ${CLI_COMMAND} read ${name}`);
+    }
   }
+  if (seen) { console.log(JSON.stringify({ delivered: 'delivered', note: 'seen on screen' })); return; }
   if (!sent.json) {
     const detail = sent.err ? `: ${sent.err}` : '';
     die(sent.timedOut ? `hc send to ${w.terminal} timed out after ${timeout}ms; check with ${CLI_COMMAND} read ${name}` : `hc send to ${w.terminal} failed${detail}`);
