@@ -9,20 +9,77 @@ function checks(git, os) {
     .toString().split('\0').filter(f => f.endsWith('.mjs')).sort();
   return [
     ...['bin/herchestra.mjs', 'bin/orch.mjs', ...modules, 'install.mjs'].map(file => ({
-      name: 'syntax', argv: ['node', '--check', file],
+      name: 'syntax', step: 'syntax', argv: ['node', '--check', file],
     })),
-    { name: 'tests', argv: ['node', '--test'] },
-    { name: 'installer', argv: ['sh', 'tests/install.test.sh'], skip: os === 'win32' && 'POSIX only' },
-    { name: 'shellcheck-install', argv: ['shellcheck', '--exclude=SC2016', 'install.sh'], optional: true },
-    { name: 'shellcheck-orch', argv: ['shellcheck', 'bin/orch'], optional: true },
-    { name: 'plugin', argv: ['claude', 'plugin', 'validate', '.'], optional: true },
+    { name: 'tests', step: 'tests', argv: ['node', '--test'] },
+    { name: 'installer', step: 'installer', argv: ['sh', 'tests/install.test.sh'], skip: os === 'win32' && 'POSIX only' },
+    { name: 'shellcheck-install', step: 'shellcheck', argv: ['shellcheck', '--exclude=SC2016', 'install.sh'], optional: true },
+    { name: 'shellcheck-orch', step: 'shellcheck', argv: ['shellcheck', 'bin/orch'], optional: true },
+    { name: 'plugin', step: 'plugin', argv: ['claude', 'plugin', 'validate', '.'], optional: true },
   ];
+}
+
+// Default time limit in seconds per step.
+export const DEFAULT_TIMEOUTS = { syntax: 60, tests: 900, installer: 600, shellcheck: 60, plugin: 120 };
+export const STEPS = Object.keys(DEFAULT_TIMEOUTS);
+
+// Runs one command in its own process group and kills the whole tree on timeout.
+// spawnSync cannot do this: grandchildren keep the output pipes open after the child is killed.
+const RUNNER = `
+const { spawn, spawnSync } = require('node:child_process');
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', d => { input += d; });
+process.stdin.on('end', () => {
+  const { tool, args, options, timeout } = JSON.parse(input);
+  const out = [], err = [];
+  const result = { status: null, signal: null, timedOut: false };
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    result.stdout = Buffer.concat(out).toString('utf8');
+    result.stderr = Buffer.concat(err).toString('utf8');
+    process.stdout.write(JSON.stringify(result), () => process.exit(0));
+  };
+  const win = process.platform === 'win32';
+  const child = spawn(tool, args, { ...options, detached: !win, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stdout.on('data', d => out.push(d));
+  child.stderr.on('data', d => err.push(d));
+  child.on('error', e => { result.error = { code: e.code, message: e.message }; finish(); });
+  child.on('close', (status, signal) => { result.status = status; result.signal = signal; finish(); });
+  const timer = setTimeout(() => {
+    result.timedOut = true;
+    try {
+      if (win) spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true });
+      else process.kill(-child.pid, 'SIGKILL');
+    } catch {}
+    setTimeout(finish, 2000);
+  }, timeout);
+});
+`;
+
+function spawnTimed(tool, args, options) {
+  if (!options.timeout) return spawnSync(tool, args, options);
+  const { timeout, cwd, windowsHide, windowsVerbatimArguments } = options;
+  const run = spawnSync(process.execPath, ['-e', RUNNER], {
+    encoding: 'utf8', maxBuffer: Infinity, windowsHide: true,
+    input: JSON.stringify({ tool, args, timeout, options: { cwd, windowsHide, windowsVerbatimArguments } }),
+  });
+  if (run.error) return run;
+  try {
+    return JSON.parse(run.stdout);
+  } catch {
+    return { status: null, stdout: run.stdout, stderr: run.stderr, error: { code: 'ERUNNER', message: 'verify runner failed' } };
+  }
 }
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
-export function execute([tool, ...args], cwd, os = process.platform, spawn = spawnSync) {
+export function execute([tool, ...args], cwd, os = process.platform, spawn = spawnTimed, timeoutMs) {
   const options = { cwd, windowsHide: true, encoding: 'utf8', maxBuffer: Infinity };
+  const timed = timeoutMs ? { timeout: timeoutMs } : {};
   // Resolve Windows tools before launching them so a local executable cannot shadow PATH.
   if (os === 'win32' && (tool === 'claude' || tool === 'shellcheck')) {
     const win = path.win32;
@@ -36,11 +93,11 @@ export function execute([tool, ...args], cwd, os = process.platform, spawn = spa
     if (/\.(cmd|bat)$/i.test(program)) {
       // /s strips the outer quotes. Keep the shim path quoted inside the command.
       return spawn(win.join(system, 'cmd.exe'), ['/d', '/s', '/c', `""${program}" ${args.join(' ')}"`],
-        { ...options, windowsVerbatimArguments: true });
+        { ...options, ...timed, windowsVerbatimArguments: true });
     }
-    return spawn(program, args, options);
+    return spawn(program, args, { ...options, ...timed });
   }
-  return spawn(tool === 'node' ? process.execPath : tool, args, options);
+  return spawn(tool === 'node' ? process.execPath : tool, args, { ...options, ...timed });
 }
 
 function versionOf(tool, exec, cwd) {
@@ -51,15 +108,22 @@ function versionOf(tool, exec, cwd) {
   return output.match(/^version:\s*(.+)$/im)?.[1] ?? output.split(/\r?\n/)[0];
 }
 
+function detail(c) {
+  if (c.status === 'timeout') return ` (limit ${c.timeoutSeconds}s, elapsed ${c.durationMs / 1000}s)`;
+  if (c.skipReason === 'user') return ' by user';
+  return c.skipReason ? ' (' + c.skipReason + ')' : '';
+}
+
 function summary({ head, base, mergeBase, checks }) {
   const syntax = checks.filter(c => c.name === 'syntax');
-  const failed = syntax.filter(c => c.status === 'fail').map(c => c.argv[2]);
+  const bad = syntax.filter(c => c.status === 'fail' || c.status === 'timeout').map(c => c.argv[2]);
+  const syntaxStatus = syntax.some(c => c.status === 'timeout') ? 'timeout' : 'fail';
+  const syntaxSkipped = syntax.length && syntax.every(c => c.skipReason === 'user');
   return [
     `# Verification ${head}`,
     `Base: ${base} (merge base ${mergeBase})`,
-    `- node --check (${syntax.length} files): ${failed.length ? 'fail ' + failed.join(', ') : 'pass'}`,
-    ...checks.filter(c => c.name !== 'syntax').map(c =>
-      `- ${c.argv.join(' ')}: ${c.status}${c.skipReason ? ' (' + c.skipReason + ')' : ''}`),
+    `- node --check (${syntax.length} files): ${syntaxSkipped ? 'skipped by user' : bad.length ? syntaxStatus + ' ' + bad.join(', ') : 'pass'}`,
+    ...checks.filter(c => c.name !== 'syntax').map(c => `- ${c.argv.join(' ')}: ${c.status}${detail(c)}`),
     `Total: ${checks.reduce((ms, check) => ms + check.durationMs, 0) / 1000}s`,
   ].join('\n') + '\n';
 }
@@ -165,7 +229,12 @@ function updateBody(file, evidence, markdown, jsonPath) {
 }
 
 export function verify({ cwd = process.cwd(), base = 'main', out = '.orchestra/verify', body,
-  os = process.platform, exec = (argv, dir) => execute(argv, dir, os) } = {}) {
+  os = process.platform, timeouts = {}, skip = [], progress = line => process.stderr.write(line + '\n'),
+  exec = (argv, dir, ms) => execute(argv, dir, os, undefined, ms) } = {}) {
+  for (const step of [...Object.keys(timeouts), ...skip]) {
+    if (!STEPS.includes(step)) throw new Error(`Unknown step "${step}". Steps: ${STEPS.join(', ')}`);
+  }
+  const limits = { ...DEFAULT_TIMEOUTS, ...timeouts };
   const git = (...args) => execFileSync('git', args, { cwd, maxBuffer: Infinity, windowsHide: true, stdio: 'pipe' });
   const dir = path.resolve(cwd, out);
   const relative = path.relative(cwd, dir).split(path.sep).join('/');
@@ -204,26 +273,38 @@ export function verify({ cwd = process.cwd(), base = 'main', out = '.orchestra/v
     parseBody(bodyFile);
   }
 
-  const results = plan.map(({ name, argv, skip, optional }, i) => {
+  const results = plan.map(({ name, step, argv, skip: platformSkip, optional }, i) => {
+    const label = name === 'syntax' ? `syntax ${argv[2]}` : name;
+    const userSkip = skip.includes(step);
+    const timeoutSeconds = limits[step];
+    const skipNow = platformSkip || (userSkip ? 'user' : null);
+    if (!skipNow) progress(`[verify] ${label} ...`);
     const start = performance.now();
-    const result = skip ? null : exec(argv, cwd);
+    const result = skipNow ? null : exec(argv, cwd, timeoutSeconds * 1000);
     const durationMs = Math.round(performance.now() - start);
-    let skipReason = skip || null;
+    let skipReason = skipNow || null;
     if (optional && result?.error) {
       if (result.error.code === 'ENOENT') skipReason = 'not installed';
       else if (os === 'win32') skipReason = 'cannot start: ' + result.error.code;
     }
+    const timedOut = Boolean(result?.timedOut);
     const exitCode = result?.status ?? null;
-    const status = skipReason ? 'skipped' : !result?.error && exitCode === 0 ? 'pass' : 'fail';
+    const status = skipReason ? 'skipped' : timedOut ? 'timeout' :
+      !result?.error && exitCode === 0 ? 'pass' : 'fail';
+    if (!skipReason) {
+      progress(`[verify] ${label} ${status} ${Math.round(durationMs / 100) / 10}s`);
+    }
     const tool = argv[0];
     if (!skipReason && !versions.has(tool)) versions.set(tool, versionOf(tool, exec, cwd));
     const log = skipReason ? `Skipped: ${skipReason}\n` :
-      [result.stdout, result.stderr, result.error?.message, result.signal].filter(Boolean).join('\n');
+      [result.stdout, result.stderr, result.error?.message, result.signal,
+        timedOut && `Timed out after ${timeoutSeconds}s (elapsed ${durationMs / 1000}s); process tree killed.`]
+        .filter(Boolean).join('\n');
     // Log paths are relative to the evidence files so the directory can be shared.
     const logPath = logName(i, name);
     logs.set(logPath, log);
     return { name, argv, toolVersion: versions.get(tool) ?? null, exitCode, durationMs,
-      status, skipReason, logPath, logSha256: sha256(log) };
+      status, skipReason, timedOut, ...(timedOut ? { timeoutSeconds } : {}), logPath, logSha256: sha256(log) };
   });
 
   if (cleanHead() !== head) throw new Error('HEAD changed during verification. Run again.');
@@ -235,7 +316,8 @@ export function verify({ cwd = process.cwd(), base = 'main', out = '.orchestra/v
   for (const [file, log] of logs) writeFileSync(path.join(dir, file), log);
   writeFileSync(path.join(dir, head + '.json'), json);
   writeFileSync(path.join(dir, head + '.md'), markdown);
-  const exitCode = results.some(c => c.status === 'fail') ? 1 : 0;
+  const exitCode = results.some((c, i) => c.status === 'fail' || c.status === 'timeout' ||
+    (c.skipReason === 'user' && !plan[i].optional)) ? 1 : 0;
   if (!exitCode && bodyFile) updateBody(bodyFile, evidence, markdown, path.posix.join(relative, head + '.json'));
   return { json, markdown, exitCode };
 }
@@ -247,9 +329,14 @@ if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpath
     while (argv.length) {
       const flag = argv.shift();
       if (flag === '--json') args.json = true;
+      else if (flag === '--skip' && argv[0] && !argv[0].startsWith('--')) (args.skip ??= []).push(argv.shift());
+      else if (flag === '--timeout' && /^[a-z]+=\d+(\.\d+)?$/.test(argv[0] ?? '') && Number(argv[0].split('=')[1]) > 0) {
+        const [step, seconds] = argv.shift().split('=');
+        (args.timeouts ??= {})[step] = Number(seconds);
+      }
       else if (['--base', '--out', '--body'].includes(flag) && argv[0] && !argv[0].startsWith('--')) {
         args[flag.slice(2)] = argv.shift();
-      } else throw new Error('Usage: node scripts/verify.mjs [--base main] [--out .orchestra/verify] [--body <file>] [--json]');
+      } else throw new Error('Usage: node scripts/verify.mjs [--base main] [--out .orchestra/verify] [--body <file>] [--timeout <step>=<seconds>]... [--skip <step>]... [--json]');
     }
     const result = verify(args);
     process.stdout.write(args.json ? result.json : result.markdown);
