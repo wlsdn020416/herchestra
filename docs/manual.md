@@ -305,6 +305,7 @@ Herdr 설정 폴더(`HERDR_APP_HOME` 또는 `~/.config/herdr-app`)가 없으면 
 | 옵션 | 동작 |
 |---|---|
 | `--cwd <dir>` | 작업 폴더를 지정한다. 기본값은 현재 폴더다. |
+| `--takeover` | `--cwd`가 다른 작업자 A의 worktree이고 A가 아직 진행 중일 때, 새 작업자의 실행 준비가 끝난 뒤 A의 터미널을 닫고(worktree는 지우지 않음, 닫은 뒤 `hc ls`로 live가 아님을 다시 확인) 그 worktree를 이어받는다. A가 확실히 끝났을 때(done/idle/finished 또는 `hc ls`에 없음)만 플래그 없이 인수한다. `hc ls` 실패, 터미널 없는 A(예약·launch-unknown), 활성 다른 소유자의 A, 하위 오케스트레이터, 기록된 브랜치와 다른 체크아웃, 이미 다른 작업자가 가진 worktree는 `--takeover`가 있어도 거절한다. 기록 이전은 state 잠금 하나 안에서 한다. 기록이 이미 사라진 worktree는 인수할 수 없으니, 다른 작업자에게 넘길 거면 `cleanup` 전에 `spawn --cwd`로 인수한다. 새 작업자 기록이 A의 `worktree`를 가지고 `takenOverFrom: A`를 남기며, A 기록의 worktree는 비워 `cleanup A`가 worktree와 브랜치를 지우지 않는다. 출력 JSON에 `takeover: "A"`가 나온다. 그 뒤 `merge <새 이름>`이 그대로 동작한다. 진행 중인 A를 `--takeover` 없이 인수하려 하면 거절한다. |
 | `--worktree` | `../<repo>-wt-<name>`에 worktree와 `orch/<name>` 브랜치를 만든다. |
 | `--branch <branch>` | 새 worktree의 브랜치 이름을 바꾼다. |
 | `--allow-push` | worktree에 push 차단 훅을 설치하지 않는다. 기본 훅도 `git push --no-verify`로 우회할 수 있다. |
