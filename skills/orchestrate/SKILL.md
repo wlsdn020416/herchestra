@@ -193,7 +193,8 @@ node "$HOME/.herchestra/bin/herchestra.mjs" spawn claude landing-ui --worktree -
 - Have authors map every finding as `<PR review ID>/<1-based finding number>` once in one comment. Group only identical failing inputs, results and fixes. Answer once per defect at the highest severity.
 - The orchestrator classifies each fix diff under decision 0001 so that both independent reviewers check R2 fix diffs under a new review ID for each new revision and only reviewers who raised `high` or `medium` findings re-check other fix diffs.
 - Treat new or changed executable behavior beyond the finding as R2. Use a fresh `node "$HOME/.herchestra/bin/herchestra.mjs" review --id` for the independent review.
-- Run re-checks alongside CI. When review rounds trail on, do not rerun a full review: narrow the re-check. Send original high/medium reviewers the previous and current SHAs, only their findings, the counterexample and new JSON path, and have them check the fix diff only. Use their existing sessions. R2 fixes always go to two independent reviewers.
+- Run re-checks alongside CI. An R2 fix diff always goes to both independent reviewers under a new review ID, whoever raised the finding.
+- For any other fix diff, do not rerun a full review: send only the reviewers who raised `high` or `medium` findings the previous and current SHAs, their findings, the counterexample and the new JSON path, in their existing sessions, and have them check the fix diff only.
 - Match PR HEAD to the evidence. Check CI and review requirements. Post the merge conditions. Only the authorized orchestrator may squash-merge.
 
 ## 6. Clean up
