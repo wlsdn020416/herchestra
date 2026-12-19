@@ -24,3 +24,19 @@ export const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 export const ORCH_TAB = 'orch';
 
 export const OPENCODE_HINT = `opencode tiers are unset: --tier uses OpenCode's default model; set them with ${CLI_COMMAND} tier set opencode <tier> <provider/model>`;
+
+// Provider usage-limit messages seen on a worker screen (matched case-insensitively against
+// the last lines only, so a task text that mentions them higher up does not count).
+export const QUOTA_PATTERNS = [
+  /weekly usage limit/i,
+  /usage limit (reached|exceeded)/i,
+  /(hit|reached) (your|the) (usage |rate |weekly |daily |monthly )?limit/i,
+  /rate limit(ed| reached| exceeded)/i,
+  /limit reached/i,
+  /quota (exceeded|reached|exhausted)/i,
+  /exceeded your .{0,30}quota/i,
+  /out of (usage|credits)/i,
+  /try again at/i,
+];
+export const QUOTA_LINES = 15;
+export const QUOTA_CHECK_MS = 30000;

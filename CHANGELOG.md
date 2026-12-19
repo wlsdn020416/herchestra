@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `herchestra wait done` and `status` read the last 15 screen lines of working workers (at most every 30 s for `wait done`) and report `quota` (exit 3 for `wait done`) when a provider usage-limit message such as `weekly usage limit reached` shows, instead of waiting until the timeout.
 - `herchestra merge` allows a main checkout whose only unstaged tracked changes are under `.orchestra/`, as long as the merged branch does not touch those paths (staged changes still block), and its check-failure recovery suggests `git reset --keep` with a `git reset --hard` fallback.
 - `herchestra cleanup` deletes a worker branch that has no commits of its own (still at its recorded `baseSha`), so the same worker name can be spawned again without `git branch -d`.
 - OpenCode workers get the task as one `--prompt=<task>` argument, so a task that starts with `-` (for example `---` role front matter pasted into a task file) no longer parses as an option and exits with the help text.

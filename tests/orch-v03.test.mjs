@@ -2052,3 +2052,40 @@ test('docs role scope rules agree with the named-files rule', () => {
     assert.match(body, /Otherwise change only the doc files the task gives you\. Do not change code the task does not name/);
   }
 });
+
+test('wait done reports quota when the screen tail shows a provider usage limit', t => {
+  const fx = waitFixture(t);
+  fx.env.ORCH_TEST_QUOTA_MS = '0';
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify({
+    ls: JSON.parse(fx.env.ORCH_TEST_REPLIES).ls,
+    read: 'working...\n  weekly usage limit reached. It will reset in 1 day [retrying in ~1 day attempt #1]  \n',
+  });
+  const r = fx.wait('a', '--json');
+  assert.equal(r.status, 3, r.stderr);
+  const [row] = JSON.parse(r.stdout);
+  assert.equal(row.outcome, 'quota');
+  assert.match(row.detail, /^weekly usage limit reached/);
+  assert.ok(fx.calls().some(c => c[0] === 'read' && c[1] === 't1' && c.join(' ') === 'read t1 --lines 15'));
+});
+
+test('wait done stays pending when the screen has no limit text', t => {
+  const fx = waitFixture(t);
+  fx.env.ORCH_TEST_QUOTA_MS = '0';
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify({
+    ls: JSON.parse(fx.env.ORCH_TEST_REPLIES).ls, read: 'editing files\nall good\n',
+  });
+  const r = fx.wait('a', '--timeout', '1');
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stdout, /a  pending/);
+});
+
+test('status --brief shows quota for a working worker whose screen shows a limit', t => {
+  const fx = waitFixture(t);
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify({
+    ls: JSON.parse(fx.env.ORCH_TEST_REPLIES).ls, read: "You've hit your limit - try again at 5pm",
+  });
+  const out = succeed(run([cli, 'status', '--brief'], fx));
+  assert.match(out, /^a  codex  quota  /m);
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify({ ls: JSON.parse(fx.env.ORCH_TEST_REPLIES).ls, read: 'fine' });
+  assert.match(succeed(run([cli, 'status', '--brief'], fx)), /^a  codex  working  /m);
+});

@@ -337,7 +337,7 @@ Herdr 설정 폴더(`HERDR_APP_HOME` 또는 `~/.config/herdr-app`)가 없으면 
 
 작업자에게 지시 끝의 보고 명령을 그대로 준다. `.orchestra/parent.json`에 상위 터미널이 있을 때만 `--to`를 생략할 수 있다. 긴 보고는 메인 체크아웃의 `.orchestra/reports/`에 저장하고 `--body-file`로 경로를 넘긴다. 보고 명령이 실패했을 때만 `hc send`로 요약을 보낸다.
 
-보고는 메인 체크아웃의 `.orchestra/reports/<name>-<번호>.md`에 남는다. 작업자 이름을 재사용하면 터미널, 시간, 커밋을 대조한다. `wait done`의 종료 코드 2는 시간 초과, 3은 차단·`STUCK`·`QUESTION`이다. 종료 코드 0이어도 `status --json`에서 실제 보고를 확인한다.
+보고는 메인 체크아웃의 `.orchestra/reports/<name>-<번호>.md`에 남는다. 작업자 이름을 재사용하면 터미널, 시간, 커밋을 대조한다. `wait done`의 종료 코드 2는 시간 초과, 3은 차단·`quota`·`STUCK`·`QUESTION`이다. 진행 중(`working`) 작업자는 최대 30초에 한 번 화면 마지막 15줄을 읽어, 제공자 사용 한도 문구(`usage limit`, `rate limit`, `limit reached`, `quota`, `try again at` 등)가 있으면 `quota`로 보고하고 해당 줄을 detail에 넣는다. `status`·`status --brief`도 같은 검사로 status 칸에 `quota`를 보인다. 종료 코드 0이어도 `status --json`에서 실제 보고를 확인한다.
 
 ### 변경 검토와 정리
 
