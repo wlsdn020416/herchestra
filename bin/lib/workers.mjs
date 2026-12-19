@@ -655,7 +655,8 @@ export function cmdMerge(argv) {
     const seconds = ((performance.now() - start) / 1000).toFixed(1);
     if (r.status !== 0) {
       // single quotes keep $ and backticks literal in sh and PowerShell
-      const q = process.platform === 'win32' ? `'${repo.replaceAll("'", "''")}'` : `'${repo.replaceAll("'", "'\\''")}'`;
+      // PowerShell also ends single-quoted strings at curly quotes (U+2018..U+201B): double each one
+      const q = process.platform === 'win32' ? `'${repo.replace(/['\u2018\u2019\u201A\u201B]/g, c => c + c)}'` : `'${repo.replaceAll("'", "'\\''")}'`;
       die(`check failed in ${seconds}s after merge (exit ${r.status}). Undo with: git -C ${q} reset --keep ${before}\nIf that refuses, read its error. Do not use reset --hard until you have copied every local file you want to keep (.orchestra/ included, even if ignored) outside the checkout: it discards all tracked changes and overwrites untracked and ignored files in the way.`);
     }
     console.log(`check passed in ${seconds}s`);

@@ -697,7 +697,7 @@ test('merge times failed checks and prints a quoted reset --keep recovery with a
   const result = run([cli, 'merge', 'w1', '--check', 'exit 3'], main);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /^herchestra: check failed in \d+\.\ds after merge \(exit 3\)\./m);
-  const quoted = process.platform === 'win32' ? `'${main.cwd.replaceAll("'", "''")}'` : `'${main.cwd.replaceAll("'", "'\\''")}'`;
+  const quoted = process.platform === 'win32' ? `'${main.cwd.replace(/['\u2018\u2019\u201A\u201B]/g, c => c + c)}'` : `'${main.cwd.replaceAll("'", "'\\''")}'`;
   assert.ok(result.stderr.includes(`Undo with: git -C ${quoted} reset --keep ${base}`));
   assert.ok(!result.stderr.includes(`reset --hard ${base}`), 'no copy-paste reset --hard command');
   assert.match(result.stderr, /Do not use reset --hard until you have copied/);
