@@ -714,6 +714,42 @@ test('merge refuses a worktree with uncommitted changes', (t) => {
   assert.equal(gitOutput(main, 'rev-parse', 'HEAD'), base);
 });
 
+test('merge refusal lists untracked paths and caps at 10 with a count', (t) => {
+  const { main, worktree } = workerFixture(t);
+  writeFileSync(path.join(worktree.cwd, 'one.txt'), 'x\n');
+  let result = run([cli, 'merge', 'w1'], main);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /\?\? one\.txt/);
+  for (let i = 0; i < 12; i++) writeFileSync(path.join(worktree.cwd, `f${String(i).padStart(2, '0')}.txt`), 'x\n');
+  result = run([cli, 'merge', 'w1'], main);
+  assert.match(result.stderr, /외 3개/);
+});
+
+test('merge refusal on a dirty main checkout lists the path', (t) => {
+  const { main, worktree } = workerFixture(t);
+  commit(worktree, 'Worker change', '--allow-empty');
+  writeFileSync(path.join(main.cwd, 'outside2.txt'), 'x\n');
+  gitOutput(main, 'add', 'outside2.txt');
+  const result = run([cli, 'merge', 'w1'], main);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /A\s+outside2\.txt/);
+});
+
+test('merge --check fails on a failing pipeline stage (pipefail)', { skip: process.platform === 'win32' }, (t) => {
+  const { main, worktree } = workerFixture(t);
+  commit(worktree, 'Worker change', '--allow-empty');
+  const result = run([cli, 'merge', 'w1', '--check', 'false | true'], main);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /check failed/);
+});
+
+test('merge --check keeps a leading comment line safe', { skip: process.platform === 'win32' }, (t) => {
+  const { main, worktree } = workerFixture(t);
+  commit(worktree, 'Worker change', '--allow-empty');
+  const output = succeed(run([cli, 'merge', 'w1', '--check', '# note\ntrue | true'], main));
+  assert.match(output, /check passed/);
+});
+
 test('merge allows tracked .orchestra changes and preserves them', (t) => {
   const { main, worktree } = workerFixture(t);
   const orch = path.join(main.cwd, '.orchestra', 'log.txt');

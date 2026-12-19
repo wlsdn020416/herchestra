@@ -31,7 +31,7 @@ If `HC_TERMINAL_ID` is empty you are not inside Herdr: say so and stop.
 | `node "$HOME/.herchestra/bin/herchestra.mjs" review <range> --agents a,b [--focus "text"]` | start independent read-only reviewers on a pinned diff |
 | `node "$HOME/.herchestra/bin/herchestra.mjs" review list` | check which review files exist |
 | `node "$HOME/.herchestra/bin/herchestra.mjs" review collect <id> [--json]` | group findings and write the review report |
-| `node "$HOME/.herchestra/bin/herchestra.mjs" merge <name> [--check "<cmd>"]` | merge its branch with `--no-ff`, abort on conflict, then run the check |
+| `node "$HOME/.herchestra/bin/herchestra.mjs" merge <name> [--check "<cmd>"]` | merge its branch with `--no-ff`, abort on conflict, then run the check (POSIX: with pipefail) |
 | `node "$HOME/.herchestra/bin/herchestra.mjs" roles` | role presets: description, when to use each, install state |
 | `node "$HOME/.herchestra/bin/herchestra.mjs" models` | the model behind each agent and tier, and where to configure it |
 | `node "$HOME/.herchestra/bin/herchestra.mjs" tier [set\|unset ...]` | show or change the model per agent and tier |

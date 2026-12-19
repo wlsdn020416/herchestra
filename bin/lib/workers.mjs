@@ -642,6 +642,13 @@ function diffNameOnly(repo, range) {
   return (r.stdout || '').split('\0').filter(Boolean);
 }
 
+// Up to 10 `git status --porcelain` lines for a refusal message, then "외 N개".
+function dirtyPaths(out) {
+  const lines = String(out || '').split('\n').filter(Boolean);
+  const more = lines.length > 10 ? `\n외 ${lines.length - 10}개` : '';
+  return lines.slice(0, 10).map(l => `  ${l}`).join('\n') + more;
+}
+
 export function cmdMerge(argv) {
   const a = parseArgs(argv, { opts: ['check', 'message'] });
   const [name] = a._;
@@ -650,14 +657,14 @@ export function cmdMerge(argv) {
   if (!w.worktree) die(`${name} has no worktree`);
   const repo = w.worktree.repo;
   const dirtyWt = run('git', ['-C', w.worktree.path, 'status', '--porcelain'], { allowFail: true }).out;
-  if (dirtyWt) die(`${name} has uncommitted changes in ${w.worktree.path}: ask the worker to commit, or commit them yourself`);
+  if (dirtyWt) die(`${name} has uncommitted changes in ${w.worktree.path}: ask the worker to commit, or commit them yourself\n${dirtyPaths(dirtyWt)}`);
   const dirty = porcelainTrackedPaths(repo);
   if (dirty === null) die('cannot read the main checkout status: merge refused');
   // Allow unstaged tracked changes confined to .orchestra/ (the orchestrator keeps its run
   // log there), as long as the merge does not touch the same paths. A staged change would
   // make `git merge` refuse the index, so keep rejecting it.
   const underOrchestra = p => p === '.orchestra' || p.startsWith('.orchestra/');
-  const dirtyCheckout = () => die('the main checkout has uncommitted changes: commit or stash them first');
+  const dirtyCheckout = () => die(`the main checkout has uncommitted changes: commit or stash them first\n${dirtyPaths(run('git', ['-C', repo, 'status', '--porcelain'], { allowFail: true }).out)}`);
   if (dirty.some(e => e.staged)) dirtyCheckout();
   if (dirty.some(e => !underOrchestra(e.path))) dirtyCheckout();
   const cur = run('git', ['-C', repo, 'rev-parse', '--abbrev-ref', 'HEAD']).out;
@@ -680,7 +687,7 @@ export function cmdMerge(argv) {
   }
   console.log(`merged ${w.worktree.branch} into ${cur}`);
   if (a.check) {
-    const shell = process.platform === 'win32' ? ['powershell', ['-NoProfile', '-Command', a.check]] : ['sh', ['-c', a.check]];
+    const shell = process.platform === 'win32' ? ['powershell', ['-NoProfile', '-Command', a.check]] : ['sh', ['-c', `set -o pipefail 2>/dev/null || true\n${a.check}`]];
     const start = performance.now();
     const r = spawnSync(shell[0], shell[1], { cwd: repo, stdio: 'inherit', windowsHide: true });
     const seconds = ((performance.now() - start) / 1000).toFixed(1);
