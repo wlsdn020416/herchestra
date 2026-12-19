@@ -118,6 +118,8 @@ node "$HOME/.herchestra/bin/herchestra.mjs" spawn codex frontend --orchestrator 
 - **Fix the contracts first**: when pieces meet (a function one writes and another calls, a file path, a data format), write the exact names and shapes into both tasks.
 - For each piece decide: role, agent, tier (or model), name (`a-z0-9-_`, max 32), files it may change, what "done" means, and the check that proves it (for example "done when `npm test` passes, then commit").
 - Choose at least two distinct reviewers who did not build the piece. Ask the user if authorship is unclear.
+- For a task that moves or takes over state (worktrees, records, files, locks), put this checklist in the task: refuse when a fact cannot be checked (fail closed); decide and move inside one lock; check owner and role; restore the old state on failure; test concurrent runs.
+- A worker who adds or changes a time-dependent test must pass the file holding that test twice in a row before DONE. The orchestrator's `verify` checks the full suite; a "tests pass" report alone is not proof, since a boundary test that fails under load can pass on the worker's machine.
 - Assign each worker a counterexample and related tests. Require their results before DONE. Leave full verification optional for workers.
 - Tell the user the plan in a few lines (workers, agents, tiers, reviewers) before launching more than one worker.
 
@@ -191,7 +193,8 @@ node "$HOME/.herchestra/bin/herchestra.mjs" spawn claude landing-ui --worktree -
 - Have authors map every finding as `<PR review ID>/<1-based finding number>` once in one comment. Group only identical failing inputs, results and fixes. Answer once per defect at the highest severity.
 - The orchestrator classifies each fix diff under decision 0001 so that both independent reviewers check R2 fix diffs under a new review ID for each new revision and only reviewers who raised `high` or `medium` findings re-check other fix diffs.
 - Treat new or changed executable behavior beyond the finding as R2. Use a fresh `node "$HOME/.herchestra/bin/herchestra.mjs" review --id` for the independent review.
-- Run re-checks alongside CI. Send original high/medium reviewers the previous and current SHAs, their findings, the counterexample and new JSON path. Use their existing sessions.
+- Run re-checks alongside CI. An R2 fix diff always goes to both independent reviewers under a new review ID, whoever raised the finding.
+- For any other fix diff, do not rerun a full review: send only the reviewers who raised `high` or `medium` findings the previous and current SHAs, their findings, the counterexample and the new JSON path, in their existing sessions, and have them check the fix diff only.
 - Match PR HEAD to the evidence. Check CI and review requirements. Post the merge conditions. Only the authorized orchestrator may squash-merge.
 
 ## 6. Clean up
