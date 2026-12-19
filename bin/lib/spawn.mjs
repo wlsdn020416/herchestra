@@ -198,7 +198,7 @@ function opencodeModelWarning(terminal, requested) {
 
 export function cmdSpawn(argv) {
   const a = parseArgs(argv, {
-    flags: ['worktree', 'takeover', 'adopt', 'hidden', 'no-footer', 'allow-push', 'readonly', 'require-enforced', 'orchestrator'],
+    flags: ['worktree', 'takeover', 'hidden', 'no-footer', 'allow-push', 'readonly', 'require-enforced', 'orchestrator'],
     opts: ['model', 'tier', 'cwd', 'tab', 'task-file', 'branch', 'role'],
     multi: ['agent-arg'],
     stopAfter: 2,
@@ -208,46 +208,41 @@ export function cmdSpawn(argv) {
   catch (e) { die(e.message); }
 }
 
-const foldPath = s => (process.platform === 'win32' || process.platform === 'darwin' ? s.toLowerCase() : s);
-const samePathAs = (x, y) => !!x && !!y && foldPath(path.resolve(x)) === foldPath(path.resolve(y));
+// Exact comparison of resolved real paths (no case folding: case-sensitive volumes exist).
+const realPath = x => { try { return fs.realpathSync(x); } catch { return path.resolve(x); } };
+const samePathAs = (x, y) => !!x && !!y && realPath(x) === realPath(y);
+const isFinishedStatus = t => t.state !== 'live' || ['done', 'idle'].includes(t.status);
 
-// --cwd points into another worker's worktree: find that worker (takeover) or, when its record
-// is gone, a linked orch/* worktree (adopt). Validates only; nothing is changed here.
+// --cwd points into another worker's worktree: validate the takeover, fail closed. Nothing is
+// changed here; spawnWorker moves the record under the state lock.
 function planTakeover(a, name, cwd) {
   if (!a.cwd) return null;
   const state = loadState();
   const from = Object.keys(state.workers).find(n => n !== name && state.workers[n].worktree
     && samePathAs(state.workers[n].worktree.path, cwd));
-  if (from) {
-    if (a.worktree) die('--cwd into another worker\'s worktree cannot be combined with --worktree');
-    const old = state.workers[from];
-    const ls = old.terminal ? runJson('hc', ['ls', '--json', '--all'], { allowFail: true }) : null;
-    const t = Array.isArray(ls?.terminals) ? ls.terminals.find(x => x.address === old.terminal) : null;
-    const unknown = old.terminal && !Array.isArray(ls?.terminals);
-    const running = unknown || (t && t.state === 'live' && !['done', 'idle'].includes(t.status));
-    if (running && !a.takeover) {
-      die(`${from} is still running in ${cwd}: pass --takeover to stop ${from} and take over its worktree`);
-    }
-    return { from, worktree: old.worktree, closeTerminal: t ? old.terminal : null, live: t?.state === 'live' };
+  if (!from) {
+    if (a.takeover) die(`--takeover: no worker has the worktree ${cwd}`);
+    return null;
   }
-  if (a.takeover) die(`--takeover: no worker has the worktree ${cwd} (use --adopt for an unowned orch/* worktree)`);
-  const git = (...args) => run('git', ['-C', cwd, ...args], { allowFail: true });
-  const top = git('rev-parse', '--show-toplevel');
-  const list = git('worktree', 'list', '--porcelain');
-  if (!top.ok || !list.ok || !samePathAs(top.out, cwd)) return null;
-  const entries = list.out.split(/\r?\n\r?\n/).map(b => ({
-    path: /^worktree (.+)$/m.exec(b)?.[1], branch: /^branch refs\/heads\/(.+)$/m.exec(b)?.[1] }));
-  const main = entries[0];
-  const mine = entries.find(e => samePathAs(e.path, cwd));
-  if (!main?.path || !mine || samePathAs(main.path, cwd) || !mine.branch?.startsWith('orch/')) return null;
-  if (!a.adopt) {
-    return { hint: `${cwd} is an unowned worktree on ${mine.branch}: pass --adopt to own it (then merge ${name} works)` };
+  if (a.worktree) die('--cwd into another worker\'s worktree cannot be combined with --worktree');
+  const old = state.workers[from];
+  if (old.role === 'orchestrator') die(`${from} is a sub-orchestrator: its worktree cannot be taken over`);
+  const ls = runJson('hc', ['ls', '--json', '--all'], { allowFail: true });
+  if (!Array.isArray(ls?.terminals)) die(`cannot take over ${from}: hc ls failed, so its terminal state is unknown`);
+  const ownerT = old.owner ? ls.terminals.find(x => x.address === old.owner) : null;
+  if (old.owner && old.owner !== me() && ownerT && ownerT.state === 'live') {
+    die(`${from} is owned by live terminal ${old.owner}: only its owner can take over its worktree`);
   }
-  if (a.worktree) die('--adopt cannot be combined with --worktree');
-  const base = run('git', ['-C', main.path, 'rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true }).out || 'HEAD';
-  const mb = run('git', ['-C', cwd, 'merge-base', 'HEAD', base], { allowFail: true });
-  if (!mb.ok) die(`--adopt: cannot find the merge base of ${mine.branch} and ${base}`);
-  return { adopt: true, worktree: { path: path.resolve(cwd), branch: mine.branch, repo: path.resolve(main.path), base, baseSha: mb.out } };
+  if (!old.terminal) die(`cannot take over ${from}: it has no terminal (still starting or launch-unknown); check hc ls and run cleanup ${from} first`);
+  const t = ls.terminals.find(x => x.address === old.terminal);
+  if (t && !isFinishedStatus(t) && !a.takeover) {
+    die(`${from} is still running in ${cwd}: pass --takeover to stop ${from} and take over its worktree`);
+  }
+  const head = run('git', ['-C', old.worktree.path, 'rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true });
+  if (!head.ok || head.out !== old.worktree.branch) {
+    die(`${old.worktree.path} is on ${head.ok ? head.out : 'an unreadable HEAD'}, but ${from} recorded ${old.worktree.branch}: switch back to ${old.worktree.branch}, or merge it yourself`);
+  }
+  return { from, worktree: old.worktree, terminal: old.terminal, close: t ? old.terminal : null };
 }
 
 export function prepareSpawn(a, review) {
@@ -356,22 +351,36 @@ function checkLaunch(name, wt, cwd) {
 export function spawnWorker({ a, agent, name, task, orchestrator, model, effort, cwd, parentInfo, role, plan, takeover = null, review, readonly, tierWarning,
   preset = null, presetArgs = [], presetWarning = null, presetPrepend = null, reports }) {
   // reserve the name under the state lock (parallel spawns)
+  // A takeover moves the worktree record here, in the same lock that reserves the name:
+  // re-check that the old worker still owns it and that nobody else got there first.
   const taken = updateState(s => {
-    if (s.workers[name]) return true;
-    s.workers[name] = { agent, owner: orchestrator, reserved: true, worktree: plan, readonly, started: new Date().toISOString() };
+    if (s.workers[name]) return 'exists';
+    let moved = null;
+    if (takeover) {
+      const old = s.workers[takeover.from];
+      const same = x => x && x.worktree && samePathAs(x.worktree.path, takeover.worktree.path);
+      const owners = Object.keys(s.workers).filter(n => same(s.workers[n]));
+      if (!old || owners.length !== 1 || owners[0] !== takeover.from || old.terminal !== takeover.terminal) return 'moved';
+      moved = old.worktree;
+      old.worktree = null;
+    }
+    s.workers[name] = { agent, owner: orchestrator, reserved: true, worktree: moved || plan, ...(takeover && { takenOverFrom: takeover.from }), readonly, started: new Date().toISOString() };
     return false;
   });
-  if (taken) throw new Error(`worker ${name} already exists; pick another name or run ${CLI_COMMAND} cleanup ${name}`);
+  if (taken === 'exists') throw new Error(`worker ${name} already exists; pick another name or run ${CLI_COMMAND} cleanup ${name}`);
+  if (taken === 'moved') throw new Error(`cannot take over ${takeover.from}: its worktree changed hands or its record changed since the check; nothing was changed`);
 
-  let wt = takeover?.worktree ? { ...takeover.worktree } : null; // owned by an earlier worker or adopted: never created or removed here
+  let wt = takeover?.worktree ? { ...takeover.worktree } : null; // owned by the earlier worker: never created or removed here
   let createdTab = null;
   let worktreeTried = false;
   const saveWorker = record => updateState(s => {
-    if (record) {
-      s.workers[name] = record;
-      if (record.takenOverFrom && s.workers[record.takenOverFrom]) s.workers[record.takenOverFrom].worktree = null;
+    if (record) s.workers[name] = record;
+    else {
+      delete s.workers[name];
+      // give the worktree back to the worker it was taken from
+      const old = takeover && s.workers[takeover.from];
+      if (old && !old.worktree) old.worktree = takeover.worktree;
     }
-    else delete s.workers[name];
     if (createdTab) s.tabs[createdTab.tab] = createdTab.info;
   });
   const fail = (msg, uncertainRecord = null) => {
@@ -390,11 +399,6 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
     saveWorker(null);
     throw new Error(msg);
   };
-
-  if (takeover?.closeTerminal) {
-    if (takeover.live) run('hc', ['kill', takeover.closeTerminal], { allowFail: true });
-    run('hc', ['rm', takeover.closeTerminal], { allowFail: true });
-  }
 
   let place = { tab: null };
   if (!a.hidden) {
@@ -464,9 +468,18 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
   if (agent === 'codex' && !codexTrusted(trustRoot)) {
     warnings.push(`codex has not trusted ${trustRoot}: it will stop at a trust dialog. Ask the user, then answer in its pane (${CLI_COMMAND} read ${name}).`);
   }
-  if (takeover?.hint) warnings.push(takeover.hint);
   if (plan && wt && !a['allow-push'] && !wt.pushBlocked) {
     warnings.push('could not install the push guard (needs git 2.20+ with extensions.worktreeConfig): pushes are NOT blocked in this worktree');
+  }
+
+  // Launch preparation passed: now stop the old worker, and confirm it is gone before B starts.
+  if (takeover?.close) {
+    run('hc', ['kill', takeover.close], { allowFail: true });
+    run('hc', ['rm', takeover.close], { allowFail: true });
+    const after = runJson('hc', ['ls', '--json', '--all'], { allowFail: true });
+    if (!Array.isArray(after?.terminals)) fail(`could not confirm that ${takeover.from} stopped (hc ls failed); ${name} was not started`);
+    const still = after.terminals.find(x => x.address === takeover.close);
+    if (still && still.state === 'live') fail(`${takeover.from} (${takeover.close}) is still live after hc kill; ${name} was not started`);
   }
 
   const args = ['run', '--bg', '--json', '--name', name, '--cwd', cwd];

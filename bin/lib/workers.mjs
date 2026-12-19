@@ -529,6 +529,7 @@ export function cmdCleanup(argv) {
         }
       }
     }
+    if (w.worktree && a['keep-worktree']) note += `; worktree kept: to hand it to another worker, take it over with spawn --cwd ${w.worktree.path} BEFORE cleanup`;
     removed.push(name);
     console.log(`${name}: ${note}`);
   }

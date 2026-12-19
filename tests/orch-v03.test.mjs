@@ -2234,33 +2234,83 @@ test('spawn --cwd takes over the worktree of a finished worker and merge works',
   assert.match(merged, /merged orch\/w1 into main/);
 });
 
-test('spawn --cwd refuses a running worker unless --takeover, which closes its terminal', (t) => {
+function takeoverSeq(main, seq) {
+  return { ...main, env: { ...main.env, ORCH_TEST_REPLIES: JSON.stringify({ 'ls --json --all': seq.map(terminals => ({ terminals })) }) } };
+}
+function stateOf(main) { return JSON.parse(readFileSync(path.join(main.cwd, '.orchestra', 'state.json'), 'utf8')); }
+function editState(main, fn) {
+  const file = path.join(main.cwd, '.orchestra', 'state.json');
+  const s = JSON.parse(readFileSync(file, 'utf8'));
+  fn(s);
+  writeFileSync(file, JSON.stringify(s));
+}
+function takeoverRefused(fx, worktree, pattern, extra = []) {
+  const before = readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'), 'utf8');
+  const r = run([cli, 'spawn', 'codex', 'w2', '--cwd', worktree.cwd, ...extra, '--hidden', 'continue'], fx);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, pattern);
+  assert.equal(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'), 'utf8'), before);
+}
+
+test('spawn --cwd refuses a running worker unless --takeover, which closes its terminal and re-checks', (t) => {
   const { main, worktree } = workerFixture(t);
-  const fx = takeoverEnv(main, [liveA]);
-  const refused = run([cli, 'spawn', 'codex', 'w2', '--cwd', worktree.cwd, '--hidden', 'continue'], fx);
-  assert.equal(refused.status, 1);
-  assert.match(refused.stderr, /w1 is still running in .*pass --takeover to stop w1 and take over its worktree/);
-  const state = JSON.parse(readFileSync(path.join(main.cwd, '.orchestra', 'state.json'), 'utf8'));
-  assert.equal(state.workers.w2, undefined);
+  takeoverRefused(takeoverSeq(main, [[liveA]]), worktree, /w1 is still running in .*pass --takeover to stop w1 and take over its worktree/);
+  const fx = takeoverSeq(main, [[liveA], [liveA], []]); // index 0 was used by the refused call above
   const out = JSON.parse(succeed(run([cli, 'spawn', 'codex', 'w2', '--cwd', worktree.cwd, '--takeover', '--hidden', 'continue'], fx)));
   assert.equal(out.takeover, 'w1');
   const calls = readFileSync(path.join(main.root, 'calls'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
   assert.ok(calls.some(c => c[0] === 'kill' && c[1] === 't-worker'));
   assert.ok(calls.some(c => c[0] === 'rm' && c[1] === 't-worker'));
+  assert.equal(stateOf(main).workers.w1.worktree, null);
 });
 
-test('spawn --cwd --adopt owns an unowned orch worktree whose record is gone', (t) => {
+test('spawn --takeover refuses and restores the record when the old terminal is still live after kill', (t) => {
   const { main, worktree } = workerFixture(t);
-  commit(worktree, 'A change', '--allow-empty');
-  succeed(run([cli, 'cleanup', 'w1', '--keep-worktree'], main));
-  const hint = JSON.parse(succeed(run([cli, 'spawn', 'codex', 'w2', '--cwd', worktree.cwd, '--hidden', 'continue'], main)));
-  assert.match(hint.warning, /unowned worktree on orch\/w1: pass --adopt/);
-  assert.equal(hint.worktree, null);
-  succeed(run([cli, 'cleanup', 'w2'], main));
-  const out = JSON.parse(succeed(run([cli, 'spawn', 'codex', 'w2', '--cwd', worktree.cwd, '--adopt', '--hidden', 'continue'], main)));
-  assert.equal(out.worktree.branch, 'orch/w1');
-  assert.equal(out.worktree.base, 'main');
-  assert.equal(out.worktree.repo, main.cwd);
-  assert.equal(out.worktree.baseSha, gitOutput(main, 'rev-parse', 'main'));
-  assert.match(succeed(run([cli, 'merge', 'w2'], main)), /merged orch\/w1 into main/);
+  const fx = takeoverSeq(main, [[liveA], [liveA]]);
+  const r = run([cli, 'spawn', 'codex', 'w2', '--cwd', worktree.cwd, '--takeover', '--hidden', 'continue'], fx);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /still live after hc kill; w2 was not started/);
+  const s = stateOf(main);
+  assert.equal(s.workers.w2, undefined);
+  assert.equal(s.workers.w1.worktree.branch, 'orch/w1');
+  const calls = readFileSync(path.join(main.root, 'calls'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.equal(calls.some(c => c[0] === 'run'), false);
+});
+
+test('spawn --cwd fails closed when hc ls fails', (t) => {
+  const { main, worktree } = workerFixture(t);
+  const fx = { ...main, env: { ...main.env, ORCH_TEST_REPLIES: JSON.stringify({ 'ls --json --all': [] }) } };
+  takeoverRefused(fx, worktree, /hc ls failed, so its terminal state is unknown/, ['--takeover']);
+});
+
+test('spawn --cwd refuses another live owner, a sub-orchestrator, a terminal-less record and a branch mismatch', (t) => {
+  const { main, worktree } = workerFixture(t);
+  const fin = [{ address: 't-worker', state: 'finished', exit_code: 0 }];
+  const fx = takeoverSeq(main, [fin]);
+  editState(main, s => { s.workers.w1.owner = 't-other'; });
+  takeoverRefused(takeoverSeq(main, [[...fin, { address: 't-other', state: 'live', status: 'working' }]]), worktree, /owned by live terminal t-other/, ['--takeover']);
+  editState(main, s => { s.workers.w1.owner = 't-test'; s.workers.w1.role = 'orchestrator'; });
+  takeoverRefused(fx, worktree, /sub-orchestrator/);
+  editState(main, s => { delete s.workers.w1.role; s.workers.w1.terminal = null; });
+  takeoverRefused(fx, worktree, /has no terminal/, ['--takeover']);
+  editState(main, s => { s.workers.w1.terminal = 't-worker'; });
+  gitOutput(worktree, 'checkout', '-q', '-b', 'elsewhere');
+  takeoverRefused(fx, worktree, /is on elsewhere, but w1 recorded orch\/w1/);
+});
+
+test('spawn --cwd refuses a worktree another worker already holds', (t) => {
+  const { main, worktree } = workerFixture(t);
+  const fin = [{ address: 't-worker', state: 'finished', exit_code: 0 }];
+  succeed(run([cli, 'spawn', 'codex', 'w2', '--cwd', worktree.cwd, '--hidden', 'continue'], takeoverSeq(main, [fin])));
+  // w2 now owns it; a third worker cannot take it from a record whose terminal is the same stale one
+  editState(main, s => { s.workers.w1.worktree = { ...s.workers.w2.worktree }; });
+  const r = run([cli, 'spawn', 'codex', 'w3', '--cwd', worktree.cwd, '--hidden', 'continue'], takeoverSeq(main, [fin]));
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /changed hands|nothing was changed/);
+  assert.equal(stateOf(main).workers.w3, undefined);
+});
+
+test('cleanup --keep-worktree tells how to hand the worktree over', (t) => {
+  const { main, worktree } = workerFixture(t);
+  assert.match(succeed(run([cli, 'cleanup', 'w1', '--keep-worktree'], main)), /take it over with spawn --cwd .* BEFORE cleanup/);
 });
