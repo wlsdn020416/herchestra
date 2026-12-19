@@ -21,6 +21,7 @@ function checks(git, os) {
 
 // Default time limit in seconds per step.
 export const DEFAULT_TIMEOUTS = { syntax: 60, tests: 900, installer: 600, shellcheck: 60, plugin: 120 };
+export const MAX_TIMEOUT = 2147483; // Node timer limit in seconds
 export const STEPS = Object.keys(DEFAULT_TIMEOUTS);
 
 // Runs one command in its own process group and kills the whole tree on timeout.
@@ -49,14 +50,24 @@ process.stdin.on('end', () => {
   child.stderr.on('data', d => err.push(d));
   child.on('error', e => { result.error = { code: e.code, message: e.message }; finish(); });
   child.on('close', (status, signal) => { result.status = status; result.signal = signal; finish(); });
-  const timer = setTimeout(() => {
-    result.timedOut = true;
+  const killTree = () => {
     try {
       if (win) spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true });
       else process.kill(-child.pid, 'SIGKILL');
     } catch {}
+  };
+  const timer = setTimeout(() => {
+    result.timedOut = true;
+    killTree();
     setTimeout(finish, 2000);
   }, timeout);
+  // Stop the check when verify is interrupted: kill its group, then die by the same signal.
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.on(signal, () => { killTree(); process.removeAllListeners(signal); process.kill(process.pid, signal); });
+  }
+  // verify blocks in spawnSync and cannot run handlers, so also watch for it disappearing.
+  const parent = process.ppid;
+  setInterval(() => { if (process.ppid !== parent) { killTree(); process.exit(1); } }, 250).unref();
 });
 `;
 
@@ -68,6 +79,7 @@ function spawnTimed(tool, args, options) {
     input: JSON.stringify({ tool, args, timeout, options: { cwd, windowsHide, windowsVerbatimArguments } }),
   });
   if (run.error) return run;
+  if (run.signal === 'SIGINT' || run.signal === 'SIGTERM') process.kill(process.pid, run.signal);
   try {
     return JSON.parse(run.stdout);
   } catch {
@@ -102,7 +114,8 @@ export function execute([tool, ...args], cwd, os = process.platform, spawn = spa
 
 function versionOf(tool, exec, cwd) {
   if (tool === 'node') return process.version;
-  const result = exec([tool, '--version'], cwd);
+  const result = exec([tool, '--version'], cwd, 10000);
+  if (result.timedOut) return 'unknown';
   if (result.status !== 0) return null;
   const output = result.stdout.trim();
   return output.match(/^version:\s*(.+)$/im)?.[1] ?? output.split(/\r?\n/)[0];
@@ -234,6 +247,9 @@ export function verify({ cwd = process.cwd(), base = 'main', out = '.orchestra/v
   for (const step of [...Object.keys(timeouts), ...skip]) {
     if (!STEPS.includes(step)) throw new Error(`Unknown step "${step}". Steps: ${STEPS.join(', ')}`);
   }
+  for (const [step, seconds] of Object.entries(timeouts)) {
+    if (!(seconds > 0 && seconds <= MAX_TIMEOUT)) throw new Error(`Invalid timeout for ${step}: 1..${MAX_TIMEOUT} seconds`);
+  }
   const limits = { ...DEFAULT_TIMEOUTS, ...timeouts };
   const git = (...args) => execFileSync('git', args, { cwd, maxBuffer: Infinity, windowsHide: true, stdio: 'pipe' });
   const dir = path.resolve(cwd, out);
@@ -277,7 +293,7 @@ export function verify({ cwd = process.cwd(), base = 'main', out = '.orchestra/v
     const label = name === 'syntax' ? `syntax ${argv[2]}` : name;
     const userSkip = skip.includes(step);
     const timeoutSeconds = limits[step];
-    const skipNow = platformSkip || (userSkip ? 'user' : null);
+    const skipNow = userSkip ? 'user' : platformSkip;
     if (!skipNow) progress(`[verify] ${label} ...`);
     const start = performance.now();
     const result = skipNow ? null : exec(argv, cwd, timeoutSeconds * 1000);
@@ -298,7 +314,7 @@ export function verify({ cwd = process.cwd(), base = 'main', out = '.orchestra/v
     if (!skipReason && !versions.has(tool)) versions.set(tool, versionOf(tool, exec, cwd));
     const log = skipReason ? `Skipped: ${skipReason}\n` :
       [result.stdout, result.stderr, result.error?.message, result.signal,
-        timedOut && `Timed out after ${timeoutSeconds}s (elapsed ${durationMs / 1000}s); process tree killed.`]
+        timedOut && `Timed out after ${timeoutSeconds}s (elapsed ${durationMs / 1000}s); process group terminated (best effort).`]
         .filter(Boolean).join('\n');
     // Log paths are relative to the evidence files so the directory can be shared.
     const logPath = logName(i, name);
@@ -330,7 +346,8 @@ if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpath
       const flag = argv.shift();
       if (flag === '--json') args.json = true;
       else if (flag === '--skip' && argv[0] && !argv[0].startsWith('--')) (args.skip ??= []).push(argv.shift());
-      else if (flag === '--timeout' && /^[a-z]+=\d+(\.\d+)?$/.test(argv[0] ?? '') && Number(argv[0].split('=')[1]) > 0) {
+      else if (flag === '--timeout' && /^[a-z]+=\d+(\.\d+)?$/.test(argv[0] ?? '') && Number(argv[0].split('=')[1]) > 0 &&
+        Number(argv[0].split('=')[1]) <= MAX_TIMEOUT) {
         const [step, seconds] = argv.shift().split('=');
         (args.timeouts ??= {})[step] = Number(seconds);
       }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -498,4 +498,61 @@ test('a real timeout kills the whole process tree', { skip: process.platform ===
   assert.equal(ok.timedOut, false);
   assert.equal(ok.status, 3);
   assert.equal(ok.stdout, 'hi\n');
+});
+
+test('a timed out version lookup is bounded and reported as unknown', t => {
+  const { run } = fixture(t);
+  const limits = [];
+  const result = run((argv, dir, ms) => {
+    if (argv[1] === '--version') {
+      limits.push(ms);
+      return argv[0] === 'claude' ? { status: null, timedOut: true } : pass(argv);
+    }
+    return pass(argv);
+  });
+  assert.ok(limits.length && limits.every(ms => ms === 10000));
+  assert.equal(JSON.parse(result.json).checks.at(-1).toolVersion, 'unknown');
+  assert.equal(result.exitCode, 0);
+});
+
+test('timeouts above the Node timer limit are rejected', t => {
+  const { cwd, run } = fixture(t);
+  assert.throws(() => run(pass, { timeouts: { tests: 2147484 } }), /Invalid timeout/);
+  run(pass, { timeouts: { tests: 2147483 } });
+  const script = fileURLToPath(new URL('../scripts/verify.mjs', import.meta.url));
+  const cli = value => spawnSync(process.execPath, [script, '--timeout', value], { cwd, encoding: 'utf8' });
+  assert.match(cli('tests=2147484').stderr, /Usage/);
+});
+
+test('an explicit --skip installer wins over the Windows platform skip', t => {
+  const { run } = fixture(t);
+  const user = run(pass, { os: 'win32', skip: ['installer'] });
+  const check = JSON.parse(user.json).checks.find(c => c.name === 'installer');
+  assert.equal(check.skipReason, 'user');
+  assert.equal(user.exitCode, 1);
+  const platform = run(pass, { os: 'win32' });
+  assert.equal(JSON.parse(platform.json).checks.find(c => c.name === 'installer').skipReason, 'POSIX only');
+  assert.equal(platform.exitCode, 0);
+});
+
+test('killing verify stops the running check group', { skip: process.platform === 'win32' }, async t => {
+  const { cwd } = fixture(t);
+  const pidFile = path.join(cwd, 'child.pid');
+  const module = new URL('../scripts/verify.mjs', import.meta.url).href;
+  const child = spawn(process.execPath, ['--input-type=module', '-e',
+    `import { execute } from ${JSON.stringify(module)};
+     execute(['sh', '-c', 'sleep 60 & echo $! > ${pidFile}; wait'], ${JSON.stringify(cwd)}, process.platform, undefined, 120000);`]);
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  for (let i = 0; i < 50 && !existsSync(pidFile); i++) await sleep(100);
+  await sleep(200);
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  const exited = new Promise(resolve => child.on('exit', (code, signal) => resolve(signal)));
+  child.kill('SIGTERM');
+  assert.equal(await exited, 'SIGTERM');
+  let alive = true;
+  for (let i = 0; i < 30 && alive; i++) {
+    await sleep(100);
+    try { process.kill(pid, 0); } catch { alive = false; }
+  }
+  assert.equal(alive, false);
 });
