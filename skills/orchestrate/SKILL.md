@@ -176,7 +176,7 @@ node "$HOME/.herchestra/bin/herchestra.mjs" spawn claude landing-ui --worktree -
 
 ## 5. Merge
 
-- Merge one branch at a time. Run an integration check at each merge with `node "$HOME/.herchestra/bin/herchestra.mjs" merge <name> --check "<test command>"`. Use a clean main checkout on the branch the worker started from. Stop on check failure and inspect the merge commit. Do not push unless the user asks.
+- Merge one branch at a time. Run an integration check at each merge with `node "$HOME/.herchestra/bin/herchestra.mjs" merge <name> --check "<test command>"`. Use the main checkout on the branch the worker started from, with no tracked changes except `.orchestra/` files that the merge does not touch. Stop on check failure and inspect the merge commit. Do not push unless the user asks.
 - On conflict, merge the other branches first. Then ask the worker (`node "$HOME/.herchestra/bin/herchestra.mjs" send`) to rebase on the updated work branch or resolve it yourself.
 
 ### PRs in herchestra

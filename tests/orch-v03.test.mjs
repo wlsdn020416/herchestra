@@ -697,7 +697,7 @@ test('merge times failed checks and keeps the original undo command', t => {
   const result = run([cli, 'merge', 'w1', '--check', 'exit 3'], main);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /^herchestra: check failed in \d+\.\ds after merge \(exit 3\)\./m);
-  assert.ok(result.stderr.includes(`Undo with: git -C "${main.cwd}" reset --hard ${base}`));
+  assert.ok(result.stderr.includes(`Undo with: git -C "${main.cwd}" reset --keep ${base}`));
 });
 
 test('merge refuses a worktree with uncommitted changes', (t) => {
@@ -707,6 +707,63 @@ test('merge refuses a worktree with uncommitted changes', (t) => {
   const result = run([cli, 'merge', 'w1'], main);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /w1 has uncommitted changes/);
+  assert.equal(gitOutput(main, 'rev-parse', 'HEAD'), base);
+});
+
+test('merge allows tracked .orchestra changes and preserves them', (t) => {
+  const { main, worktree } = workerFixture(t);
+  const orch = path.join(main.cwd, '.orchestra', 'log.txt');
+  mkdirSync(path.dirname(orch), { recursive: true });
+  writeFileSync(orch, 'original\n');
+  gitOutput(main, 'add', '-f', '.orchestra/log.txt');
+  commit(main, 'Track .orchestra log');
+  writeFileSync(orch, 'dirty log\n');
+  writeFileSync(path.join(worktree.cwd, 'worker.txt'), 'worker output\n');
+  gitOutput(worktree, 'add', 'worker.txt');
+  commit(worktree, 'Add worker output');
+
+  const output = succeed(run([cli, 'merge', 'w1'], main));
+  assert.match(output, /^merged orch\/w1 into main$/m);
+  assert.equal(gitOutput(main, 'show', 'HEAD:worker.txt'), 'worker output');
+  assert.equal(readFileSync(orch, 'utf8'), 'dirty log\n');
+});
+
+test('merge still refuses tracked changes outside .orchestra', (t) => {
+  const { main, worktree } = workerFixture(t);
+  commit(worktree, 'Worker change', '--allow-empty');
+  writeFileSync(path.join(main.cwd, 'outside.txt'), 'dirty\n');
+  gitOutput(main, 'add', 'outside.txt');
+  commit(main, 'Track outside.txt');
+  const head = gitOutput(main, 'rev-parse', 'HEAD');
+  writeFileSync(path.join(main.cwd, 'outside.txt'), 'changed\n');
+  const result = run([cli, 'merge', 'w1'], main);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /the main checkout has uncommitted changes/);
+  assert.equal(gitOutput(main, 'rev-parse', 'HEAD'), head);
+});
+
+test('merge refuses when the branch changes the same tracked .orchestra file', (t) => {
+  const main = fixture(t, { useGit: true });
+  gitOutput(main, 'init', '-b', 'fixture-base');
+  commit(main, 'Initial commit', '--allow-empty');
+  gitOutput(main, 'branch', '-m', 'main');
+  gitOutput(main, 'config', 'user.name', 't');
+  gitOutput(main, 'config', 'user.email', 't@t');
+  mkdirSync(path.join(main.cwd, '.orchestra'));
+  writeFileSync(path.join(main.cwd, '.orchestra', 'log.txt'), 'base\n');
+  gitOutput(main, 'add', '-f', '.orchestra/log.txt');
+  commit(main, 'Track .orchestra log');
+  const base = gitOutput(main, 'rev-parse', 'HEAD');
+  succeed(run([cli, 'spawn', 'opencode', 'w1', '--worktree', '--hidden', 'task'], main));
+  const worktree = { ...main, cwd: path.join(main.root, 'repo-wt-w1') };
+  writeFileSync(path.join(worktree.cwd, '.orchestra', 'log.txt'), 'worker\n');
+  gitOutput(worktree, 'add', '-f', '.orchestra/log.txt');
+  commit(worktree, 'Change log');
+  writeFileSync(path.join(main.cwd, '.orchestra', 'log.txt'), 'local\n');
+
+  const result = run([cli, 'merge', 'w1'], main);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /the main checkout has uncommitted changes/);
   assert.equal(gitOutput(main, 'rev-parse', 'HEAD'), base);
 });
 
