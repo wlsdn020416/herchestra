@@ -35,7 +35,7 @@ If `HC_TERMINAL_ID` is empty you are not inside Herdr: say so and stop.
 | `node "$HOME/.herchestra/bin/herchestra.mjs" roles` | role presets: description, when to use each, install state |
 | `node "$HOME/.herchestra/bin/herchestra.mjs" models` | the model behind each agent and tier, and where to configure it |
 | `node "$HOME/.herchestra/bin/herchestra.mjs" tier [set\|unset ...]` | show or change the model per agent and tier |
-| `node "$HOME/.herchestra/bin/herchestra.mjs" cleanup <name...>\|--all [--force]` | stop workers, remove clean worktrees (branches kept), close the orch tab |
+| `node "$HOME/.herchestra/bin/herchestra.mjs" cleanup <name...>\|--all [--force]` | stop workers, remove clean worktrees (branches with commits kept, empty ones deleted), close the orch tab |
 
 Long tasks: write them to a file and pass `--task-file <file>`.
 
@@ -194,7 +194,7 @@ node "$HOME/.herchestra/bin/herchestra.mjs" spawn claude landing-ui --worktree -
 
 ## 6. Clean up
 
-`node "$HOME/.herchestra/bin/herchestra.mjs" cleanup --all` stops workers, removes worktrees without uncommitted changes, keeps the branches and closes the `orch` tab if it is empty. Delete merged branches yourself (`git branch -d orch/<name>`) when the user agrees. Never kill or close terminals, panes, tabs or worktrees you did not create.
+`node "$HOME/.herchestra/bin/herchestra.mjs" cleanup --all` stops workers, removes worktrees without uncommitted changes, deletes worker branches that have no commits of their own, keeps branches with commits and closes the `orch` tab if it is empty. Delete merged branches with commits yourself (`git branch -d orch/<name>`) when the user agrees. Never kill or close terminals, panes, tabs or worktrees you did not create.
 
 ## Safety
 

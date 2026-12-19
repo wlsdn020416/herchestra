@@ -61,7 +61,7 @@ Add `$HOME/.herchestra/bin` to `PATH` to use `herchestra` or its alias `orch`. Y
 | `herchestra status --brief` | Show one line per worker with a report summary |
 | `herchestra diff <name> --brief` | Show committed changes by file and HEAD |
 | `herchestra merge <name> --check "node --test"` | Merge, then run tests |
-| `herchestra cleanup <name>` | Stop the worker and remove its clean worktree, keeping the branch |
+| `herchestra cleanup <name>` | Stop the worker and remove its clean worktree, keeping the branch if it has commits (an empty branch is deleted) |
 
 [All commands and options in Korean](docs/manual.md#9-cli-명령과-옵션) · `herchestra help`
 

@@ -481,7 +481,21 @@ export function cmdCleanup(argv) {
           continue;
         }
         const r = run('git', ['-C', w.worktree.repo, 'worktree', 'remove', ...(a.force ? ['--force'] : []), w.worktree.path], { allowFail: true });
-        note += r.ok ? `; worktree removed (branch ${w.worktree.branch} kept)` : `; worktree not removed: ${r.err}`;
+        if (!r.ok) {
+          note += `; worktree not removed: ${r.err}`;
+        } else {
+          const b = w.worktree.branch;
+          const head = w.worktree.baseSha
+            ? run('git', ['-C', w.worktree.repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${b}`], { allowFail: true })
+            : null;
+          if (head?.ok && head.out === w.worktree.baseSha) {
+            // compare-and-delete: a commit that lands after rev-parse keeps the branch
+            const del = run('git', ['-C', w.worktree.repo, 'update-ref', '-d', `refs/heads/${b}`, w.worktree.baseSha], { allowFail: true });
+            note += del.ok ? `; worktree removed (branch ${b} deleted: no commits)` : `; worktree removed (branch ${b} delete failed: ${del.err})`;
+          } else {
+            note += `; worktree removed (branch ${b} kept)`;
+          }
+        }
       }
     }
     removed.push(name);

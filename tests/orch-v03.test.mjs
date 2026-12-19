@@ -710,12 +710,22 @@ test('merge refuses a worktree with uncommitted changes', (t) => {
   assert.equal(gitOutput(main, 'rev-parse', 'HEAD'), base);
 });
 
-test('cleanup removes the registered worktree and keeps its branch', (t) => {
+test('cleanup removes the worktree and deletes a zero-commit branch so the name can be reused', (t) => {
   const { main, worktree } = workerFixture(t);
-  const head = gitOutput(worktree, 'rev-parse', 'HEAD');
   succeed(run([cli, 'cleanup', 'w1'], main));
   assert.equal(existsSync(worktree.cwd), false);
   assert.doesNotMatch(gitOutput(main, 'worktree', 'list', '--porcelain'), /^branch refs\/heads\/orch\/w1$/m);
+  assert.equal(gitOutput(main, 'branch', '--list', 'orch/w1'), '');
+  const respawn = JSON.parse(succeed(run([cli, 'spawn', 'opencode', 'w1', '--worktree', '--hidden', 'task'], main)));
+  assert.equal(respawn.worktree.branch, 'orch/w1');
+});
+
+test('cleanup keeps the branch when the worker committed', (t) => {
+  const { main, worktree } = workerFixture(t);
+  commit(worktree, 'Worker change', '--allow-empty');
+  const head = gitOutput(worktree, 'rev-parse', 'HEAD');
+  succeed(run([cli, 'cleanup', 'w1'], main));
+  assert.equal(existsSync(worktree.cwd), false);
   assert.equal(gitOutput(main, 'rev-parse', 'refs/heads/orch/w1'), head);
 });
 

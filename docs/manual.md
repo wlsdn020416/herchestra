@@ -205,7 +205,7 @@ gh pr merge "$PR" --squash --match-head-commit "$SHA"
 git switch main && git pull --ff-only
 herchestra cleanup resolver tiers
 ```
-정리하면 작업자와 깨끗한 worktree가 사라지고 브랜치가 남는다. 리뷰어도 재사용이 끝나면 `herchestra cleanup "$RID-codex" "$RID-opencode"`로 정리한다.
+정리하면 작업자와 깨끗한 worktree가 사라진다. 커밋이 있는 브랜치는 남고, 작업자 커밋이 없는 브랜치는 함께 지운다. 리뷰어도 재사용이 끝나면 `herchestra cleanup "$RID-codex" "$RID-opencode"`로 정리한다.
 
 ## 4. 토큰 절약 규칙
 
@@ -348,7 +348,7 @@ Herdr 설정 폴더(`HERDR_APP_HOME` 또는 `~/.config/herdr-app`)가 없으면 
 | `review list` | 리뷰와 수집 가능한 결과 파일을 확인한다. |
 | `review collect <id> [--json]` | `.orchestra/reviews/<id>/report.md`를 쓰고 요약 또는 그룹별 JSON을 출력한다. |
 | `merge <name> [--check "<명령>"] [--message "<메시지>"]` | `--no-ff`로 병합하고 지정한 검사를 실행한다. 충돌하면 병합을 중단한다. 검사 실패 시 병합은 남고 복구 명령을 출력한다. |
-| `cleanup <name...>\|--all [--any] [--keep-worktree] [--force]` | 터미널과 깨끗한 worktree를 정리하고 브랜치와 보고를 남긴다. `--keep-worktree`는 대상 worktree를 보존한다. `--force`는 미커밋 변경도 지울 수 있다. |
+| `cleanup <name...>\|--all [--any] [--keep-worktree] [--force]` | 터미널과 깨끗한 worktree를 정리하고 보고와 커밋이 있는 브랜치를 남긴다. 작업자 커밋이 없는 브랜치(HEAD가 시작 커밋과 같음)는 지운다. `--keep-worktree`는 대상 worktree를 보존한다. `--force`는 미커밋 변경도 지울 수 있다. |
 
 - 리뷰 시작 시 두 커밋을 고정한다. `A...B`는 공통 조상부터 B까지, `A..B`는 두 끝 커밋 사이의 차이다. `--tier`를 생략하면 추가·삭제가 합계 300줄 미만일 때 `medium`, 그 외에는 `large`를 쓴다. 리뷰 ID는 매번 새로 쓴다.
 - 병합하려면 원래 체크아웃이 작업자를 시작한 브랜치에 있어야 하고 추적 중인 파일에 변경이 없어야 한다. 작업자 worktree는 깨끗하고 병합할 새 커밋이 있어야 한다.
