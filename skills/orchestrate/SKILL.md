@@ -170,6 +170,7 @@ node "$HOME/.herchestra/bin/herchestra.mjs" spawn claude landing-ui --worktree -
   node "$HOME/.herchestra/bin/herchestra.mjs" wait done
   node "$HOME/.herchestra/bin/herchestra.mjs" review collect auth-review
   ```
+- Before opening the PR, merge `main` into the branch and confirm there are no conflicts. After opening it, if `gh pr checks` shows no test run, run `gh pr view --json mergeable,mergeStateStatus`; a conflicting PR gets no CI, so do not treat it as passing.
 - Keep first reviews independent. Inspect PR changes with `gh pr diff <n>`. Reuse verification evidence only for matching SHAs and environments. Ask one reviewer to try real-world counterexamples and another to check compatibility and failure paths. Allow overlap.
 - Keep verdicts private until all reviewers report. Check `node "$HOME/.herchestra/bin/herchestra.mjs" review list` for missing files. Treat `no result` as incomplete.
 - Read `.orchestra/reviews/auth-review/report.md`. Check shared and unique findings. Reproduce each high or medium finding reported by only one reviewer. Use the three-line grouping only to locate issues.

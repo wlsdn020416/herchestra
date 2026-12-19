@@ -89,6 +89,7 @@ if (name === 'hc' || name === 'herdr-app') {
       const index = calls.trim().split('\n').filter(line => JSON.parse(line).join(' ') === key).length - 1;
       const reply = scripted[index] ?? scripted.at(-1);
       if (reply === undefined) process.exit(1);
+      if (reply && reply.__exit) { fs.writeSync(2, reply.err || ''); process.exit(reply.__exit); }
       fs.writeSync(1, typeof reply === 'string' ? reply : JSON.stringify(reply));
       process.exit(0);
     }
@@ -1451,6 +1452,73 @@ test('send fails with a clear error when hc send hangs', (t) => {
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /timed out/);
   assert.ok(Date.now() - started < 20000);
+});
+
+const FAIL = { __exit: 1, err: 'not ready' };
+function retryFixture(t, started, replies, env = {}) {
+  const fx = scriptedFixture(t, { w: { agent: 'claude', terminal: 't2', started } }, replies);
+  Object.assign(fx.env, { ORCH_TEST_SEND_RETRY_POLL_MS: '5', ORCH_TEST_SEND_RETRY_MS: '30000' }, env);
+  return fx;
+}
+const nCalls = (fx, cmd) => fx.calls().filter(([c]) => c === cmd).length;
+const secondsAgo = n => new Date(Date.now() - n * 1000).toISOString();
+
+test('send retries a refused send while a just-spawned worker is starting', (t) => {
+  const fx = retryFixture(t, secondsAgo(1), { send: [FAIL, FAIL, { started: true }], read: 'idle screen' });
+  const r = run([cli, 'send', 'w', 'hi'], fx);
+  assert.match(succeed(r), /delivered/);
+  assert.match(r.stderr, /w is still starting; retrying/);
+  assert.equal(nCalls(fx, 'send'), 3);
+});
+
+test('send fails at once for an old worker and keeps hc stderr', (t) => {
+  const fx = retryFixture(t, secondsAgo(120), { send: [FAIL, { started: true }] });
+  const r = run([cli, 'send', 'w', 'hi'], fx);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /hc send to t2 failed: not ready/);
+  assert.equal(nCalls(fx, 'send'), 1);
+});
+
+test('send age limit: 59 s old retries, 61 s old does not', (t) => {
+  const young = retryFixture(t, secondsAgo(59), { send: [FAIL, { started: true }], read: 'x' });
+  assert.match(succeed(run([cli, 'send', 'w', 'hi'], young)), /delivered/);
+  const old = retryFixture(t, secondsAgo(61), { send: [FAIL, { started: true }], read: 'x' });
+  assert.equal(run([cli, 'send', 'w', 'hi'], old).status, 1);
+  assert.equal(nCalls(old, 'send'), 1);
+});
+
+test('send does not retry when hc exits 0 with unreadable output', (t) => {
+  const fx = retryFixture(t, secondsAgo(1), { send: ['garbage', { started: true }], read: 'x' });
+  const r = run([cli, 'send', 'w', 'hi'], fx);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /delivery unknown/);
+  assert.equal(nCalls(fx, 'send'), 1);
+});
+
+test('send does not retry when the message is already on screen', (t) => {
+  const msg = 'Please review the latest commit now';
+  const fx = retryFixture(t, secondsAgo(1), { send: [FAIL, { started: true }], read: `old\n> Please review the\n  latest commit now\n` });
+  const out = succeed(run([cli, 'send', 'w', msg], fx));
+  assert.match(out, /seen on screen/);
+  assert.equal(nCalls(fx, 'send'), 1);
+});
+
+test('send does not retry when reading the screen fails', (t) => {
+  const fx = retryFixture(t, secondsAgo(1), { send: [FAIL, { started: true }], read: [FAIL] });
+  const r = run([cli, 'send', 'w', 'hi'], fx);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /delivery unknown/);
+  assert.equal(nCalls(fx, 'send'), 1);
+});
+
+test('send retry stops at the retry limit', (t) => {
+  const fx = retryFixture(t, secondsAgo(1), { send: [FAIL], read: 'x' }, { ORCH_TEST_SEND_RETRY_MS: '1200' });
+  const started = Date.now();
+  const r = run([cli, 'send', 'w', 'hi'], fx);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /hc send to t2 (failed|timed out) after \d+s of retries/);
+  assert.ok(Date.now() - started < 5000);
+  assert.ok(nCalls(fx, 'send') > 2 && nCalls(fx, 'send') < 100);
 });
 
 for (const agent of ['claude', 'opencode']) {

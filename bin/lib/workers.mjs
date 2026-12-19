@@ -182,6 +182,9 @@ function draftPending(screen, text) {
   return squash(zone).includes(tail);
 }
 
+// Do not start a new hc call with less time than this left in the retry window.
+const SEND_MIN_CALL_MS = 500;
+
 export function cmdSend(argv) {
   const [name, ...rest] = argv;
   if (!name || !rest.length) die('usage: herchestra send <name> <text...>');
@@ -192,7 +195,7 @@ export function cmdSend(argv) {
   const poll = msEnv('ORCH_TEST_SEND_POLL_MS', 500) || 1;
   const settle = msEnv('ORCH_TEST_SEND_SETTLE_MS', 1500);
   // One deadline for the whole send: every hc call gets only the time that is left.
-  const deadline = Date.now() + timeout;
+  let deadline = Date.now() + timeout;
   const left = () => deadline - Date.now();
   const hc = args => {
     const ms = left();
@@ -205,8 +208,50 @@ export function cmdSend(argv) {
     try { return { ...r, json: JSON.parse(r.out) }; } catch { return { ...r, ok: false, json: null }; }
   };
 
-  const sent = hcJson(['send', '--json', w.terminal, text]);
-  if (!sent.json) die(sent.timedOut ? `hc send to ${w.terminal} timed out after ${timeout}ms; check with ${CLI_COMMAND} read ${name}` : `hc send to ${w.terminal} failed`);
+  const begun = Date.now();
+  let sent = hcJson(['send', '--json', w.terminal, text]);
+  // A worker spawned in the last 60 s may not accept input yet. Retry only a clean failure
+  // (non-zero exit, empty stdout) and only after the message is not already on screen.
+  const age = begun - Date.parse(w.started);
+  const refused = r => !r.json && !r.timedOut && typeof r.code === 'number' && r.code !== 0 && !r.out;
+  if (!sent.json && !sent.timedOut && sent.code === 0) {
+    die(`hc send to ${w.terminal} returned unreadable output; delivery unknown: check with ${CLI_COMMAND} read ${name}`);
+  }
+  let seen = false;
+  if (refused(sent) && age >= 0 && age <= msEnv('ORCH_TEST_SEND_YOUNG_MS', 60000)) {
+    const retryMs = msEnv('ORCH_TEST_SEND_RETRY_MS', 30000);
+    const every = msEnv('ORCH_TEST_SEND_RETRY_POLL_MS', 2000);
+    const firstFail = Date.now();
+    const retryEnd = firstFail + retryMs;
+    const remain = () => retryEnd - Date.now();
+    const squashed = s => s.trim().replace(/\s+/g, ' ');
+    const head = squashed(text).slice(0, 40);
+    console.error(`${name} is still starting; retrying`);
+    while (remain() >= SEND_MIN_CALL_MS) {
+      sleep(Math.max(0, Math.min(every, remain() - SEND_MIN_CALL_MS)));
+      if (remain() < SEND_MIN_CALL_MS) break;
+      const screen = run('hc', ['read', w.terminal, '--lines', '30'],
+        { allowFail: true, timeout: Math.max(1, Math.min(timeout, remain())), killSignal: 'SIGKILL' });
+      if (!screen.ok) die(`hc read ${w.terminal} failed while retrying send: delivery unknown: check with ${CLI_COMMAND} read ${name}${screen.err ? `: ${screen.err}` : ''}`);
+      if (head && squashed(screen.out).includes(head)) { seen = true; break; }
+      if (remain() < SEND_MIN_CALL_MS) break;
+      sent = run('hc', ['send', '--json', w.terminal, text],
+        { allowFail: true, timeout: Math.max(1, Math.min(timeout, remain())), killSignal: 'SIGKILL' });
+      try { sent.json = sent.ok ? JSON.parse(sent.out) : null; } catch { sent.json = null; }
+      if (sent.json || !refused(sent)) break;
+    }
+    if (!seen && !sent.json && sent.ok) die(`hc send to ${w.terminal} returned unreadable output; delivery unknown: check with ${CLI_COMMAND} read ${name}`);
+    deadline = Date.now() + timeout;
+    if (!seen && !sent.json) {
+      const waited = Math.round((Date.now() - firstFail) / 1000);
+      die(`hc send to ${w.terminal} ${sent.timedOut ? 'timed out' : 'failed'} after ${waited}s of retries${sent.err ? `: ${sent.err}` : ''}; check with ${CLI_COMMAND} read ${name}`);
+    }
+  }
+  if (seen) { console.log(JSON.stringify({ delivered: 'delivered', note: 'seen on screen' })); return; }
+  if (!sent.json) {
+    const detail = sent.err ? `: ${sent.err}` : '';
+    die(sent.timedOut ? `hc send to ${w.terminal} timed out after ${timeout}ms; check with ${CLI_COMMAND} read ${name}` : `hc send to ${w.terminal} failed${detail}`);
+  }
   const res = sent.json;
   res.delivered = 'delivered';
   if (w.agent === 'codex' && res.started === false) {
