@@ -32,7 +32,7 @@ let input = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', d => { input += d; });
 process.stdin.on('end', () => {
-  const { tool, args, options, timeout } = JSON.parse(input);
+  const { tool, args, options, timeout, parentPid } = JSON.parse(input);
   const out = [], err = [];
   const result = { status: null, signal: null, timedOut: false };
   let finished = false;
@@ -66,8 +66,12 @@ process.stdin.on('end', () => {
     process.on(signal, () => { killTree(); process.removeAllListeners(signal); process.kill(process.pid, signal); });
   }
   // verify blocks in spawnSync and cannot run handlers, so also watch for it disappearing.
-  const parent = process.ppid;
-  setInterval(() => { if (process.ppid !== parent) { killTree(); process.exit(1); } }, 250).unref();
+  const ppid = process.ppid;
+  setInterval(() => {
+    let gone = process.ppid !== ppid;
+    try { process.kill(parentPid, 0); } catch (e) { if (e.code !== 'EPERM') gone = true; }
+    if (gone) { killTree(); process.exit(1); }
+  }, 250).unref();
 });
 `;
 
@@ -76,7 +80,7 @@ function spawnTimed(tool, args, options) {
   const { timeout, cwd, windowsHide, windowsVerbatimArguments } = options;
   const run = spawnSync(process.execPath, ['-e', RUNNER], {
     encoding: 'utf8', maxBuffer: Infinity, windowsHide: true,
-    input: JSON.stringify({ tool, args, timeout, options: { cwd, windowsHide, windowsVerbatimArguments } }),
+    input: JSON.stringify({ tool, args, timeout, parentPid: process.pid, options: { cwd, windowsHide, windowsVerbatimArguments } }),
   });
   if (run.error) return run;
   if (run.signal === 'SIGINT' || run.signal === 'SIGTERM') process.kill(process.pid, run.signal);
