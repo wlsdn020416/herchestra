@@ -1,6 +1,6 @@
 {
   "name": "herchestra",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "description": "Orchestrate Claude Code, Codex and OpenCode workers in the Herdr desktop app.",
   "license": "MIT",
   "author": "wlsdn020416",
