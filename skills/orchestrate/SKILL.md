@@ -35,7 +35,7 @@ If `HC_TERMINAL_ID` is empty you are not inside Herdr: say so and stop.
 | `node "$HOME/.herchestra/bin/herchestra.mjs" roles` | role presets: description, when to use each, install state |
 | `node "$HOME/.herchestra/bin/herchestra.mjs" models` | the model behind each agent and tier, and where to configure it |
 | `node "$HOME/.herchestra/bin/herchestra.mjs" tier [set\|unset ...]` | show or change the model per agent and tier |
-| `node "$HOME/.herchestra/bin/herchestra.mjs" cleanup <name...>\|--all [--force]` | stop workers, remove clean worktrees (branches kept), close the orch tab |
+| `node "$HOME/.herchestra/bin/herchestra.mjs" cleanup <name...>\|--all [--force]` | stop workers, remove clean worktrees (branches with commits kept, empty ones deleted), close the orch tab |
 
 Long tasks: write them to a file and pass `--task-file <file>`.
 
