@@ -347,7 +347,7 @@ Herdr 설정 폴더(`HERDR_APP_HOME` 또는 `~/.config/herdr-app`)가 없으면 
 | `review <범위> [--agents a,b] [--tier <단계>] [--id <id>] [--focus "<주제>"] [--hidden]` | 서로 다른 에이전트 두 개 이상으로 읽기 전용 리뷰를 시작한다. 기본값은 `claude,codex`다. |
 | `review list` | 리뷰와 수집 가능한 결과 파일을 확인한다. |
 | `review collect <id> [--json]` | `.orchestra/reviews/<id>/report.md`를 쓰고 요약 또는 그룹별 JSON을 출력한다. |
-| `merge <name> [--check "<명령>"] [--message "<메시지>"]` | `--no-ff`로 병합하고 지정한 검사를 실행한다. 충돌하면 병합을 중단한다. 검사 실패 시 병합은 남고 `git reset --keep <before>` 복구 명령을 출력한다. |
+| `merge <name> [--check "<명령>"] [--message "<메시지>"]` | `--no-ff`로 병합하고 지정한 검사를 실행한다. 충돌하면 병합을 중단한다. 검사 실패 시 병합은 남고 `git reset --keep <before>` 복구 명령을 출력한다. POSIX에서는 `bash -o pipefail -c`로 실행하므로(bash가 없으면 경고를 내고 `sh`로 실행하며 pipefail을 보장하지 않는다) `a | tail`도 `a` 실패를 잡는다(Windows PowerShell은 파이프 종료 의미가 달라 그대로). 커밋 안 된 변경으로 거절할 때 경로를 최대 10개(초과 시 `... and N more`) 보여준다. |
 | `cleanup <name...>\|--all [--any] [--keep-worktree] [--force]` | 터미널과 깨끗한 worktree를 정리하고 보고와 커밋이 있는 브랜치를 남긴다. 작업자 커밋이 없는 브랜치(HEAD가 시작 커밋과 같음)는 지운다. `--keep-worktree`는 대상 worktree를 보존한다. `--force`는 미커밋 변경도 지울 수 있다. |
 
 - 리뷰 시작 시 두 커밋을 고정한다. `A...B`는 공통 조상부터 B까지, `A..B`는 두 끝 커밋 사이의 차이다. `--tier`를 생략하면 추가·삭제가 합계 300줄 미만일 때 `medium`, 그 외에는 `large`를 쓴다. 리뷰 ID는 매번 새로 쓴다.

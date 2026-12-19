@@ -642,6 +642,13 @@ function diffNameOnly(repo, range) {
   return (r.stdout || '').split('\0').filter(Boolean);
 }
 
+// Up to 10 lines for a refusal message, then "... and N more".
+function dirtyPaths(lines) {
+  lines = Array.isArray(lines) ? lines : String(lines || '').split('\n').filter(Boolean);
+  const more = lines.length > 10 ? `\n... and ${lines.length - 10} more` : '';
+  return lines.slice(0, 10).map(l => `  ${l}`).join('\n') + more;
+}
+
 export function cmdMerge(argv) {
   const a = parseArgs(argv, { opts: ['check', 'message'] });
   const [name] = a._;
@@ -650,16 +657,17 @@ export function cmdMerge(argv) {
   if (!w.worktree) die(`${name} has no worktree`);
   const repo = w.worktree.repo;
   const dirtyWt = run('git', ['-C', w.worktree.path, 'status', '--porcelain'], { allowFail: true }).out;
-  if (dirtyWt) die(`${name} has uncommitted changes in ${w.worktree.path}: ask the worker to commit, or commit them yourself`);
+  if (dirtyWt) die(`${name} has uncommitted changes in ${w.worktree.path}: ask the worker to commit, or commit them yourself\n${dirtyPaths(dirtyWt)}`);
   const dirty = porcelainTrackedPaths(repo);
   if (dirty === null) die('cannot read the main checkout status: merge refused');
   // Allow unstaged tracked changes confined to .orchestra/ (the orchestrator keeps its run
   // log there), as long as the merge does not touch the same paths. A staged change would
   // make `git merge` refuse the index, so keep rejecting it.
   const underOrchestra = p => p === '.orchestra' || p.startsWith('.orchestra/');
-  const dirtyCheckout = () => die('the main checkout has uncommitted changes: commit or stash them first');
-  if (dirty.some(e => e.staged)) dirtyCheckout();
-  if (dirty.some(e => !underOrchestra(e.path))) dirtyCheckout();
+  // Only the entries that actually block are listed.
+  const dirtyCheckout = (blockers) => die(`the main checkout has uncommitted changes: commit or stash them first\n${dirtyPaths(blockers.map(e => `${e.staged ? 'staged' : 'modified'}: ${e.path}`))}`);
+  const blocking = dirty.filter(e => e.staged || !underOrchestra(e.path));
+  if (blocking.length) dirtyCheckout(blocking);
   const cur = run('git', ['-C', repo, 'rev-parse', '--abbrev-ref', 'HEAD']).out;
   const base = w.worktree.base || 'main';
   if (cur !== base) die(`main checkout is on ${cur}, but ${name} branched from ${base}: switch first`);
@@ -669,7 +677,8 @@ export function cmdMerge(argv) {
     const changed = diffNameOnly(repo, `${cur}...${w.worktree.branch}`);
     if (changed === null) die('cannot read the branch diff: merge refused');
     const branchPaths = new Set(changed);
-    if (dirty.some(e => branchPaths.has(e.path))) dirtyCheckout();
+    const overlap = dirty.filter(e => branchPaths.has(e.path));
+    if (overlap.length) dirtyCheckout(overlap);
   }
   const before = run('git', ['-C', repo, 'rev-parse', 'HEAD']).out;
   const msg = a.message || `Merge ${w.worktree.branch}`;
@@ -680,7 +689,13 @@ export function cmdMerge(argv) {
   }
   console.log(`merged ${w.worktree.branch} into ${cur}`);
   if (a.check) {
-    const shell = process.platform === 'win32' ? ['powershell', ['-NoProfile', '-Command', a.check]] : ['sh', ['-c', a.check]];
+    let shell;
+    if (process.platform === 'win32') shell = ['powershell', ['-NoProfile', '-Command', a.check]];
+    else if (spawnSync('bash', ['-c', 'true'], { stdio: 'ignore' }).status === 0) shell = ['bash', ['-o', 'pipefail', '-c', a.check]];
+    else {
+      console.error('herchestra: bash not found; sh may not support pipefail, so a pipeline\'s exit status is its last command\'s');
+      shell = ['sh', ['-c', `if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi\n${a.check}`]];
+    }
     const start = performance.now();
     const r = spawnSync(shell[0], shell[1], { cwd: repo, stdio: 'inherit', windowsHide: true });
     const seconds = ((performance.now() - start) / 1000).toFixed(1);
