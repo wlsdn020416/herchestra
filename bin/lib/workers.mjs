@@ -581,27 +581,32 @@ export function cmdDiff(argv) {
 
 // Tracked paths that differ from HEAD (staged, unstaged, renamed). `-z` keeps spaces and
 // non-ASCII paths verbatim and NUL-separated, so nothing is quoted or split by line breaks.
+// `staged` is true when the index differs from HEAD; `git merge` refuses any such index.
 function porcelainTrackedPaths(repo) {
   const r = spawnSync('git', ['-C', repo, 'status', '--porcelain', '-z', '--untracked-files=no'],
     { encoding: 'utf8', windowsHide: true });
   if (r.error || r.status !== 0) return null;
   const fields = (r.stdout || '').split('\0');
-  const paths = [];
+  const entries = [];
   for (let i = 0; i < fields.length; i++) {
     const field = fields[i];
     if (!field) continue; // trailing NUL
     const status = field.slice(0, 2);
-    paths.push(field.slice(3));
+    const staged = status[0] !== ' ';
+    entries.push({ path: field.slice(3), staged });
     if (status[0] === 'R' || status[0] === 'C' || status[1] === 'R' || status[1] === 'C') {
       const oldPath = fields[++i];
-      if (oldPath) paths.push(oldPath);
+      if (oldPath) entries.push({ path: oldPath, staged });
     }
   }
-  return paths;
+  return entries;
 }
 
 function diffNameOnly(repo, range) {
-  const r = spawnSync('git', ['-C', repo, 'diff', '--name-only', '-z', range], { encoding: 'utf8', windowsHide: true });
+  // --no-renames: report a rename as delete+add so the source path is not missed by the
+  // overlap check. Git already emits forward slashes on every platform, so no normalization.
+  const r = spawnSync('git', ['-C', repo, 'diff', '--name-only', '--no-renames', '-z', range],
+    { encoding: 'utf8', windowsHide: true });
   if (r.error || r.status !== 0) return null;
   return (r.stdout || '').split('\0').filter(Boolean);
 }
@@ -616,23 +621,24 @@ export function cmdMerge(argv) {
   const dirtyWt = run('git', ['-C', w.worktree.path, 'status', '--porcelain'], { allowFail: true }).out;
   if (dirtyWt) die(`${name} has uncommitted changes in ${w.worktree.path}: ask the worker to commit, or commit them yourself`);
   const dirty = porcelainTrackedPaths(repo);
-  // Allow tracked changes confined to .orchestra/ (the orchestrator keeps its run log there),
-  // as long as the merge does not touch the same paths.
-  const norm = p => p.replaceAll('\\', '/');
+  if (dirty === null) die('cannot read the main checkout status: merge refused');
+  // Allow unstaged tracked changes confined to .orchestra/ (the orchestrator keeps its run
+  // log there), as long as the merge does not touch the same paths. A staged change would
+  // make `git merge` refuse the index, so keep rejecting it.
   const underOrchestra = p => p === '.orchestra' || p.startsWith('.orchestra/');
-  if (dirty && dirty.some(p => !underOrchestra(norm(p)))) {
-    die(`the main checkout has uncommitted changes: commit or stash them first`);
-  }
+  const dirtyCheckout = () => die('the main checkout has uncommitted changes: commit or stash them first');
+  if (dirty.some(e => e.staged)) dirtyCheckout();
+  if (dirty.some(e => !underOrchestra(e.path))) dirtyCheckout();
   const cur = run('git', ['-C', repo, 'rev-parse', '--abbrev-ref', 'HEAD']).out;
   const base = w.worktree.base || 'main';
   if (cur !== base) die(`main checkout is on ${cur}, but ${name} branched from ${base}: switch first`);
   const ahead = run('git', ['-C', repo, 'rev-list', '--count', `${cur}..${w.worktree.branch}`], { allowFail: true }).out;
   if (ahead === '0') die(`${w.worktree.branch} has no commits that ${cur} lacks: nothing to merge`);
-  if (dirty && dirty.length) {
-    const branchPaths = new Set((diffNameOnly(repo, `${cur}...${w.worktree.branch}`) || []).map(norm));
-    if (dirty.some(p => branchPaths.has(norm(p)))) {
-      die(`the main checkout has uncommitted changes: commit or stash them first`);
-    }
+  if (dirty.length) {
+    const changed = diffNameOnly(repo, `${cur}...${w.worktree.branch}`);
+    if (changed === null) die('cannot read the branch diff: merge refused');
+    const branchPaths = new Set(changed);
+    if (dirty.some(e => branchPaths.has(e.path))) dirtyCheckout();
   }
   const before = run('git', ['-C', repo, 'rev-parse', 'HEAD']).out;
   const msg = a.message || `Merge ${w.worktree.branch}`;
@@ -647,7 +653,9 @@ export function cmdMerge(argv) {
     const start = performance.now();
     const r = spawnSync(shell[0], shell[1], { cwd: repo, stdio: 'inherit', windowsHide: true });
     const seconds = ((performance.now() - start) / 1000).toFixed(1);
-    if (r.status !== 0) die(`check failed in ${seconds}s after merge (exit ${r.status}). Undo with: git -C "${repo}" reset --keep ${before}`);
+    if (r.status !== 0) {
+      die(`check failed in ${seconds}s after merge (exit ${r.status}). Undo with: git -C "${repo}" reset --keep ${before}\nIf that fails (the check rewrote a tracked file), run: git -C "${repo}" reset --hard ${before} (this also discards the .orchestra changes you kept)`);
+    }
     console.log(`check passed in ${seconds}s`);
   }
 }
