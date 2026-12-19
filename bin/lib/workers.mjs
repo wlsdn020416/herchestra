@@ -2,10 +2,23 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { CLI_PATH, CLI_COMMAND, NAME_RE } from './constants.mjs';
+import { CLI_PATH, CLI_COMMAND, NAME_RE, QUOTA_PATTERNS, QUOTA_LINES, QUOTA_CHECK_MS, QUOTA_READ_MS } from './constants.mjs';
 import { die, me, parseArgs, passthrough, run, runJson, sleep } from './util.mjs';
 import { loadState, reportsDir, statePath, stateRoot, updateState } from './state.mjs';
 import { readJsonFile, worker } from './config.mjs';
+
+// Returns the screen line that shows a provider usage limit, or null (also when the read fails).
+function quotaLine(terminal, limitMs = QUOTA_READ_MS) {
+  if (!terminal || limitMs <= 0) return null;
+  const r = run('hc', ['read', terminal, '--lines', String(QUOTA_LINES)],
+    { allowFail: true, timeout: Math.max(1, Math.floor(Math.min(QUOTA_READ_MS, limitMs))), killSignal: 'SIGKILL' });
+  if (!r.ok) return null;
+  const lines = r.out.split(/\r?\n/).slice(-QUOTA_LINES);
+  for (const line of lines.reverse()) {
+    if (QUOTA_PATTERNS.some(re => re.test(line))) return line.trim().replace(/\s+/g, ' ').slice(0, 160);
+  }
+  return null;
+}
 
 function liveStatus(strict = false, previous = null) {
   let ls = runJson('hc', ['ls', '--json', '--all'], { allowFail: true });
@@ -125,7 +138,8 @@ export function cmdStatus(argv) {
     let report = null;
     for (let n = attempts.get(name) || 0; n > 0 && !report; n--) report = latestReport(dir, name, n, w, a.brief);
     const t = live[w.terminal];
-    const st = !t ? 'gone' : t.state === 'finished' ? `finished(${t.exit_code ?? '?'})` : (t.status || 'running(no status)');
+    let st = !t ? 'gone' : t.state === 'finished' ? `finished(${t.exit_code ?? '?'})` : (t.status || 'running(no status)');
+    if ((st.state ?? st) === 'working' && w.role !== 'orchestrator' && quotaLine(w.terminal)) st = 'quota';
     const agent = w.role === 'orchestrator' ? `${w.agent} (orch)` : w.agent;
     if (a.brief) {
       const head = w.worktree && run('git', ['-C', root, 'rev-parse', '--short', '--verify',
@@ -316,11 +330,15 @@ function waitDone(names, timeout, json) {
   }
   for (const target of targets) target.baseline = target.report?.attempt || 0;
 
+  const quotaEvery = process.env.ORCH_TEST_QUOTA_MS !== undefined ? Number(process.env.ORCH_TEST_QUOTA_MS) : QUOTA_CHECK_MS;
+  let lastQuota = -Infinity;
   let pending = targets;
   for (;;) {
     waitReports(pending);
     const now = Date.now();
     let action = false;
+    const checkQuota = now - lastQuota >= quotaEvery;
+    if (checkQuota) lastQuota = now;
     for (const target of pending) {
       const { w, report } = target;
       const t = live[w.terminal];
@@ -346,6 +364,19 @@ function waitDone(names, timeout, json) {
       target.turn = turn;
       target.result = { name: target.name, outcome, detail };
       if (['blocked', 'STUCK', 'QUESTION'].includes(outcome)) action = true;
+    }
+    // Screen reads come last: an outcome already known from state or reports returns at once.
+    if (checkQuota && !action) {
+      for (const target of pending) {
+        const { w, result } = target;
+        if (result.outcome !== 'pending' || target.status !== 'working' || w.role === 'orchestrator') continue;
+        const line = quotaLine(w.terminal, deadline - Date.now());
+        if (line) {
+          target.result = { name: target.name, outcome: 'quota', detail: line };
+          action = true;
+          break;
+        }
+      }
     }
     pending = pending.filter(target => target.result.outcome === 'pending');
     const remaining = deadline - Date.now();
