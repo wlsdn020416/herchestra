@@ -481,6 +481,10 @@ export function cmdCleanup(argv) {
   const removed = [];
   for (const name of names) {
     const w = state.workers[name];
+    if (w.takenOverFrom && !w.terminal && w.worktree) {
+      console.log(`${name}: takeover in progress (reservation holds the worktree of ${w.takenOverFrom}); nothing removed. Retry when spawn finishes`);
+      continue;
+    }
     const t = w.terminal ? live[w.terminal] : null;
     if (t && t.state === 'live') run('hc', ['kill', w.terminal], { allowFail: true });
     if (t) run('hc', ['rm', w.terminal], { allowFail: true });

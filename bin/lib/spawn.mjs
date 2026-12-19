@@ -209,7 +209,7 @@ export function cmdSpawn(argv) {
 }
 
 // Exact comparison of resolved real paths (no case folding: case-sensitive volumes exist).
-const realPath = x => { try { return fs.realpathSync(x); } catch { return path.resolve(x); } };
+const realPath = x => { try { return fs.realpathSync.native(x); } catch { return path.resolve(x); } };
 const samePathAs = (x, y) => !!x && !!y && realPath(x) === realPath(y);
 const isFinishedStatus = t => t.state !== 'live' || ['done', 'idle'].includes(t.status);
 
@@ -238,9 +238,9 @@ function planTakeover(a, name, cwd) {
   if (t && !isFinishedStatus(t) && !a.takeover) {
     die(`${from} is still running in ${cwd}: pass --takeover to stop ${from} and take over its worktree`);
   }
-  const head = run('git', ['-C', old.worktree.path, 'rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true });
-  if (!head.ok || head.out !== old.worktree.branch) {
-    die(`${old.worktree.path} is on ${head.ok ? head.out : 'an unreadable HEAD'}, but ${from} recorded ${old.worktree.branch}: switch back to ${old.worktree.branch}, or merge it yourself`);
+  const head = run('git', ['-C', old.worktree.path, 'symbolic-ref', '-q', 'HEAD'], { allowFail: true });
+  if (!head.ok || head.out !== `refs/heads/${old.worktree.branch}`) {
+    die(`${old.worktree.path} is on ${head.ok ? head.out.replace(/^refs\/heads\//, '') : 'a detached or unreadable HEAD'}, but ${from} recorded ${old.worktree.branch}: switch back to ${old.worktree.branch}, or merge it yourself`);
   }
   return { from, worktree: old.worktree, terminal: old.terminal, close: t ? old.terminal : null };
 }
@@ -474,9 +474,12 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
 
   // Launch preparation passed: now stop the old worker, and confirm it is gone before B starts.
   if (takeover?.close) {
-    run('hc', ['kill', takeover.close], { allowFail: true });
-    run('hc', ['rm', takeover.close], { allowFail: true });
-    const after = runJson('hc', ['ls', '--json', '--all'], { allowFail: true });
+    let after;
+    try {
+      run('hc', ['kill', takeover.close], { allowFail: true });
+      run('hc', ['rm', takeover.close], { allowFail: true });
+      after = runJson('hc', ['ls', '--json', '--all'], { allowFail: true });
+    } catch (e) { fail(`could not stop ${takeover.from}: ${e.message}; ${name} was not started`); }
     if (!Array.isArray(after?.terminals)) fail(`could not confirm that ${takeover.from} stopped (hc ls failed); ${name} was not started`);
     const still = after.terminals.find(x => x.address === takeover.close);
     if (still && still.state === 'live') fail(`${takeover.from} (${takeover.close}) is still live after hc kill; ${name} was not started`);
@@ -484,7 +487,8 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
 
   const args = ['run', '--bg', '--json', '--name', name, '--cwd', cwd];
   if (place.tab !== null) args.push('--label', `herdr.space=${place.space}`, '--label', `herdr.tab=${place.tab}`);
-  args.push(...agentArgv(agent, model, effort, a['agent-arg'] || [], task, readonly && reports, role, presetArgs));
+  try { args.push(...agentArgv(agent, model, effort, a['agent-arg'] || [], task, readonly && reports, role, presetArgs)); }
+  catch (e) { fail(`could not build the ${agent} command: ${e.message}`); }
 
   const record = {
     owner: orchestrator,
@@ -492,7 +496,9 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
     worktree: wt, ...(takeover?.from && { takenOverFrom: takeover.from }), tab: place.tab, started: new Date().toISOString(),
     ...(review && { review }),
   };
-  const raw = run('hc', args, { allowFail: true });
+  let raw;
+  try { raw = run('hc', args, { allowFail: true }); }
+  catch (e) { fail(`hc run could not be called: ${e.message}`); }
   let res = null;
   try { res = JSON.parse(raw.out); } catch { /* check the terminal list below */ }
   if (raw.ok && typeof res?.address === 'string' && res.address.trim()) {

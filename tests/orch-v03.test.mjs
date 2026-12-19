@@ -2314,3 +2314,47 @@ test('cleanup --keep-worktree tells how to hand the worktree over', (t) => {
   const { main, worktree } = workerFixture(t);
   assert.match(succeed(run([cli, 'cleanup', 'w1', '--keep-worktree'], main)), /take it over with spawn --cwd .* BEFORE cleanup/);
 });
+
+test('spawn --cwd matches the worktree path by its real on-disk spelling', (t) => {
+  const { main, worktree } = workerFixture(t);
+  const odd = worktree.cwd.replace('repo-wt-w1', 'REPO-WT-W1');
+  if (!existsSync(odd)) { t.skip('case-sensitive filesystem'); return; }
+  const fin = [{ address: 't-worker', state: 'finished', exit_code: 0 }];
+  const out = JSON.parse(succeed(run([cli, 'spawn', 'codex', 'w2', '--cwd', odd, '--hidden', 'continue'], takeoverSeq(main, [fin]))));
+  assert.equal(out.takeover, 'w1');
+});
+
+test('cleanup skips a takeover reservation that has no terminal yet, even with --force', (t) => {
+  const { main, worktree } = workerFixture(t);
+  editState(main, s => {
+    s.workers.w2 = { agent: 'codex', owner: 't-test', reserved: true, takenOverFrom: 'w1', worktree: s.workers.w1.worktree };
+    s.workers.w1.worktree = null;
+  });
+  const out = succeed(run([cli, 'cleanup', 'w2', '--force'], main));
+  assert.match(out, /takeover in progress/);
+  assert.equal(existsSync(worktree.cwd), true);
+  assert.ok(stateOf(main).workers.w2);
+});
+
+test('a launch exception during takeover rolls back the reservation and restores the old worktree record', (t) => {
+  const { main, worktree } = workerFixture(t);
+  const taskFile = path.join(main.root, 'nul.txt');
+  writeFileSync(taskFile, 'bad\0task');
+  const fin = [{ address: 't-worker', state: 'finished', exit_code: 0 }];
+  const r = run([cli, 'spawn', 'codex', 'w2', '--cwd', worktree.cwd, '--hidden', '--task-file', taskFile], takeoverSeq(main, [fin]));
+  assert.equal(r.status, 1);
+  const s = stateOf(main);
+  assert.equal(s.workers.w2, undefined);
+  assert.equal(s.workers.w1.worktree.branch, 'orch/w1');
+});
+
+test('takeover refuses a detached HEAD and is not confused by a tag named like the branch', (t) => {
+  const { main, worktree } = workerFixture(t);
+  const fin = [{ address: 't-worker', state: 'finished', exit_code: 0 }];
+  gitOutput(worktree, 'checkout', '-q', '--detach');
+  takeoverRefused(takeoverSeq(main, [fin]), worktree, /detached or unreadable HEAD/);
+  gitOutput(worktree, 'checkout', '-q', 'orch/w1');
+  gitOutput(worktree, 'tag', 'orch/w1');
+  const out = JSON.parse(succeed(run([cli, 'spawn', 'codex', 'w2', '--cwd', worktree.cwd, '--hidden', 'continue'], takeoverSeq(main, [fin, fin]))));
+  assert.equal(out.takeover, 'w1');
+});
