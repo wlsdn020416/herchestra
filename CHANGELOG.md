@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `herchestra merge --check` runs with `pipefail` on POSIX (`set -o pipefail 2>/dev/null || true` before the command, newline-separated), so `cmd | tail` no longer hides a failing `cmd`; the Windows PowerShell path is unchanged. A refusal for uncommitted changes (worker worktree or main checkout) now lists up to 10 `git status --porcelain` paths, then `외 N개`.
+- `herchestra merge --check` runs with `pipefail` on POSIX (`if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi` (safe in dash) before the command, newline-separated), so `cmd | tail` no longer hides a failing `cmd`; the Windows PowerShell path is unchanged. A refusal for uncommitted changes now lists up to 10 paths (the worker worktree's `git status --porcelain`; for the main checkout only the entries that block, never untracked files), then `... and N more`.
 - `herchestra wait done` and `status` read the last 15 screen lines of working workers (right at the start, then at most every 30 s for `wait done`; each read has a 5 s limit and orchestrator rows are skipped) and report `quota` (exit 3 for `wait done`) when a provider limit-exhausted message such as `weekly usage limit reached` or `You've hit your session limit` shows, instead of waiting until the timeout.
 - `herchestra merge` allows a main checkout whose only unstaged tracked changes are under `.orchestra/`, as long as the merged branch does not touch those paths (staged changes still block), and its check-failure recovery suggests `git reset --keep` with a `git reset --hard` fallback.
 - `herchestra cleanup` deletes a worker branch that has no commits of its own (still at its recorded `baseSha`), so the same worker name can be spawned again without `git branch -d`.

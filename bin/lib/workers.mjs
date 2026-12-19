@@ -642,10 +642,10 @@ function diffNameOnly(repo, range) {
   return (r.stdout || '').split('\0').filter(Boolean);
 }
 
-// Up to 10 `git status --porcelain` lines for a refusal message, then "외 N개".
-function dirtyPaths(out) {
-  const lines = String(out || '').split('\n').filter(Boolean);
-  const more = lines.length > 10 ? `\n외 ${lines.length - 10}개` : '';
+// Up to 10 lines for a refusal message, then "... and N more".
+function dirtyPaths(lines) {
+  lines = Array.isArray(lines) ? lines : String(lines || '').split('\n').filter(Boolean);
+  const more = lines.length > 10 ? `\n... and ${lines.length - 10} more` : '';
   return lines.slice(0, 10).map(l => `  ${l}`).join('\n') + more;
 }
 
@@ -664,9 +664,10 @@ export function cmdMerge(argv) {
   // log there), as long as the merge does not touch the same paths. A staged change would
   // make `git merge` refuse the index, so keep rejecting it.
   const underOrchestra = p => p === '.orchestra' || p.startsWith('.orchestra/');
-  const dirtyCheckout = () => die(`the main checkout has uncommitted changes: commit or stash them first\n${dirtyPaths(run('git', ['-C', repo, 'status', '--porcelain'], { allowFail: true }).out)}`);
-  if (dirty.some(e => e.staged)) dirtyCheckout();
-  if (dirty.some(e => !underOrchestra(e.path))) dirtyCheckout();
+  // Only the entries that actually block are listed.
+  const dirtyCheckout = (blockers) => die(`the main checkout has uncommitted changes: commit or stash them first\n${dirtyPaths(blockers.map(e => `${e.staged ? 'staged' : 'modified'}: ${e.path}`))}`);
+  const blocking = dirty.filter(e => e.staged || !underOrchestra(e.path));
+  if (blocking.length) dirtyCheckout(blocking);
   const cur = run('git', ['-C', repo, 'rev-parse', '--abbrev-ref', 'HEAD']).out;
   const base = w.worktree.base || 'main';
   if (cur !== base) die(`main checkout is on ${cur}, but ${name} branched from ${base}: switch first`);
@@ -676,7 +677,8 @@ export function cmdMerge(argv) {
     const changed = diffNameOnly(repo, `${cur}...${w.worktree.branch}`);
     if (changed === null) die('cannot read the branch diff: merge refused');
     const branchPaths = new Set(changed);
-    if (dirty.some(e => branchPaths.has(e.path))) dirtyCheckout();
+    const overlap = dirty.filter(e => branchPaths.has(e.path));
+    if (overlap.length) dirtyCheckout(overlap);
   }
   const before = run('git', ['-C', repo, 'rev-parse', 'HEAD']).out;
   const msg = a.message || `Merge ${w.worktree.branch}`;
@@ -687,7 +689,7 @@ export function cmdMerge(argv) {
   }
   console.log(`merged ${w.worktree.branch} into ${cur}`);
   if (a.check) {
-    const shell = process.platform === 'win32' ? ['powershell', ['-NoProfile', '-Command', a.check]] : ['sh', ['-c', `set -o pipefail 2>/dev/null || true\n${a.check}`]];
+    const shell = process.platform === 'win32' ? ['powershell', ['-NoProfile', '-Command', a.check]] : ['sh', ['-c', `if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi\n${a.check}`]];
     const start = performance.now();
     const r = spawnSync(shell[0], shell[1], { cwd: repo, stdio: 'inherit', windowsHide: true });
     const seconds = ((performance.now() - start) / 1000).toFixed(1);

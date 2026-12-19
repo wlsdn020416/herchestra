@@ -722,7 +722,7 @@ test('merge refusal lists untracked paths and caps at 10 with a count', (t) => {
   assert.match(result.stderr, /\?\? one\.txt/);
   for (let i = 0; i < 12; i++) writeFileSync(path.join(worktree.cwd, `f${String(i).padStart(2, '0')}.txt`), 'x\n');
   result = run([cli, 'merge', 'w1'], main);
-  assert.match(result.stderr, /외 3개/);
+  assert.match(result.stderr, /\.\.\. and 3 more/);
 });
 
 test('merge refusal on a dirty main checkout lists the path', (t) => {
@@ -732,7 +732,19 @@ test('merge refusal on a dirty main checkout lists the path', (t) => {
   gitOutput(main, 'add', 'outside2.txt');
   const result = run([cli, 'merge', 'w1'], main);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /A\s+outside2\.txt/);
+  assert.match(result.stderr, /staged: outside2\.txt/);
+});
+
+test('merge main-checkout refusal omits untracked and allowed .orchestra entries', (t) => {
+  const { main, worktree } = workerFixture(t);
+  commit(worktree, 'Worker change', '--allow-empty');
+  writeFileSync(path.join(main.cwd, 'secret-untracked.txt'), 'x\n');
+  writeFileSync(path.join(main.cwd, 'blocker.txt'), 'x\n');
+  gitOutput(main, 'add', 'blocker.txt');
+  const result = run([cli, 'merge', 'w1'], main);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /staged: blocker\.txt/);
+  assert.doesNotMatch(result.stderr, /secret-untracked/);
 });
 
 test('merge --check fails on a failing pipeline stage (pipefail)', { skip: process.platform === 'win32' }, (t) => {
@@ -741,6 +753,14 @@ test('merge --check fails on a failing pipeline stage (pipefail)', { skip: proce
   const result = run([cli, 'merge', 'w1', '--check', 'false | true'], main);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /check failed/);
+});
+
+test('merge --check prefix probes pipefail in a subshell and runs the command', { skip: process.platform === 'win32' }, (t) => {
+  const src = readFileSync(new URL('../bin/lib/workers.mjs', import.meta.url), 'utf8');
+  assert.ok(src.includes('if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi'));
+  const { main, worktree } = workerFixture(t);
+  commit(worktree, 'Worker change', '--allow-empty');
+  assert.match(succeed(run([cli, 'merge', 'w1', '--check', 'echo ran'], main)), /^ran$/m);
 });
 
 test('merge --check keeps a leading comment line safe', { skip: process.platform === 'win32' }, (t) => {
