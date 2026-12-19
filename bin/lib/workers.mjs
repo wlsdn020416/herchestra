@@ -579,6 +579,38 @@ export function cmdDiff(argv) {
   passthrough('git', ['-C', repo, 'diff', ...format, `${base}...${branch}`, '--', ...paths]);
 }
 
+// Tracked paths that differ from HEAD (staged, unstaged, renamed). `-z` keeps spaces and
+// non-ASCII paths verbatim and NUL-separated, so nothing is quoted or split by line breaks.
+// `staged` is true when the index differs from HEAD; `git merge` refuses any such index.
+function porcelainTrackedPaths(repo) {
+  const r = spawnSync('git', ['-C', repo, 'status', '--porcelain', '-z', '--untracked-files=no'],
+    { encoding: 'utf8', windowsHide: true });
+  if (r.error || r.status !== 0) return null;
+  const fields = (r.stdout || '').split('\0');
+  const entries = [];
+  for (let i = 0; i < fields.length; i++) {
+    const field = fields[i];
+    if (!field) continue; // trailing NUL
+    const status = field.slice(0, 2);
+    const staged = status[0] !== ' ';
+    entries.push({ path: field.slice(3), staged });
+    if (status[0] === 'R' || status[0] === 'C' || status[1] === 'R' || status[1] === 'C') {
+      const oldPath = fields[++i];
+      if (oldPath) entries.push({ path: oldPath, staged });
+    }
+  }
+  return entries;
+}
+
+function diffNameOnly(repo, range) {
+  // --no-renames: report a rename as delete+add so the source path is not missed by the
+  // overlap check. Git already emits forward slashes on every platform, so no normalization.
+  const r = spawnSync('git', ['-C', repo, 'diff', '--name-only', '--no-renames', '-z', range],
+    { encoding: 'utf8', windowsHide: true });
+  if (r.error || r.status !== 0) return null;
+  return (r.stdout || '').split('\0').filter(Boolean);
+}
+
 export function cmdMerge(argv) {
   const a = parseArgs(argv, { opts: ['check', 'message'] });
   const [name] = a._;
@@ -588,13 +620,26 @@ export function cmdMerge(argv) {
   const repo = w.worktree.repo;
   const dirtyWt = run('git', ['-C', w.worktree.path, 'status', '--porcelain'], { allowFail: true }).out;
   if (dirtyWt) die(`${name} has uncommitted changes in ${w.worktree.path}: ask the worker to commit, or commit them yourself`);
-  const dirty = run('git', ['-C', repo, 'status', '--porcelain', '--untracked-files=no'], { allowFail: true }).out;
-  if (dirty) die(`the main checkout has uncommitted changes: commit or stash them first`);
+  const dirty = porcelainTrackedPaths(repo);
+  if (dirty === null) die('cannot read the main checkout status: merge refused');
+  // Allow unstaged tracked changes confined to .orchestra/ (the orchestrator keeps its run
+  // log there), as long as the merge does not touch the same paths. A staged change would
+  // make `git merge` refuse the index, so keep rejecting it.
+  const underOrchestra = p => p === '.orchestra' || p.startsWith('.orchestra/');
+  const dirtyCheckout = () => die('the main checkout has uncommitted changes: commit or stash them first');
+  if (dirty.some(e => e.staged)) dirtyCheckout();
+  if (dirty.some(e => !underOrchestra(e.path))) dirtyCheckout();
   const cur = run('git', ['-C', repo, 'rev-parse', '--abbrev-ref', 'HEAD']).out;
   const base = w.worktree.base || 'main';
   if (cur !== base) die(`main checkout is on ${cur}, but ${name} branched from ${base}: switch first`);
   const ahead = run('git', ['-C', repo, 'rev-list', '--count', `${cur}..${w.worktree.branch}`], { allowFail: true }).out;
   if (ahead === '0') die(`${w.worktree.branch} has no commits that ${cur} lacks: nothing to merge`);
+  if (dirty.length) {
+    const changed = diffNameOnly(repo, `${cur}...${w.worktree.branch}`);
+    if (changed === null) die('cannot read the branch diff: merge refused');
+    const branchPaths = new Set(changed);
+    if (dirty.some(e => branchPaths.has(e.path))) dirtyCheckout();
+  }
   const before = run('git', ['-C', repo, 'rev-parse', 'HEAD']).out;
   const msg = a.message || `Merge ${w.worktree.branch}`;
   const m = run('git', ['-C', repo, 'merge', '--no-ff', '-m', msg, w.worktree.branch], { allowFail: true });
@@ -608,7 +653,12 @@ export function cmdMerge(argv) {
     const start = performance.now();
     const r = spawnSync(shell[0], shell[1], { cwd: repo, stdio: 'inherit', windowsHide: true });
     const seconds = ((performance.now() - start) / 1000).toFixed(1);
-    if (r.status !== 0) die(`check failed in ${seconds}s after merge (exit ${r.status}). Undo with: git -C "${repo}" reset --hard ${before}`);
+    if (r.status !== 0) {
+      // single quotes keep $ and backticks literal in sh and PowerShell
+      // PowerShell also ends single-quoted strings at curly quotes (U+2018..U+201B): double each one
+      const q = process.platform === 'win32' ? `'${repo.replace(/['\u2018\u2019\u201A\u201B]/g, c => c + c)}'` : `'${repo.replaceAll("'", "'\\''")}'`;
+      die(`check failed in ${seconds}s after merge (exit ${r.status}). Undo with: git -C ${q} reset --keep ${before}\nIf that refuses, read its error. Do not use reset --hard until you have copied every local file you want to keep (.orchestra/ included, even if ignored) outside the checkout: it discards all tracked changes and overwrites untracked and ignored files in the way.`);
+    }
     console.log(`check passed in ${seconds}s`);
   }
 }

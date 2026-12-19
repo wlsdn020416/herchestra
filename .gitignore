@@ -1,1 +1,4 @@
 .obsidian/
+
+# installer test temp homes (left behind if the test is interrupted)
+tests/.install-*/
