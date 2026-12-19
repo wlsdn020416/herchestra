@@ -35,8 +35,8 @@ export const QUOTA_PATTERNS = [
   /usage limit reached/i,
   // OpenCode Go: "Go limit reached"
   /\bGo limit reached/i,
-  // Claude Code: "You've hit your limit", "You\u2019ve hit your session limit \u00b7 resets 5pm", "...weekly limit"
-  /you['\u2019]ve hit your (usage |session |weekly )?limit/i,
+  // Claude Code: "You've hit your limit", "You\u2019ve hit your 5-hour limit \u00b7 resets 3:10pm (Asia/Seoul)", "You\u2019ve hit your session limit \u00b7 resets 5pm", "...weekly limit"
+  /you['\u2019]ve hit your ((usage|session|daily|weekly|monthly|\d+-hours?) )?limit/i,
   // Codex: "You've hit your usage limit. Upgrade to Pro ... or try again at ..."
   /you['\u2019]ve (hit|reached) your usage limit/i,
   // API style: "quota exceeded", "You exceeded your current quota"

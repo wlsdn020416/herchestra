@@ -11,7 +11,7 @@ import { readJsonFile, worker } from './config.mjs';
 function quotaLine(terminal, limitMs = QUOTA_READ_MS) {
   if (!terminal || limitMs <= 0) return null;
   const r = run('hc', ['read', terminal, '--lines', String(QUOTA_LINES)],
-    { allowFail: true, timeout: Math.min(QUOTA_READ_MS, limitMs), killSignal: 'SIGKILL' });
+    { allowFail: true, timeout: Math.max(1, Math.floor(Math.min(QUOTA_READ_MS, limitMs))), killSignal: 'SIGKILL' });
   if (!r.ok) return null;
   const lines = r.out.split(/\r?\n/).slice(-QUOTA_LINES);
   for (const line of lines.reverse()) {
@@ -360,14 +360,23 @@ function waitDone(names, timeout, json) {
           outcome = 'idle-no-report';
         }
       }
-      if (outcome === 'pending' && t && status === 'working' && checkQuota && !action) {
-        const line = quotaLine(w.terminal, deadline - Date.now());
-        if (line) { outcome = 'quota'; detail = line; }
-      }
       target.status = status;
       target.turn = turn;
       target.result = { name: target.name, outcome, detail };
-      if (['blocked', 'quota', 'STUCK', 'QUESTION'].includes(outcome)) action = true;
+      if (['blocked', 'STUCK', 'QUESTION'].includes(outcome)) action = true;
+    }
+    // Screen reads come last: an outcome already known from state or reports returns at once.
+    if (checkQuota && !action) {
+      for (const target of pending) {
+        const { w, result } = target;
+        if (result.outcome !== 'pending' || target.status !== 'working' || w.role === 'orchestrator') continue;
+        const line = quotaLine(w.terminal, deadline - Date.now());
+        if (line) {
+          target.result = { name: target.name, outcome: 'quota', detail: line };
+          action = true;
+          break;
+        }
+      }
     }
     pending = pending.filter(target => target.result.outcome === 'pending');
     const remaining = deadline - Date.now();

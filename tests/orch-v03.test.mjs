@@ -2106,6 +2106,8 @@ test('quota patterns match real provider limit messages', () => {
     'weekly usage limit reached. It will reset in 1 day 21 hours [retrying in ~1 day attempt #1]',
     'Go limit reached',
     "You've hit your limit",
+    "You've hit your 5-hour limit \u00b7 resets 3:10pm (Asia/Seoul)",
+    "You've hit your weekly limit",
     'You\u2019ve hit your session limit \u00b7 resets 5pm',
     "You've hit your usage limit. Upgrade to Pro",
     'Error: quota exceeded for this project',
@@ -2125,4 +2127,27 @@ test('status skips the quota read for orchestrator rows', t => {
     ls: JSON.parse(fx.env.ORCH_TEST_REPLIES).ls, read: "You've hit your limit",
   });
   assert.match(succeed(run([cli, 'status', '--brief'], fx)), /^a  codex \(orch\)  working  /m);
+});
+
+test('wait done returns a blocked worker without reading other screens first', t => {
+  const fx = waitFixture(t, 'blocked');
+  fx.env.ORCH_TEST_QUOTA_MS = '0';
+  const r = fx.wait();
+  assert.equal(r.status, 3, r.stderr);
+  assert.deepEqual(fx.calls().filter(c => c[0] === 'read'), []);
+});
+
+test('wait done without names skips the quota read for orchestrator rows', t => {
+  const fx = waitFixture(t);
+  const file = path.join(fx.cwd, '.orchestra', 'state.json');
+  const state = JSON.parse(readFileSync(file, 'utf8'));
+  state.workers.a.role = 'orchestrator';
+  writeFileSync(file, JSON.stringify(state));
+  fx.env.ORCH_TEST_QUOTA_MS = '0';
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify({
+    ls: JSON.parse(fx.env.ORCH_TEST_REPLIES).ls, read: "You've hit your limit",
+  });
+  const r = fx.wait('a', '--timeout', '1');
+  assert.equal(r.status, 2, r.stderr);
+  assert.deepEqual(fx.calls().filter(c => c[0] === 'read'), []);
 });
