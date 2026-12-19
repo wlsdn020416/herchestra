@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- The orchestrate skill adds three operating rules: skip re-review of a small in-scope fix (about 20 lines or fewer, no new feature) and check the diff and CI yourself; put a fail-closed checklist in tasks that move state; require two consecutive full-suite passes for time-dependent tests and do not trust a bare "tests pass" report.
+- The orchestrate skill adds three operating rules: when review rounds trail on, narrow the re-check to the original reviewers' own findings on the fix diff (R2 fixes still go to two independent reviewers); put a fail-closed checklist in tasks that move state; a worker who adds or changes a time-dependent test passes that test file twice in a row, and the orchestrator's `verify` checks the full suite.
 
 ## 0.9.5 (2026-12-19)
 
