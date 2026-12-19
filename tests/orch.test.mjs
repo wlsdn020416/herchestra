@@ -88,10 +88,12 @@ if (name === 'hc' || name === 'herdr-app') {
   const result = run([cli, 'spawn', 'opencode', 'demo', '--hidden', 'task'], { cwd, env });
   assert.equal(result.status, 0, result.stderr);
   const args = JSON.parse(readFileSync(path.join(cwd, 'hc-argv.json'), 'utf8'));
-  const prompt = args.at(-1);
+  const promptArg = args.at(-1);
   assert.deepEqual(args, [
-    'run', '--bg', '--json', '--name', 'demo', '--cwd', cwd, 'opencode', '--prompt', prompt,
+    'run', '--bg', '--json', '--name', 'demo', '--cwd', cwd, 'opencode', promptArg,
   ]);
+  assert.ok(promptArg.startsWith('--prompt='), promptArg.slice(0, 40));
+  const prompt = promptArg.slice('--prompt='.length);
   assert.match(prompt, /^task\n\n---\n/);
   assert.ok(prompt.includes('[orchestra] You are worker demo, started by terminal t-test.'));
   assert.ok(prompt.includes(`node "${cli}" report demo DONE "<one-line summary>" --to t-test`));
@@ -101,4 +103,12 @@ if (name === 'hc' || name === 'herdr-app') {
   assert.match(prompt, /Keep single quotes out/);
   assert.equal(JSON.parse(result.stdout).terminal, 't-worker');
   assert.throws(() => readFileSync(path.join(cwd, 'herdr-app-argv.json')), { code: 'ENOENT' });
+
+  // A task that starts with '---' (role front matter) must stay one token, not an opencode option.
+  writeFileSync(path.join(cwd, 'dash-task.md'), '---\nname: worker\n---\nDo the task.\n');
+  const dash = run([cli, 'spawn', 'opencode', 'dash', '--hidden', '--task-file', 'dash-task.md'], { cwd, env });
+  assert.equal(dash.status, 0, dash.stderr);
+  const dashArgs = JSON.parse(readFileSync(path.join(cwd, 'hc-argv.json'), 'utf8'));
+  assert.equal(dashArgs.filter((arg) => arg.startsWith('--prompt')).length, 1);
+  assert.ok(dashArgs.at(-1).startsWith('--prompt=---\nname: worker\n'), dashArgs.at(-1).slice(0, 40));
 });

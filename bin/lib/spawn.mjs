@@ -116,7 +116,8 @@ function agentArgv(agent, model, effort, extra, task, readOnlyReports, role = 'w
     }
     case 'codex': return [...prefix, '--no-daemon', ...preset, ...(model ? ['-m', model] : []),
       ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), ...extra, task];
-    case 'opencode': return [...prefix, ...(model ? ['-m', model] : []), ...extra, '--prompt', task];
+    // One token: a task that starts with '-' (for example a '---' front matter) must not parse as an option.
+    case 'opencode': return [...prefix, ...(model ? ['-m', model] : []), ...extra, `--prompt=${task}`];
     default: die(`unknown agent ${agent} (use ${AGENTS.join(', ')})`);
   }
 }
