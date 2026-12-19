@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The orchestrate skill adds three operating rules: skip re-review of a small in-scope fix (about 20 lines or fewer, no new feature) and check the diff and CI yourself; put a fail-closed checklist in tasks that move state; require two consecutive full-suite passes for time-dependent tests and do not trust a bare "tests pass" report.
+
 ## 0.9.5 (2026-12-19)
 
 - `herchestra send` retries every 2 s, for at most 30 s from the first failure (one `<name> is still starting; retrying` line on stderr), when `hc send` exits non-zero with empty stdout and the worker was spawned less than 60 s before the send began, so a send right after `spawn` no longer fails while the agent is not yet reading input. Before each retry it reads the screen; if the first 40 characters of the message are already visible it reports `delivered` (`seen on screen`) without resending, and if the read fails it stops with `delivery unknown`. An `hc send` that exits 0 with unreadable output is never retried (`delivery unknown`, exit 1). Older workers still fail at once, and the failure message includes hc's stderr. The orchestrate skill and manual tell the orchestrator to merge `main` into the branch before opening a PR, and to check `mergeable`/`mergeStateStatus` when `gh pr checks` lists no test run (a conflicting PR gets no CI).

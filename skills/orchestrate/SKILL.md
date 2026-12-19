@@ -118,6 +118,8 @@ node "$HOME/.herchestra/bin/herchestra.mjs" spawn codex frontend --orchestrator 
 - **Fix the contracts first**: when pieces meet (a function one writes and another calls, a file path, a data format), write the exact names and shapes into both tasks.
 - For each piece decide: role, agent, tier (or model), name (`a-z0-9-_`, max 32), files it may change, what "done" means, and the check that proves it (for example "done when `npm test` passes, then commit").
 - Choose at least two distinct reviewers who did not build the piece. Ask the user if authorship is unclear.
+- For a task that moves or takes over state (worktrees, records, files, locks), put this checklist in the task: refuse when a fact cannot be checked (fail closed); decide and move inside one lock; check owner and role; restore the old state on failure; test concurrent runs.
+- For a test that depends on time, require the full suite to pass twice in a row before DONE. A "tests pass" report is not proof: a boundary test that fails under load can pass on the worker's machine.
 - Assign each worker a counterexample and related tests. Require their results before DONE. Leave full verification optional for workers.
 - Tell the user the plan in a few lines (workers, agents, tiers, reviewers) before launching more than one worker.
 
@@ -174,6 +176,7 @@ node "$HOME/.herchestra/bin/herchestra.mjs" spawn claude landing-ui --worktree -
 - Keep first reviews independent. Inspect PR changes with `gh pr diff <n>`. Reuse verification evidence only for matching SHAs and environments. Ask one reviewer to try real-world counterexamples and another to check compatibility and failure paths. Allow overlap.
 - Keep verdicts private until all reviewers report. Check `node "$HOME/.herchestra/bin/herchestra.mjs" review list` for missing files. Treat `no result` as incomplete.
 - Read `.orchestra/reviews/auth-review/report.md`. Check shared and unique findings. Reproduce each high or medium finding reported by only one reviewer. Use the three-line grouping only to locate issues.
+- Stop review rounds from trailing on. If the last round's fix is small (about 20 lines or fewer, no new feature) and inside the findings' scope, skip the re-review: read the fix diff yourself and confirm with CI. Re-review when the fix is larger, adds behavior or leaves the finding's scope.
 - Send confirmed fixes back to the builder (`node "$HOME/.herchestra/bin/herchestra.mjs" send <name> "..."`), or spawn a new worker on the same branch's area after cleaning up the old one. Escalate the tier if the same worker failed twice.
 
 ## 5. Merge
