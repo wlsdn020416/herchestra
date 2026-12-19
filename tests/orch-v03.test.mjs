@@ -1512,11 +1512,11 @@ test('send does not retry when reading the screen fails', (t) => {
 });
 
 test('send retry stops at the retry limit', (t) => {
-  const fx = retryFixture(t, secondsAgo(1), { send: [FAIL], read: 'x' }, { ORCH_TEST_SEND_RETRY_MS: '300' });
+  const fx = retryFixture(t, secondsAgo(1), { send: [FAIL], read: 'x' }, { ORCH_TEST_SEND_RETRY_MS: '1200' });
   const started = Date.now();
   const r = run([cli, 'send', 'w', 'hi'], fx);
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /hc send to t2 failed after \d+s of retries/);
+  assert.match(r.stderr, /hc send to t2 (failed|timed out) after \d+s of retries/);
   assert.ok(Date.now() - started < 5000);
   assert.ok(nCalls(fx, 'send') > 2 && nCalls(fx, 'send') < 100);
 });

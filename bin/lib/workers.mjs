@@ -182,6 +182,9 @@ function draftPending(screen, text) {
   return squash(zone).includes(tail);
 }
 
+// Do not start a new hc call with less time than this left in the retry window.
+const SEND_MIN_CALL_MS = 500;
+
 export function cmdSend(argv) {
   const [name, ...rest] = argv;
   if (!name || !rest.length) die('usage: herchestra send <name> <text...>');
@@ -224,14 +227,14 @@ export function cmdSend(argv) {
     const squashed = s => s.trim().replace(/\s+/g, ' ');
     const head = squashed(text).slice(0, 40);
     console.error(`${name} is still starting; retrying`);
-    while (remain() > 0) {
-      sleep(Math.max(0, Math.min(every, remain())));
-      if (remain() <= 0) break;
+    while (remain() >= SEND_MIN_CALL_MS) {
+      sleep(Math.max(0, Math.min(every, remain() - SEND_MIN_CALL_MS)));
+      if (remain() < SEND_MIN_CALL_MS) break;
       const screen = run('hc', ['read', w.terminal, '--lines', '30'],
         { allowFail: true, timeout: Math.max(1, Math.min(timeout, remain())), killSignal: 'SIGKILL' });
       if (!screen.ok) die(`hc read ${w.terminal} failed while retrying send: delivery unknown: check with ${CLI_COMMAND} read ${name}${screen.err ? `: ${screen.err}` : ''}`);
       if (head && squashed(screen.out).includes(head)) { seen = true; break; }
-      if (remain() <= 0) break;
+      if (remain() < SEND_MIN_CALL_MS) break;
       sent = run('hc', ['send', '--json', w.terminal, text],
         { allowFail: true, timeout: Math.max(1, Math.min(timeout, remain())), killSignal: 'SIGKILL' });
       try { sent.json = sent.ok ? JSON.parse(sent.out) : null; } catch { sent.json = null; }
