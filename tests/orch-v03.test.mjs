@@ -698,7 +698,8 @@ test('merge times failed checks and prints both reset --keep and reset --hard re
   assert.equal(result.status, 1);
   assert.match(result.stderr, /^herchestra: check failed in \d+\.\ds after merge \(exit 3\)\./m);
   assert.ok(result.stderr.includes(`Undo with: git -C "${main.cwd}" reset --keep ${base}`));
-  assert.ok(result.stderr.includes(`run: git -C "${main.cwd}" reset --hard ${base}`));
+  assert.ok(result.stderr.includes(`git -C "${main.cwd}" reset --hard ${base}`));
+  assert.match(result.stderr, /back up/);
 });
 
 test('merge refuses a worktree with uncommitted changes', (t) => {
