@@ -194,7 +194,7 @@ node "$HOME/.herchestra/bin/herchestra.mjs" spawn claude landing-ui --worktree -
 
 ## 6. Clean up
 
-`node "$HOME/.herchestra/bin/herchestra.mjs" cleanup --all` stops workers, removes worktrees without uncommitted changes, keeps the branches and closes the `orch` tab if it is empty. Delete merged branches yourself (`git branch -d orch/<name>`) when the user agrees. Never kill or close terminals, panes, tabs or worktrees you did not create.
+`node "$HOME/.herchestra/bin/herchestra.mjs" cleanup --all` stops workers, removes worktrees without uncommitted changes, deletes worker branches that have no commits of their own, keeps branches with commits and closes the `orch` tab if it is empty. Delete merged branches with commits yourself (`git branch -d orch/<name>`) when the user agrees. Never kill or close terminals, panes, tabs or worktrees you did not create.
 
 ## Safety
 

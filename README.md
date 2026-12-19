@@ -61,7 +61,7 @@ Windows, macOS, Linux에서 같은 명령을 씁니다. 업데이트할 때도 �
 | `herchestra status --brief` | 작업자별 상태와 보고 요약 확인 |
 | `herchestra diff <name> --brief` | 커밋된 파일별 변경량과 HEAD 확인 |
 | `herchestra merge <name> --check "node --test"` | 병합 직후 테스트 실행 |
-| `herchestra cleanup <name>` | 작업자와 깨끗한 worktree를 정리하고 브랜치는 보존 |
+| `herchestra cleanup <name>` | 작업자와 깨끗한 worktree를 정리하고, 커밋이 있는 브랜치는 보존(커밋 없는 브랜치는 삭제) |
 
 [전체 명령과 옵션](docs/manual.md#9-cli-명령과-옵션) · `herchestra help`
 
