@@ -1453,6 +1453,37 @@ test('send fails with a clear error when hc send hangs', (t) => {
   assert.ok(Date.now() - started < 20000);
 });
 
+function retryFixture(t, started, sendReplies, env = {}) {
+  const fx = scriptedFixture(t, { w: { agent: 'claude', terminal: 't2', started } }, { send: sendReplies });
+  Object.assign(fx.env, { ORCH_TEST_SEND_RETRY_POLL_MS: '5', ORCH_TEST_SEND_RETRY_MS: '30000' }, env);
+  return fx;
+}
+const sendCalls = fx => fx.calls().filter(([cmd]) => cmd === 'send').length;
+
+test('send retries while a just-spawned worker is starting', (t) => {
+  const fx = retryFixture(t, new Date().toISOString(), ['bad', 'bad', { started: true }]);
+  const r = run([cli, 'send', 'w', 'hi'], fx);
+  assert.match(succeed(r), /delivered/);
+  assert.match(r.stderr, /w is still starting; retrying/);
+  assert.equal(sendCalls(fx), 3);
+});
+
+test('send fails at once for an old worker', (t) => {
+  const fx = retryFixture(t, new Date(Date.now() - 120000).toISOString(), ['bad', { started: true }]);
+  const r = run([cli, 'send', 'w', 'hi'], fx);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /hc send to t2 failed/);
+  assert.equal(sendCalls(fx), 1);
+});
+
+test('send retry stops at the retry limit', (t) => {
+  const fx = retryFixture(t, new Date().toISOString(), ['bad'], { ORCH_TEST_SEND_RETRY_MS: '200' });
+  const r = run([cli, 'send', 'w', 'hi'], fx);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /hc send to t2 failed/);
+  assert.ok(sendCalls(fx) > 2 && sendCalls(fx) < 100);
+});
+
 for (const agent of ['claude', 'opencode']) {
   test(`${agent} send keeps direct delivery without Codex fallback`, (t) => {
     const fx = scriptedFixture(t, { w: { agent, terminal: 't2' } }, { send: { started: true } });

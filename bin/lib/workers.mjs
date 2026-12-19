@@ -192,7 +192,7 @@ export function cmdSend(argv) {
   const poll = msEnv('ORCH_TEST_SEND_POLL_MS', 500) || 1;
   const settle = msEnv('ORCH_TEST_SEND_SETTLE_MS', 1500);
   // One deadline for the whole send: every hc call gets only the time that is left.
-  const deadline = Date.now() + timeout;
+  let deadline = Date.now() + timeout;
   const left = () => deadline - Date.now();
   const hc = args => {
     const ms = left();
@@ -205,8 +205,25 @@ export function cmdSend(argv) {
     try { return { ...r, json: JSON.parse(r.out) }; } catch { return { ...r, ok: false, json: null }; }
   };
 
-  const sent = hcJson(['send', '--json', w.terminal, text]);
-  if (!sent.json) die(sent.timedOut ? `hc send to ${w.terminal} timed out after ${timeout}ms; check with ${CLI_COMMAND} read ${name}` : `hc send to ${w.terminal} failed`);
+  let sent = hcJson(['send', '--json', w.terminal, text]);
+  // A worker spawned in the last 60 s may not accept input yet: retry for up to 30 s.
+  const age = Date.now() - Date.parse(w.started);
+  if (!sent.json && !sent.timedOut && age >= 0 && age <= msEnv('ORCH_TEST_SEND_YOUNG_MS', 60000)) {
+    const retryMs = msEnv('ORCH_TEST_SEND_RETRY_MS', 30000);
+    const every = msEnv('ORCH_TEST_SEND_RETRY_POLL_MS', 2000);
+    const retryEnd = Date.now() + retryMs;
+    console.error(`${name} is still starting; retrying`);
+    deadline = retryEnd + timeout;
+    while (!sent.json && !sent.timedOut && Date.now() < retryEnd) {
+      sleep(Math.max(0, Math.min(every, retryEnd - Date.now())));
+      sent = hcJson(['send', '--json', w.terminal, text]);
+    }
+    deadline = Date.now() + timeout;
+  }
+  if (!sent.json) {
+    const detail = sent.err ? `: ${sent.err}` : '';
+    die(sent.timedOut ? `hc send to ${w.terminal} timed out after ${timeout}ms; check with ${CLI_COMMAND} read ${name}` : `hc send to ${w.terminal} failed${detail}`);
+  }
   const res = sent.json;
   res.delivered = 'delivered';
   if (w.agent === 'codex' && res.started === false) {

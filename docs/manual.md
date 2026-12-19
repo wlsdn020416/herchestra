@@ -119,6 +119,8 @@ herchestra merge tiers --check "node --test tests/resolve.test.mjs tests/tier-mo
 - 수정 후 새 HEAD에서 전체 검사를 통과한 뒤 push한다. 이전 SHA의 증거를 쓰지 않는다.
 - 리뷰어는 HEAD·공통 조상·패치 해시·OS·Node·검사 목록을 대조한다. 일치하면 의심한 사례만 재현한다.
 
+PR을 만들기 전에 main을 브랜치에 병합해 충돌이 없는지 확인한다. 만든 뒤 `gh pr checks`에 테스트 항목이 없으면 `gh pr view --json mergeable,mergeStateStatus`로 충돌을 확인한다(충돌한 PR은 CI가 시작되지 않는다).
+
 push와 PR 게시 권한을 확인한다. 아래 양식을 복사한 뒤 편집기로 열어 요약, 변경점, 실제 검사 결과와 미검증 항목을 채운다.
 ```sh
 cp .github/pull_request_template.md "$ROOT/.orchestra/pr.md"
@@ -331,7 +333,7 @@ Herdr 설정 폴더(`HERDR_APP_HOME` 또는 `~/.config/herdr-app`)가 없으면 
 |---|---|
 | `report <name> <결과> <요약> [--to <terminal>] [--body-file <file>]` | `DONE`, `STUCK`, `QUESTION` 중 하나로 보고를 저장하고 상위 터미널에 알린다. |
 | `status [--brief] [--json] [--any]` | 작업자와 최근 보고를 확인한다. `--brief`는 요약만 보여 준다. 보고 경로는 `--brief` 없이 `--json`으로 확인한다. |
-| `send <name> <메시지>` | 작업자에게 메시지를 보낸다. |
+| `send <name> <메시지>` | 작업자에게 메시지를 보낸다. spawn 후 60초 이내의 작업자에게 `hc send`가 실패하면 2초 간격으로 최대 30초 재시도한다. |
 | `read <name> [--lines <N>]` | 작업자의 화면과 기록을 읽는다. 기본값은 60줄이다. |
 | `wait done [<name>...] [--timeout <초>] [--json]` | 이름을 생략하면 아직 보고하지 않은 작업자를 기다린다. 이름을 지정하면 해당 작업자의 다음 보고를 기다린다. 기본값은 540초다. |
 | `wait [any\|all] [--timeout <초>]` | 기본값 `any`는 작업자의 새 소식이나 나에게 온 메시지를 기다린다. `all`은 작업 중인 자식 터미널이 없을 때까지 기다린다. 기본값은 180초다. |
