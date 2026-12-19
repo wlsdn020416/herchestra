@@ -66,8 +66,11 @@ process.stdin.on('end', () => {
     process.on(signal, () => { killTree(); process.removeAllListeners(signal); process.kill(process.pid, signal); });
   }
   // verify blocks in spawnSync and cannot run handlers, so also watch for it disappearing.
+  const ppid = process.ppid;
   setInterval(() => {
-    try { process.kill(parentPid, 0); } catch (e) { if (e.code !== 'EPERM') { killTree(); process.exit(1); } }
+    let gone = process.ppid !== ppid;
+    try { process.kill(parentPid, 0); } catch (e) { if (e.code !== 'EPERM') gone = true; }
+    if (gone) { killTree(); process.exit(1); }
   }, 250).unref();
 });
 `;

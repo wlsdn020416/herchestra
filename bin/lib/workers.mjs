@@ -210,17 +210,15 @@ export function cmdSend(argv) {
 
   const begun = Date.now();
   let sent = hcJson(['send', '--json', w.terminal, text]);
-  // A worker spawned in the last 60 s may not accept input yet. Retry only a clear refusal:
-  // hc reports delivered "failed" with enter_sent false and "not visible", or it exits non-zero
-  // with empty stdout. Anything else is ambiguous: fail with "delivery unknown", never retry.
+  // A worker spawned in the last 60 s may not accept input yet. Retry only when hc returns JSON that
+  // says delivery failed: delivered "failed", enter_sent false, "not visible". Anything else is ambiguous: fail with "delivery unknown", never retry.
   const age = begun - Date.parse(w.started);
   const refused = r => {
     if (r.timedOut) return false;
-    if (r.json) return r.json.delivered === 'failed' && r.json.enter_sent === false && /not visible/i.test(String(r.json.reason ?? ''));
-    return typeof r.code === 'number' && r.code !== 0 && !r.out;
+    return !!r.json && r.json.delivered === 'failed' && r.json.enter_sent === false && /not visible/i.test(String(r.json.reason ?? ''));
   };
   const unknown = why => die(`hc send to ${w.terminal} ${why}; delivery unknown: check with ${CLI_COMMAND} read ${name}`);
-  if (!sent.json && !sent.timedOut && sent.code === 0) unknown('returned unreadable output');
+  if (!sent.json && !sent.timedOut) unknown(sent.code === 0 ? 'returned unreadable output' : `failed${sent.err ? `: ${sent.err}` : ''}`);
   if (refused(sent) && age >= 0 && age <= msEnv('ORCH_TEST_SEND_YOUNG_MS', 60000)) {
     const retryMs = msEnv('ORCH_TEST_SEND_RETRY_MS', 30000);
     const every = msEnv('ORCH_TEST_SEND_RETRY_POLL_MS', 2000);
@@ -236,8 +234,7 @@ export function cmdSend(argv) {
       try { sent.json = sent.ok ? JSON.parse(sent.out) : null; } catch { sent.json = null; }
       if (!refused(sent)) break;
     }
-    if (!sent.json && sent.ok) unknown('returned unreadable output');
-    if (!sent.json && !sent.timedOut && typeof sent.code === 'number' && sent.code !== 0 && sent.out) unknown('failed with output');
+    if (!sent.json && !sent.timedOut) unknown(sent.ok ? 'returned unreadable output' : `failed${sent.err ? `: ${sent.err}` : ''}`);
     deadline = Date.now() + timeout;
     if (refused(sent) || (!sent.json && sent.timedOut)) {
       const waited = Math.round((Date.now() - firstFail) / 1000);
@@ -546,7 +543,9 @@ export function cmdCleanup(argv) {
       }
       note += '; its workers cleaned up';
     }
-    if (w.worktree && !a['keep-worktree'] && fs.existsSync(w.worktree.path)) {
+    if (w.takenOverFrom && w.worktree) {
+      note += `; worktree kept (taken over from ${w.takenOverFrom}): ${w.worktree.path}; remove it yourself after checking`;
+    } else if (w.worktree && !a['keep-worktree'] && fs.existsSync(w.worktree.path)) {
       const dirty = run('git', ['-C', w.worktree.path, 'status', '--porcelain'], { allowFail: true });
       if (dirty.ok && dirty.out && !a.force) {
         note += `; worktree kept (uncommitted changes): ${w.worktree.path}`;
@@ -575,7 +574,7 @@ export function cmdCleanup(argv) {
         }
       }
     }
-    if (w.worktree && a['keep-worktree']) note += `; worktree kept: to hand it to another worker, take it over with spawn --cwd ${w.worktree.path} BEFORE cleanup`;
+    if (w.worktree && a['keep-worktree'] && !w.takenOverFrom) note += `; worktree kept: to hand it to another worker, take it over with spawn --cwd ${w.worktree.path} BEFORE cleanup`;
     removed.push(name);
     console.log(`${name}: ${note}`);
   }

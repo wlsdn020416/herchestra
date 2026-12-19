@@ -1466,6 +1466,7 @@ test('send fails with a clear error when hc send hangs', (t) => {
 });
 
 const FAIL = { __exit: 1, err: 'not ready' };
+const REFUSE = { delivered: 'failed', enter_sent: false, reason: 'message not visible' };
 function retryFixture(t, started, replies, env = {}) {
   const fx = scriptedFixture(t, { w: { agent: 'claude', terminal: 't2', started } }, replies);
   Object.assign(fx.env, { ORCH_TEST_SEND_RETRY_POLL_MS: '5', ORCH_TEST_SEND_RETRY_MS: '30000' }, env);
@@ -1475,7 +1476,7 @@ const nCalls = (fx, cmd) => fx.calls().filter(([c]) => c === cmd).length;
 const secondsAgo = n => new Date(Date.now() - n * 1000).toISOString();
 
 test('send retries a refused send while a just-spawned worker is starting', (t) => {
-  const fx = retryFixture(t, secondsAgo(1), { send: [FAIL, FAIL, { started: true }], read: 'idle screen' });
+  const fx = retryFixture(t, secondsAgo(1), { send: [REFUSE, REFUSE, { started: true }], read: 'idle screen' });
   const r = run([cli, 'send', 'w', 'hi'], fx);
   assert.match(succeed(r), /delivered/);
   assert.match(r.stderr, /w is still starting; retrying/);
@@ -1491,7 +1492,7 @@ test('send fails at once for an old worker and keeps hc stderr', (t) => {
 });
 
 test('send age limit: 59 s old retries, 61 s old does not', (t) => {
-  const young = retryFixture(t, secondsAgo(59), { send: [FAIL, { started: true }], read: 'x' });
+  const young = retryFixture(t, secondsAgo(59), { send: [REFUSE, { started: true }], read: 'x' });
   assert.match(succeed(run([cli, 'send', 'w', 'hi'], young)), /delivered/);
   const old = retryFixture(t, secondsAgo(61), { send: [FAIL, { started: true }], read: 'x' });
   assert.equal(run([cli, 'send', 'w', 'hi'], old).status, 1);
@@ -1507,7 +1508,7 @@ test('send does not retry when hc exits 0 with unreadable output', (t) => {
 });
 
 test('send does not judge delivery by screen text, even for a short message', (t) => {
-  const fx = retryFixture(t, secondsAgo(1), { send: [FAIL, { started: true }], read: 'hi\n> hi\n' });
+  const fx = retryFixture(t, secondsAgo(1), { send: [REFUSE, { started: true }], read: 'hi\n> hi\n' });
   succeed(run([cli, 'send', 'w', 'hi'], fx));
   assert.equal(nCalls(fx, 'send'), 2);
   assert.equal(nCalls(fx, 'read'), 0);
@@ -1518,6 +1519,14 @@ test('send retries hc JSON delivered failed with enter_sent false and not visibl
   const fx = retryFixture(t, secondsAgo(1), { send: [refusal, { started: true }] });
   assert.match(succeed(run([cli, 'send', 'w', 'hi'], fx)), /delivered/);
   assert.equal(nCalls(fx, 'send'), 2);
+});
+
+test('send does not retry a non-zero exit with empty stdout', (t) => {
+  const fx = retryFixture(t, secondsAgo(1), { send: [FAIL, { started: true }] });
+  const r = run([cli, 'send', 'w', 'hi'], fx);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /delivery unknown/);
+  assert.equal(nCalls(fx, 'send'), 1);
 });
 
 test('send does not retry other failed JSON or a non-zero exit with output', (t) => {
@@ -1532,7 +1541,7 @@ test('send does not retry other failed JSON or a non-zero exit with output', (t)
 });
 
 test('send retry stops at the retry limit', (t) => {
-  const fx = retryFixture(t, secondsAgo(1), { send: [FAIL], read: 'x' }, { ORCH_TEST_SEND_RETRY_MS: '1200' });
+  const fx = retryFixture(t, secondsAgo(1), { send: [REFUSE], read: 'x' }, { ORCH_TEST_SEND_RETRY_MS: '1200' });
   const started = Date.now();
   const r = run([cli, 'send', 'w', 'hi'], fx);
   assert.equal(r.status, 1);
@@ -2433,6 +2442,18 @@ test('cleanup --force removes a launch-unknown takeover record', (t) => {
   });
   const out = succeed(run([cli, 'cleanup', 'w2', '--force'], main));
   assert.doesNotMatch(out, /takeover in progress/);
+  assert.equal(stateOf(main).workers.w2, undefined);
+});
+
+test('cleanup of a taken-over record never removes its worktree or branch, even with --force', (t) => {
+  const { main, worktree } = workerFixture(t);
+  editState(main, s => {
+    s.workers.w2 = { agent: 'codex', owner: 't-test', terminal: 't-x', takenOverFrom: 'w1', worktree: s.workers.w1.worktree };
+    s.workers.w1.worktree = null;
+  });
+  const out = succeed(run([cli, 'cleanup', 'w2', '--force'], main));
+  assert.match(out, /worktree kept \(taken over from w1\)/);
+  assert.equal(existsSync(worktree.cwd), true);
   assert.equal(stateOf(main).workers.w2, undefined);
 });
 
