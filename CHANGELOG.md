@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `herchestra cleanup` deletes a worker branch that has no commits of its own (still at its recorded `baseSha`), so the same worker name can be spawned again without `git branch -d`.
 - OpenCode workers get the task as one `--prompt=<task>` argument, so a task that starts with `-` (for example `---` role front matter pasted into a task file) no longer parses as an option and exits with the help text.
 
 ## 0.9.4 (2026-12-18)
