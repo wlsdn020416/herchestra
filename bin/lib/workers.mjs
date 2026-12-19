@@ -654,7 +654,9 @@ export function cmdMerge(argv) {
     const r = spawnSync(shell[0], shell[1], { cwd: repo, stdio: 'inherit', windowsHide: true });
     const seconds = ((performance.now() - start) / 1000).toFixed(1);
     if (r.status !== 0) {
-      die(`check failed in ${seconds}s after merge (exit ${r.status}). Undo with: git -C "${repo}" reset --keep ${before}\nIf that refuses, read its error and git status first, and back up any changes or untracked files it names. Last resort, which discards every tracked change (the .orchestra ones too) and overwrites untracked files in the way: git -C "${repo}" reset --hard ${before}`);
+      // single quotes keep $ and backticks literal in sh and PowerShell
+      const q = process.platform === 'win32' ? `'${repo.replaceAll("'", "''")}'` : `'${repo.replaceAll("'", "'\\''")}'`;
+      die(`check failed in ${seconds}s after merge (exit ${r.status}). Undo with: git -C ${q} reset --keep ${before}\nIf that refuses, read its error. Do not use reset --hard until you have copied every local file you want to keep (.orchestra/ included, even if ignored) outside the checkout: it discards all tracked changes and overwrites untracked and ignored files in the way.`);
     }
     console.log(`check passed in ${seconds}s`);
   }

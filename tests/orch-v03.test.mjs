@@ -690,16 +690,17 @@ test('merge with a successful check creates a two-parent commit on main', (t) =>
   assert.equal(gitOutput(main, 'show', 'HEAD:worker.txt'), 'worker output');
 });
 
-test('merge times failed checks and prints both reset --keep and reset --hard recovery', t => {
+test('merge times failed checks and prints a quoted reset --keep recovery with a reset --hard warning', t => {
   const { main, worktree } = workerFixture(t);
   const base = gitOutput(main, 'rev-parse', 'HEAD');
   commit(worktree, 'Worker change', '--allow-empty');
   const result = run([cli, 'merge', 'w1', '--check', 'exit 3'], main);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /^herchestra: check failed in \d+\.\ds after merge \(exit 3\)\./m);
-  assert.ok(result.stderr.includes(`Undo with: git -C "${main.cwd}" reset --keep ${base}`));
-  assert.ok(result.stderr.includes(`git -C "${main.cwd}" reset --hard ${base}`));
-  assert.match(result.stderr, /back up/);
+  const quoted = process.platform === 'win32' ? `'${main.cwd.replaceAll("'", "''")}'` : `'${main.cwd.replaceAll("'", "'\\''")}'`;
+  assert.ok(result.stderr.includes(`Undo with: git -C ${quoted} reset --keep ${base}`));
+  assert.ok(!result.stderr.includes(`reset --hard ${base}`), 'no copy-paste reset --hard command');
+  assert.match(result.stderr, /Do not use reset --hard until you have copied/);
 });
 
 test('merge refuses a worktree with uncommitted changes', (t) => {
