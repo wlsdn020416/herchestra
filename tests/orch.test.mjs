@@ -47,6 +47,36 @@ test('wait help includes both forms', () => {
   assert.match(result.stdout, /^  herchestra wait done .*\n[\s\S]*  herchestra wait \[any\|all\]/);
 });
 
+for (const [command, arg] of [
+  ['wait', 'done'], ['review', 'collect'], ['tier', 'set'], ['roles', 'list'],
+  ['spawn', '--hidden'], ['review', 'list'], ['theme', 'status'], ['install', '--skip-plugin'],
+]) {
+  test(`${command} ${arg} accepts help after the subcommand or flag`, () => {
+    const expected = run([cli, command, '--help']).stdout;
+    assert.ok(expected.startsWith('  herchestra ' + command + ' '));
+    for (const flag of ['--help', '-h']) {
+      const result = run([cli, command, arg, flag]);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, expected);
+    }
+  });
+}
+
+test('help flags remain literal in option values, after -- and in report summaries', () => {
+  const env = { ...process.env };
+  delete env.HC_TERMINAL_ID;
+  for (const args of [
+    ['spawn', 'codex', 'x', '--agent-arg', '--help', 'hello'],
+    ['spawn', 'codex', 'x', '--', '--help'],
+    ['report', 'x', 'DONE', 'hello', '--help', '--to', 't1'],
+    ['report', 'x', 'DONE', '-h'],
+  ]) {
+    const result = run([cli, ...args], { env });
+    assert.equal(result.status, 1, args.join(' '));
+    assert.match(result.stderr, /HC_TERMINAL_ID is not set/);
+  }
+});
+
 test('spawn leaves --help in task text', () => {
   const env = { ...process.env };
   delete env.HC_TERMINAL_ID;

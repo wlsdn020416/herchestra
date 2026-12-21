@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { withStateLock } from './state.mjs';
-import { die, run, runJson } from './util.mjs';
+import { checkHelp, die, run, runJson } from './util.mjs';
 
 const appHome = process.env.HERDR_APP_HOME || path.join(os.homedir(), '.config', 'herdr-app');
 const memory = path.join(os.homedir(), '.herchestra', 'theme.json');
@@ -136,6 +136,7 @@ function removeIcons(history, data) {
 }
 
 export function cmdTheme(args) {
+  checkHelp(args);
   const [action] = args;
   if (args.length !== 1 || !['on', 'off', 'status'].includes(action)) {
     die('usage: herchestra theme on|off|status');

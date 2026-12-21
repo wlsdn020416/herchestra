@@ -5,7 +5,7 @@
 import { ORCH_TAB, VERSION } from './lib/constants.mjs';
 import { cmdTheme } from './lib/theme.mjs';
 import { install } from './lib/install.mjs';
-import { die } from './lib/util.mjs';
+import { checkHelp, die, setHelp } from './lib/util.mjs';
 import { cmdCleanup, cmdDiff, cmdMerge, cmdRead, cmdReport, cmdSend, cmdStatus, cmdWait } from './lib/workers.mjs';
 import { cmdTier, cmdModels } from './lib/tier.mjs';
 import { cmdDoctor } from './lib/doctor.mjs';
@@ -101,12 +101,16 @@ function commandHelp(command) {
   return lines.join('\n');
 }
 
-const help = argv[0] === '--help' || argv[0] === '-h' ? commandHelp(cmd === 'version' ? '--version' : cmd) : '';
-if (help) {
+setHelp(() => {
+  const help = commandHelp(cmd === 'version' ? '--version' : cmd);
+  if (!help) return;
   console.log(help);
-} else switch (cmd) {
+  process.exit(0);
+});
+checkHelp(argv.slice(0, 1));
+switch (cmd) {
   case 'theme': cmdTheme(argv); break;
-  case 'install': process.exitCode = install(argv); break;
+  case 'install': checkHelp(argv); process.exitCode = install(argv); break;
   case 'spawn': cmdSpawn(argv); break;
   case 'report': cmdReport(argv); break;
   case 'status': cmdStatus(argv); break;

@@ -59,7 +59,7 @@ function reportAttempts(dir) {
 }
 
 export function cmdReport(argv) {
-  const a = parseArgs(argv, { opts: ['to', 'body-file'] });
+  const a = parseArgs(argv, { opts: ['to', 'body-file'], helpBefore: 2 });
   const [name, outcome, ...words] = a._;
   const summary = words.join(' ').trim().replace(/[\r\n]+/g, ' ');
   if (!name || !NAME_RE.test(name) || !['DONE', 'STUCK', 'QUESTION'].includes(outcome) || !summary) {
