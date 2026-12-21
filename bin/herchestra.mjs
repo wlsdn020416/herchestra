@@ -91,7 +91,20 @@ usage:
 `;
 
 const [cmd, ...argv] = process.argv.slice(2);
-switch (cmd) {
+function commandHelp(command) {
+  const lines = [];
+  let include = false;
+  for (const line of HELP.split('\n')) {
+    if (!line.startsWith('   ')) include = /^  herchestra (\S+)/.exec(line)?.[1] === command;
+    if (include) lines.push(line);
+  }
+  return lines.join('\n');
+}
+
+const help = argv[0] === '--help' || argv[0] === '-h' ? commandHelp(cmd === 'version' ? '--version' : cmd) : '';
+if (help) {
+  console.log(help);
+} else switch (cmd) {
   case 'theme': cmdTheme(argv); break;
   case 'install': process.exitCode = install(argv); break;
   case 'spawn': cmdSpawn(argv); break;

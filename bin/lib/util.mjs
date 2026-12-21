@@ -56,6 +56,7 @@ export function parseArgs(argv, spec) {
   // spec: { flags: ['worktree'], opts: ['model'], multi: ['agent-arg'] }
   // spec.stopAfter: once that many positionals are read, the next positional and everything
   // after it are positional too (so task words like --verbose are not taken as options)
+  const hint = `; see herchestra ${process.argv[2]} --help`;
   const out = { _: [] };
   for (const m of spec.multi || []) out[m] = [];
   for (let i = 0; i < argv.length; i++) {
@@ -67,11 +68,11 @@ export function parseArgs(argv, spec) {
       if ((spec.flags || []).includes(key)) { out[key] = true; continue; }
       if ((spec.opts || []).includes(key) || (spec.multi || []).includes(key)) {
         const v = argv[++i];
-        if (v === undefined) die(`--${key} needs a value`);
+        if (v === undefined) die(`--${key} needs a value${hint}`);
         if ((spec.multi || []).includes(key)) out[key].push(v); else out[key] = v;
         continue;
       }
-      die(`unknown option ${a}`);
+      die(`unknown option ${a}${hint}`);
     }
     out._.push(a);
   }

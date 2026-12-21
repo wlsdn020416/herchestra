@@ -451,7 +451,10 @@ export function cmdWait(argv) {
   }
   const a = parseArgs(argv, { opts: ['timeout'] });
   const mode = a._[0] || 'any';
-  if (!['any', 'all'].includes(mode)) die('usage: herchestra wait [any|all] [--timeout S]');
+  if (!['any', 'all'].includes(mode)) {
+    const hint = mode === 'done' ? '' : `; did you mean: herchestra wait done ${mode}`;
+    die(`usage: herchestra wait done [<name>...] | wait [any|all] [--timeout S]${hint}`);
+  }
   const timeout = Number(a.timeout || 180);
   if (!(timeout > 0)) die('--timeout must be a positive number of seconds');
   if (mode === 'all') { passthrough('hc', ['wait', '--children', 'all', '--timeout', String(timeout)]); return; }

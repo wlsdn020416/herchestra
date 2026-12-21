@@ -31,6 +31,42 @@ test('help shows usage and spawn options', () => {
   assert.match(result.stdout, /--hidden\s+no pane/);
 });
 
+test('spawn --help and -h show only the spawn entry with its options', () => {
+  const full = run([cli, 'help']).stdout;
+  const expected = full.slice(full.indexOf('  herchestra spawn '), full.indexOf('  herchestra report '));
+  for (const flag of ['--help', '-h']) {
+    const result = run([cli, 'spawn', flag]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, expected);
+  }
+});
+
+test('wait help includes both forms', () => {
+  const result = run([cli, 'wait', '--help']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^  herchestra wait done .*\n[\s\S]*  herchestra wait \[any\|all\]/);
+});
+
+test('spawn leaves --help in task text', () => {
+  const env = { ...process.env };
+  delete env.HC_TERMINAL_ID;
+  const result = run([cli, 'spawn', 'codex', 'x', 'hello', '--help'], { env });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /HC_TERMINAL_ID is not set/);
+});
+
+for (const [args, message] of [
+  [['spawn', 'x', '--agent', 'codex'], 'unknown option --agent; see herchestra spawn --help'],
+  [['wait', 'done', '--timeout'], '--timeout needs a value; see herchestra wait --help'],
+  [['wait', 'foo'], 'usage: herchestra wait done [<name>...] | wait [any|all] [--timeout S]; did you mean: herchestra wait done foo'],
+]) {
+  test(`${args.join(' ')} suggests the correct command`, () => {
+    const result = run([cli, ...args]);
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.trimEnd().endsWith(message), result.stderr);
+  });
+}
+
 test('version prints a version number', () => {
   const result = run([cli, 'version']);
   assert.equal(result.status, 0, result.stderr);
