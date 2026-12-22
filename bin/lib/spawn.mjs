@@ -185,7 +185,8 @@ export function checkOpencodeModel(screen, requested) {
 
 // A worker can be cleaned up or replaced while hc reads the screen.
 export function saveModelCheck(name, worker, check, { persist = true } = {}) {
-  if (check.modelCheck === 'unconfirmed' || worker.modelCheck === check.modelCheck) return;
+  const unchanged = result => worker.modelCheck === result.modelCheck && worker.modelShown === result.modelShown;
+  if (check.modelCheck === 'unconfirmed' || unchanged(check)) return;
   function apply(target, result) {
     target.modelCheck = result.modelCheck;
     if (result.modelCheck === 'mismatch') target.modelShown = result.modelShown;
@@ -196,7 +197,8 @@ export function saveModelCheck(name, worker, check, { persist = true } = {}) {
     updateState(s => {
       const current = s.workers[name];
       if (!current || current.terminal !== worker.terminal || current.started !== worker.started || current.owner !== worker.owner || current.model !== worker.model) return;
-      if (current.modelCheck === 'unconfirmed' || check.modelCheck === 'match') apply(current, check);
+      // Preserve a newer observation made while this screen was being read.
+      if (unchanged(current) || check.modelCheck === 'match') apply(current, check);
       apply(worker, current);
     }, { bestEffort: true });
   } catch (e) {

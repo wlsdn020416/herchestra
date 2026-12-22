@@ -1930,16 +1930,28 @@ test('OpenCode spawn and status keep output when a model check cannot get the st
   assert.equal(saved.terminal, 't-worker');
 });
 
+test('status refreshes the displayed and saved OpenCode label across different mismatches', t => {
+  const fx = scriptedFixture(t, {
+    demo: { terminal: 't1', agent: 'opencode', model: 'a/b', modelCheck: 'unconfirmed' },
+  }, { read: ['Build · Other', 'Build · Third'] });
+  for (const label of ['Other', 'Third']) {
+    assert.ok(succeed(run([cli, 'status'], fx)).includes(`a/b→${label}!`));
+    const saved = JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo;
+    assert.equal(saved.modelCheck, 'mismatch');
+    assert.equal(saved.modelShown, label);
+  }
+});
+
 test('status --any shows OpenCode observations without writing another live owner’s state', t => {
   const fx = scriptedFixture(t, {
-    demo: { owner: 't-other', terminal: 't1', agent: 'opencode', model: 'a/b', modelCheck: 'unconfirmed' },
+    demo: { owner: 't-other', terminal: 't1', agent: 'opencode', model: 'a/b', modelCheck: 'mismatch', modelShown: 'Other' },
   }, {
     ls: { terminals: [{ address: 't-other', state: 'live' }, { address: 't1', state: 'live' }] },
-    read: 'Build · Other',
+    read: 'Build · Third',
   });
   const file = path.join(fx.cwd, '.orchestra', 'state.json');
   const before = readFileSync(file, 'utf8');
-  assert.match(succeed(run([cli, 'status', '--brief', '--any'], fx)), /opencode\(a\/b→Other!\)/);
+  assert.match(succeed(run([cli, 'status', '--brief', '--any'], fx)), /opencode\(a\/b→Third!\)/);
   assert.equal(readFileSync(file, 'utf8'), before);
 });
 
