@@ -1826,7 +1826,14 @@ test('OpenCode compares the selected TUI model, even when the prompt contains th
   const result = JSON.parse(succeed(run([cli, 'spawn', 'opencode', 'demo', '--hidden', '--model', model, 'task'], fx)));
   assert.equal(result.warning, `opencode shows model DeepSeek V4.1 Flash OpenCode Go, requested ${model}`);
   assert.equal(result.terminal, 't-worker');
-  assert.equal(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo.model, model);
+  const w = JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo;
+  assert.equal(w.model, model);
+  assert.equal(w.modelCheck, 'mismatch');
+  assert.equal(w.modelShown, 'DeepSeek V4.1 Flash OpenCode Go');
+  for (const flags of [[], ['--brief']]) {
+    assert.ok(succeed(run([cli, 'status', ...flags], fx)).includes(`${model}→${w.modelShown}!`));
+  }
+  assert.equal(fx.calls().filter(([cmd]) => cmd === 'read').length, 2);
 });
 
 test('OpenCode accepts a matching display name after a transient startup model', t => {
@@ -1842,8 +1849,31 @@ test('OpenCode warns without failing when the model stays hidden or hc read fail
     const fx = scriptedFixture(t, {}, { read });
     fx.env.ORCH_TEST_POLL_MS = '1';
     const result = run([cli, 'spawn', 'opencode', 'demo', '--hidden', '--model', 'a/b', 'task'], fx);
-    assert.equal(JSON.parse(succeed(result)).warning, 'opencode model not visible, requested a/b');
+    assert.equal(JSON.parse(succeed(result)).warning, 'opencode model not confirmed yet (TUI label not shown in 3s), requested a/b; check with herchestra status');
+    assert.equal(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo.modelCheck, 'unconfirmed');
     assert.equal(fx.calls().length, Array.isArray(read) ? 2 : 7);
+  }
+});
+
+test('status uses one screen for quota and pending OpenCode models, then remembers the label', t => {
+  for (const label of ['a/b', 'Other']) {
+    const fx = scriptedFixture(t, {
+      demo: { terminal: 't1', agent: 'opencode', model: 'a/b', modelCheck: 'unconfirmed' },
+    }, {
+      ls: { terminals: [{ address: 't1', state: 'live', status: 'working' }] },
+      read: ['Loading', `weekly usage limit reached\nBuild · ${label}`],
+    });
+    const worker = () => JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo;
+    succeed(run([cli, 'status'], fx));
+    assert.equal(worker().modelCheck, 'unconfirmed');
+    const out = succeed(run([cli, 'status', '--brief'], fx));
+    assert.match(out, /quota/);
+    assert.equal(worker().modelCheck, label === 'a/b' ? 'match' : 'mismatch');
+    assert.equal(worker().modelShown, label === 'a/b' ? undefined : label);
+    if (label === 'Other') assert.ok(out.includes('a/b→Other!'));
+    fx.env.ORCH_TEST_REPLIES = '{}';
+    succeed(run([cli, 'status'], fx));
+    assert.equal(fx.calls().filter(([cmd]) => cmd === 'read').length, 2);
   }
 });
 
