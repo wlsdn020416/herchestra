@@ -184,13 +184,26 @@ export function checkOpencodeModel(screen, requested) {
 }
 
 // A worker can be cleaned up or replaced while hc reads the screen.
-export function saveModelCheck(name, worker, check) {
-  updateState(s => {
-    const current = s.workers[name];
-    if (!current || current.terminal !== worker.terminal || current.started !== worker.started || current.model !== worker.model) return;
-    if (current.modelCheck === 'unconfirmed') Object.assign(current, check);
-    Object.assign(worker, current);
-  });
+export function saveModelCheck(name, worker, check, { persist = true } = {}) {
+  if (check.modelCheck === 'unconfirmed' || worker.modelCheck === check.modelCheck) return;
+  function apply(target, result) {
+    target.modelCheck = result.modelCheck;
+    if (result.modelCheck === 'mismatch') target.modelShown = result.modelShown;
+    else delete target.modelShown;
+  }
+  if (!persist) return apply(worker, check);
+  try {
+    updateState(s => {
+      const current = s.workers[name];
+      if (!current || current.terminal !== worker.terminal || current.started !== worker.started || current.owner !== worker.owner || current.model !== worker.model) return;
+      if (current.modelCheck === 'unconfirmed' || check.modelCheck === 'match') apply(current, check);
+      apply(worker, current);
+    }, { bestEffort: true });
+  } catch (e) {
+    // Show the observation even if the optional state write fails.
+    apply(worker, check);
+    return `could not save opencode model check for ${name}: ${e.message}`;
+  }
 }
 
 function pollOpencodeModel(terminal, requested) {
@@ -202,7 +215,7 @@ function pollOpencodeModel(terminal, requested) {
     const timeout = Math.ceil(deadline - performance.now());
     if (timeout <= 0) break;
     const screen = run('hc', ['read', terminal], { allowFail: true, timeout, killSignal: 'SIGKILL' });
-    if (!screen.ok) break;
+    if (!screen.ok) return result.modelCheck === 'mismatch' ? result : null;
     const check = checkOpencodeModel(screen.out, requested);
     if (check.modelCheck === 'unconfirmed') continue;
     if (check.modelCheck === 'match') return check;
@@ -545,12 +558,16 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
   if (agent === 'opencode' && model) record.modelCheck = 'unconfirmed';
   saveWorker(record);
   if (record.modelCheck === 'unconfirmed') {
-    try {
-      const check = pollOpencodeModel(record.terminal, model);
-      if (check.modelCheck !== 'unconfirmed') saveModelCheck(name, record, check);
-    } catch { /* Keep the saved worker available for a later status check. */ }
+    let check;
+    try { check = pollOpencodeModel(record.terminal, model); }
+    catch { /* Treat a thrown read error like a failed hc read. */ }
+    if (check) {
+      const warning = saveModelCheck(name, record, check);
+      if (warning) warnings.push(warning);
+    }
     if (record.modelCheck === 'mismatch') warnings.push(`opencode shows model ${record.modelShown}, requested ${model}`);
-    if (record.modelCheck === 'unconfirmed') warnings.push(`opencode model not confirmed yet (TUI label not shown in 3s), requested ${model}; check with herchestra status`);
+    else if (!check) warnings.push(`could not read opencode screen to check model, requested ${model}; check with herchestra status`);
+    else if (record.modelCheck === 'unconfirmed') warnings.push(`opencode model not confirmed yet (TUI label not shown in 3s), requested ${model}; check with herchestra status`);
   }
   return { name, ...record, ...(takeover?.from ? { takeover: takeover.from } : {}), ...(warnings.length ? { warning: warnings.join(' | ') } : {}) };
 }

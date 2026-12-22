@@ -149,30 +149,37 @@ export function cmdStatus(argv) {
     const t = live[w.terminal];
     let st = !t ? 'gone' : t.state === 'finished' ? `finished(${t.exit_code ?? '?'})` : (t.status || 'running(no status)');
     const quota = (st.state ?? st) === 'working' && w.role !== 'orchestrator';
-    const pending = w.agent === 'opencode' && w.modelCheck === 'unconfirmed' && w.model && w.terminal;
+    const pending = w.agent === 'opencode' && ['unconfirmed', 'mismatch'].includes(w.modelCheck) && w.model && w.terminal;
     if (quota || pending) {
-      const screen = readScreen(w.terminal, pending ? 750 : QUOTA_READ_MS);
+      const screen = readScreen(w.terminal, quota ? QUOTA_READ_MS : 750);
       if (quota && screenQuotaLine(screen)) st = 'quota';
       if (pending && screen) {
         const check = checkOpencodeModel(screen, w.model);
-        if (check.modelCheck !== 'unconfirmed') saveModelCheck(name, w, check);
+        const warning = saveModelCheck(name, w, check, { persist: inScope(w, false, live) });
+        if (warning) console.error(`warning: ${warning}`);
       }
     }
-    const mismatch = w.modelCheck === 'mismatch' && w.modelShown;
-    const model = mismatch ? `${w.model}→${w.modelShown}!` : w.model || (w.effort ? `effort=${w.effort}` : '-');
+    const model = w.model || (w.effort ? `effort=${w.effort}` : '-');
+    const details = w.modelCheck ? { model, modelCheck: w.modelCheck, modelShown: w.modelShown } : {};
     const agent = w.role === 'orchestrator' ? `${w.agent} (orch)` : w.agent;
     if (a.brief) {
       const head = w.worktree && run('git', ['-C', root, 'rev-parse', '--short', '--verify',
         `refs/heads/${w.worktree.branch}`], { allowFail: true });
-      return { name, agent, ...(mismatch && { model }), status: st.state ?? st, outcome: report?.outcome ?? null,
+      return { name, agent, ...details, status: st.state ?? st, outcome: report?.outcome ?? null,
         summary: report?.summary || '', head: head?.ok ? head.out : null };
     }
-    return { name, owner: w.owner ?? null, agent, role: w.role || 'worker', tier: w.tier || '-', model, terminal: w.terminal, status: st, branch: w.worktree ? w.worktree.branch : '-', cwd: w.cwd, report };
+    return { name, owner: w.owner ?? null, agent, role: w.role || 'worker', tier: w.tier || '-', model, ...details, terminal: w.terminal, status: st, branch: w.worktree ? w.worktree.branch : '-', cwd: w.cwd, report };
   });
   if (a.json) { console.log(JSON.stringify(rows, null, 2)); return; }
   if (!rows.length) { console.log(`no workers (${statePath()})`); return; }
+  for (const r of rows) {
+    if (r.modelCheck !== 'mismatch' || !r.modelShown) continue;
+    const label = `${r.model}→${r.modelShown}!`;
+    if (a.brief) r.agent += `(${label})`;
+    else r.model = label;
+  }
   if (a.brief) {
-    for (const r of rows) console.log([r.name, r.agent, r.status, r.outcome || '-', r.summary || '-', r.head || '-', ...(r.model ? [r.model] : [])].join('  '));
+    for (const r of rows) console.log([r.name, r.agent, r.status, r.outcome || '-', r.summary || '-', r.head || '-'].join('  '));
     return;
   }
   for (const r of rows) r.report = r.report ? `${r.report.outcome}#${r.report.attempt}` : '-';
