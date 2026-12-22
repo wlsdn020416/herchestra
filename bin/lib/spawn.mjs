@@ -75,7 +75,8 @@ function sanitizeForBatch(task) {
 const shellRules = (cmds, suffix = ':*') => cmds.flatMap(c => [`Bash(${c}${suffix})`, `PowerShell(${c}${suffix})`]);
 const CLAUDE_READONLY = ['Read', 'Grep', 'Glob',
   ...shellRules(['npm pack --dry-run --ignore-scripts'], ''),
-  ...shellRules(['git log', 'git diff', 'git show', 'git status', 'git ls-files',
+  // Exclude git cat-file because --textconv and --filters can run configured external programs.
+  ...shellRules(['git log', 'git diff', 'git show', 'git status', 'git ls-files', 'git ls-tree',
     'gh pr list', 'gh pr view', 'gh pr diff', 'gh pr checks', 'gh pr comment']),
   // A trailing space + wildcard after another wildcard requires an argument.
   ...shellRules(['gh pr review * --comment', 'gh pr review * --comment *'], '')];
@@ -443,7 +444,7 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
   if (readonly) tail += `\n- Read-only task: write only under ${reports}. This overrides any other output location in this task.`;
   if (readonly === 'enforced' && agent === 'claude') {
     tail += '\n- Search and read with Read, Grep and Glob (git grep is denied; use the Grep tool). Create and update files with the Write/Edit tools only, never the shell (including heredocs and redirection).';
-    tail += '\n- Run only these pre-approved shell commands, one at a time without pipes: git log/diff/show/status/ls-files, npm pack --dry-run --ignore-scripts, gh pr list/view/diff/checks/comment, gh pr review <n> --comment and the reporting commands.';
+    tail += '\n- Run only these pre-approved shell commands, one at a time without pipes: git log/diff/show/status/ls-files/ls-tree, npm pack --dry-run --ignore-scripts, gh pr list/view/diff/checks/comment, gh pr review <n> --comment and the reporting commands.';
   }
   // A role text prepended to the task (Codex without its profile) is long: put the read-only
   // boundary and the report instructions first so a shortened task still carries them.
