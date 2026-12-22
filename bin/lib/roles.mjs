@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { readText } from './util.mjs';
+import { checkHelp, readText } from './util.mjs';
 
 export const ROLES = ['orchestrator', 'worker', 'frontend', 'reviewer', 'tester', 'docs', 'researcher', 'security', 'product'];
 export const ROLE_AGENTS = ['claude', 'codex'];
@@ -131,6 +131,7 @@ export function listRoles() {
 }
 
 export function cmdRoles(argv) {
+  checkHelp(argv);
   const sub = argv[0] && !argv[0].startsWith('--') ? argv[0] : 'list';
   if (sub !== 'list' || argv.some(x => x.startsWith('--') && x !== '--json')) {
     process.stderr.write('herchestra: usage: herchestra roles [list] [--json]\n');

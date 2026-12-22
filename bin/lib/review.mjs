@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { CLI_COMMAND, AGENTS, NAME_RE } from './constants.mjs';
-import { die, parseArgs, run } from './util.mjs';
+import { checkHelp, die, parseArgs, run } from './util.mjs';
 import { loadState, reportsDir, stateRoot, stripBom } from './state.mjs';
 import { prepareSpawn, spawnWorker } from './spawn.mjs';
 
@@ -209,6 +209,7 @@ export function cmdReview(argv) {
   const root = stateRoot();
   const reviews = path.join(root, '.orchestra', 'reviews');
   if (argv[0] === 'list') {
+    checkHelp(argv);
     if (argv.length !== 1) die('usage: herchestra review list');
     const entries = fs.existsSync(reviews) ? fs.readdirSync(reviews, { withFileTypes: true }) : [];
     for (const entry of entries) {

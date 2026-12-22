@@ -52,26 +52,45 @@ export function findOnPath(name) {
   return null;
 }
 
+let showHelp;
+export function setHelp(fn) {
+  showHelp = fn;
+}
+
+// Only scan entire argument lists for commands without option values or free text.
+export function checkHelp(argv) {
+  for (const arg of argv) {
+    if (arg === '--') break;
+    if (arg === '--help' || arg === '-h') showHelp?.();
+  }
+}
+
 export function parseArgs(argv, spec) {
   // spec: { flags: ['worktree'], opts: ['model'], multi: ['agent-arg'] }
   // spec.stopAfter: once that many positionals are read, the next positional and everything
   // after it are positional too (so task words like --verbose are not taken as options)
+  const hint = `; see herchestra ${process.argv[2]} --help`;
   const out = { _: [] };
   for (const m of spec.multi || []) out[m] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (spec.stopAfter !== undefined && out._.length > spec.stopAfter) { out._.push(...argv.slice(i)); break; }
     if (a === '--') { out._.push(...argv.slice(i + 1)); break; }
+    if (a === '--help' || a === '-h') {
+      // Reports still accept trailing options after the summary starts.
+      if (spec.helpBefore !== undefined && out._.length >= spec.helpBefore) { out._.push(a); continue; }
+      showHelp?.();
+    }
     if (a.startsWith('--')) {
       const key = a.slice(2);
       if ((spec.flags || []).includes(key)) { out[key] = true; continue; }
       if ((spec.opts || []).includes(key) || (spec.multi || []).includes(key)) {
         const v = argv[++i];
-        if (v === undefined) die(`--${key} needs a value`);
+        if (v === undefined) die(`--${key} needs a value${hint}`);
         if ((spec.multi || []).includes(key)) out[key].push(v); else out[key] = v;
         continue;
       }
-      die(`unknown option ${a}`);
+      die(`unknown option ${a}${hint}`);
     }
     out._.push(a);
   }

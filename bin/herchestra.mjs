@@ -5,7 +5,7 @@
 import { ORCH_TAB, VERSION } from './lib/constants.mjs';
 import { cmdTheme } from './lib/theme.mjs';
 import { install } from './lib/install.mjs';
-import { die } from './lib/util.mjs';
+import { checkHelp, die, setHelp } from './lib/util.mjs';
 import { cmdCleanup, cmdDiff, cmdMerge, cmdRead, cmdReport, cmdSend, cmdStatus, cmdWait } from './lib/workers.mjs';
 import { cmdTier, cmdModels } from './lib/tier.mjs';
 import { cmdDoctor } from './lib/doctor.mjs';
@@ -91,9 +91,26 @@ usage:
 `;
 
 const [cmd, ...argv] = process.argv.slice(2);
+function commandHelp(command) {
+  const lines = [];
+  let include = false;
+  for (const line of HELP.split('\n')) {
+    if (!line.startsWith('   ')) include = /^  herchestra (\S+)/.exec(line)?.[1] === command;
+    if (include) lines.push(line);
+  }
+  return lines.join('\n');
+}
+
+setHelp(() => {
+  const help = commandHelp(cmd === 'version' ? '--version' : cmd);
+  if (!help) return;
+  console.log(help);
+  process.exit(0);
+});
+checkHelp(argv.slice(0, 1));
 switch (cmd) {
   case 'theme': cmdTheme(argv); break;
-  case 'install': process.exitCode = install(argv); break;
+  case 'install': checkHelp(argv); process.exitCode = install(argv); break;
   case 'spawn': cmdSpawn(argv); break;
   case 'report': cmdReport(argv); break;
   case 'status': cmdStatus(argv); break;
