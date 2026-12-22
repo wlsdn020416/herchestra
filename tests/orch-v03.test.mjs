@@ -68,6 +68,10 @@ if (name === 'hc' || name === 'herdr-app') {
   if (name === 'hc' && process.env.ORCH_TEST_REPLIES) {
     fs.appendFileSync(path.join(process.env.ORCH_TEST_LOG_DIR, 'calls'), JSON.stringify(args) + '\n');
     if (process.env.ORCH_TEST_HANG === args.join(' ')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000);
+    if (args[0] === 'read') {
+      if (process.env.ORCH_TEST_LOCK_ON_READ) fs.writeFileSync(path.join('.orchestra', 'state.json.lock'), 'busy');
+      if (process.env.ORCH_TEST_READ_DELAY) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.ORCH_TEST_READ_DELAY));
+    }
     if (args[0] === 'ls') {
       const calls = fs.readFileSync(path.join(process.env.ORCH_TEST_LOG_DIR, 'calls'), 'utf8');
       const poll = calls.trim().split('\n').filter(line => JSON.parse(line)[0] === 'ls').length;
@@ -1826,7 +1830,30 @@ test('OpenCode compares the selected TUI model, even when the prompt contains th
   const result = JSON.parse(succeed(run([cli, 'spawn', 'opencode', 'demo', '--hidden', '--model', model, 'task'], fx)));
   assert.equal(result.warning, `opencode shows model DeepSeek V4.1 Flash OpenCode Go, requested ${model}`);
   assert.equal(result.terminal, 't-worker');
-  assert.equal(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo.model, model);
+  const w = JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo;
+  assert.equal(w.model, model);
+  assert.equal(w.modelCheck, 'mismatch');
+  assert.equal(w.modelShown, 'DeepSeek V4.1 Flash OpenCode Go');
+  for (const flags of [[], ['--brief']]) {
+    const line = succeed(run([cli, 'status', ...flags], fx));
+    assert.ok(line.includes(`${model}→${w.modelShown}!`));
+    if (flags.length) assert.deepEqual(line.split('  '), ['demo', `opencode(${model}→${w.modelShown}!)`, 'gone', '-', '-', '-']);
+    const [row] = JSON.parse(succeed(run([cli, 'status', '--json', ...flags], fx)));
+    assert.equal(row.agent, 'opencode');
+    assert.equal(row.model, model);
+    assert.equal(row.modelCheck, 'mismatch');
+    assert.equal(row.modelShown, w.modelShown);
+  }
+  assert.equal(fx.calls().filter(([cmd]) => cmd === 'read').length, 6);
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify({ read: `Build · ${model}` });
+  const [matched] = JSON.parse(succeed(run([cli, 'status', '--brief', '--json'], fx)));
+  assert.equal(matched.modelCheck, 'match');
+  assert.equal(matched.modelShown, undefined);
+  const saved = JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo;
+  assert.equal(saved.modelCheck, 'match');
+  assert.equal(saved.modelShown, undefined);
+  succeed(run([cli, 'status'], fx));
+  assert.equal(fx.calls().filter(([cmd]) => cmd === 'read').length, 7);
 });
 
 test('OpenCode accepts a matching display name after a transient startup model', t => {
@@ -1842,9 +1869,90 @@ test('OpenCode warns without failing when the model stays hidden or hc read fail
     const fx = scriptedFixture(t, {}, { read });
     fx.env.ORCH_TEST_POLL_MS = '1';
     const result = run([cli, 'spawn', 'opencode', 'demo', '--hidden', '--model', 'a/b', 'task'], fx);
-    assert.equal(JSON.parse(succeed(result)).warning, 'opencode model not visible, requested a/b');
+    assert.equal(JSON.parse(succeed(result)).warning, Array.isArray(read)
+      ? 'could not read opencode screen to check model, requested a/b; check with herchestra status'
+      : 'opencode model not confirmed yet (TUI label not shown in 3s), requested a/b; check with herchestra status');
+    assert.equal(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo.modelCheck, 'unconfirmed');
     assert.equal(fx.calls().length, Array.isArray(read) ? 2 : 7);
   }
+});
+
+test('status uses one screen for quota and pending OpenCode models, then remembers the label', t => {
+  for (const label of ['a/b', 'Other']) {
+    const fx = scriptedFixture(t, {
+      demo: { terminal: 't1', agent: 'opencode', model: 'a/b', modelCheck: 'unconfirmed' },
+    }, {
+      ls: { terminals: [{ address: 't1', state: 'live', status: 'working' }] },
+      read: ['Loading', `weekly usage limit reached\nBuild · ${label}`],
+    });
+    const worker = () => JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo;
+    succeed(run([cli, 'status'], fx));
+    assert.equal(worker().modelCheck, 'unconfirmed');
+    const out = succeed(run([cli, 'status', '--brief'], fx));
+    assert.match(out, /quota/);
+    assert.equal(worker().modelCheck, label === 'a/b' ? 'match' : 'mismatch');
+    assert.equal(worker().modelShown, label === 'a/b' ? undefined : label);
+    if (label === 'Other') assert.ok(out.includes('a/b→Other!'));
+    fx.env.ORCH_TEST_REPLIES = '{}';
+    succeed(run([cli, 'status'], fx));
+    assert.equal(fx.calls().filter(([cmd]) => cmd === 'read').length, label === 'a/b' ? 2 : 3);
+  }
+});
+
+test('OpenCode model checks preserve the quota timeout for a slow screen', t => {
+  const fx = scriptedFixture(t, {
+    demo: { terminal: 't1', agent: 'opencode', model: 'a/b', modelCheck: 'unconfirmed' },
+  }, {
+    ls: { terminals: [{ address: 't1', state: 'live', status: 'working' }] },
+    read: 'weekly usage limit reached\nBuild · a/b',
+  });
+  fx.env.ORCH_TEST_READ_DELAY = '950';
+  const [row] = JSON.parse(succeed(run([cli, 'status', '--json'], fx)));
+  assert.equal(row.status, 'quota');
+  assert.equal(row.modelCheck, 'match');
+  assert.equal(fx.calls().filter(([cmd]) => cmd === 'read').length, 1);
+});
+
+test('OpenCode spawn and status keep output when a model check cannot get the state lock', t => {
+  const fx = scriptedFixture(t, {}, { read: 'Build · Other' });
+  fx.env.ORCH_TEST_POLL_MS = '1';
+  fx.env.ORCH_TEST_LOCK_ON_READ = '1';
+  const spawned = JSON.parse(succeed(run([cli, 'spawn', 'opencode', 'demo', '--hidden', '--model', 'a/b', 'task'], fx)));
+  assert.match(spawned.warning, /could not save opencode model check.*locked/);
+  assert.equal(spawned.modelShown, 'Other');
+  const start = performance.now();
+  const result = run([cli, 'status', '--json'], fx);
+  assert.ok(performance.now() - start < 10000, 'status must not wait for the 15s lock timeout');
+  assert.equal(JSON.parse(succeed(result))[0].modelShown, 'Other');
+  assert.match(result.stderr, /could not save opencode model check.*locked/);
+  const saved = JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo;
+  assert.equal(saved.modelCheck, 'unconfirmed');
+  assert.equal(saved.terminal, 't-worker');
+});
+
+test('status refreshes the displayed and saved OpenCode label across different mismatches', t => {
+  const fx = scriptedFixture(t, {
+    demo: { terminal: 't1', agent: 'opencode', model: 'a/b', modelCheck: 'unconfirmed' },
+  }, { read: ['Build · Other', 'Build · Third'] });
+  for (const label of ['Other', 'Third']) {
+    assert.ok(succeed(run([cli, 'status'], fx)).includes(`a/b→${label}!`));
+    const saved = JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo;
+    assert.equal(saved.modelCheck, 'mismatch');
+    assert.equal(saved.modelShown, label);
+  }
+});
+
+test('status --any shows OpenCode observations without writing another live owner’s state', t => {
+  const fx = scriptedFixture(t, {
+    demo: { owner: 't-other', terminal: 't1', agent: 'opencode', model: 'a/b', modelCheck: 'mismatch', modelShown: 'Other' },
+  }, {
+    ls: { terminals: [{ address: 't-other', state: 'live' }, { address: 't1', state: 'live' }] },
+    read: 'Build · Third',
+  });
+  const file = path.join(fx.cwd, '.orchestra', 'state.json');
+  const before = readFileSync(file, 'utf8');
+  assert.match(succeed(run([cli, 'status', '--brief', '--any'], fx)), /opencode\(a\/b→Third!\)/);
+  assert.equal(readFileSync(file, 'utf8'), before);
 });
 
 // ---------- herchestra tier: review fixes ----------

@@ -171,30 +171,61 @@ function opencodeModelLabel(screen) {
   }
 }
 
-function opencodeModelWarning(terminal, requested) {
-  const deadline = performance.now() + 3000;
-  const poll = Math.min(Number(process.env.ORCH_TEST_POLL_MS) || 400, 400);
+export function checkOpencodeModel(screen, requested) {
+  const label = opencodeModelLabel(screen);
+  if (!label) return { modelCheck: 'unconfirmed' };
   const compact = s => s.toLowerCase().replace(/[\s._-]/g, '');
   const slash = requested.indexOf('/');
   const id = requested.slice(slash + 1);
   const provider = slash < 0 ? '' : requested.slice(0, slash);
   const expected = [requested, id, id + ' ' + provider].map(compact);
-  let shown;
+  return expected.includes(compact(label)) ? { modelCheck: 'match' }
+    : { modelCheck: 'mismatch', modelShown: label };
+}
+
+// A worker can be cleaned up or replaced while hc reads the screen.
+export function saveModelCheck(name, worker, check, { persist = true } = {}) {
+  const unchanged = result => worker.modelCheck === result.modelCheck && worker.modelShown === result.modelShown;
+  if (check.modelCheck === 'unconfirmed' || unchanged(check)) return;
+  function apply(target, result) {
+    target.modelCheck = result.modelCheck;
+    if (result.modelCheck === 'mismatch') target.modelShown = result.modelShown;
+    else delete target.modelShown;
+  }
+  if (!persist) return apply(worker, check);
+  try {
+    updateState(s => {
+      const current = s.workers[name];
+      if (!current || current.terminal !== worker.terminal || current.started !== worker.started || current.owner !== worker.owner || current.model !== worker.model) return;
+      // Preserve a newer observation made while this screen was being read.
+      if (unchanged(current) || check.modelCheck === 'match') apply(current, check);
+      apply(worker, current);
+    }, { bestEffort: true });
+  } catch (e) {
+    // Show the observation even if the optional state write fails.
+    apply(worker, check);
+    return `could not save opencode model check for ${name}: ${e.message}`;
+  }
+}
+
+function pollOpencodeModel(terminal, requested) {
+  const deadline = performance.now() + 3000;
+  const poll = Math.min(Number(process.env.ORCH_TEST_POLL_MS) || 400, 400);
+  let result = { modelCheck: 'unconfirmed' };
   for (let attempt = 0; attempt < 6; attempt++) {
     sleep(poll);
     const timeout = Math.ceil(deadline - performance.now());
     if (timeout <= 0) break;
     const screen = run('hc', ['read', terminal], { allowFail: true, timeout, killSignal: 'SIGKILL' });
-    if (!screen.ok) break;
-    const label = opencodeModelLabel(screen.out);
-    if (!label) continue;
-    if (expected.includes(compact(label))) return;
+    if (!screen.ok) return result.modelCheck === 'mismatch' ? result : null;
+    const check = checkOpencodeModel(screen.out, requested);
+    if (check.modelCheck === 'unconfirmed') continue;
+    if (check.modelCheck === 'match') return check;
     // Give the TUI a second frame to replace its startup default.
-    if (label === shown) break;
-    shown = label;
+    if (check.modelShown === result.modelShown) break;
+    result = check;
   }
-  return shown ? `opencode shows model ${shown}, requested ${requested}`
-    : `opencode model not visible, requested ${requested}`;
+  return result;
 }
 
 export function cmdSpawn(argv) {
@@ -526,12 +557,19 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
     record.terminal = launch.address;
     warnings.push(`${msg}. Recovered ${name} from hc ls as ${launch.address}`);
   }
+  if (agent === 'opencode' && model) record.modelCheck = 'unconfirmed';
   saveWorker(record);
-  if (agent === 'opencode' && model) {
-    try {
-      const warning = opencodeModelWarning(record.terminal, model);
+  if (record.modelCheck === 'unconfirmed') {
+    let check;
+    try { check = pollOpencodeModel(record.terminal, model); }
+    catch { /* Treat a thrown read error like a failed hc read. */ }
+    if (check) {
+      const warning = saveModelCheck(name, record, check);
       if (warning) warnings.push(warning);
-    } catch { warnings.push(`could not check opencode model, requested ${model}`); }
+    }
+    if (record.modelCheck === 'mismatch') warnings.push(`opencode shows model ${record.modelShown}, requested ${model}`);
+    else if (!check) warnings.push(`could not read opencode screen to check model, requested ${model}; check with herchestra status`);
+    else if (record.modelCheck === 'unconfirmed') warnings.push(`opencode model not confirmed yet (TUI label not shown in 3s), requested ${model}; check with herchestra status`);
   }
   return { name, ...record, ...(takeover?.from ? { takeover: takeover.from } : {}), ...(warnings.length ? { warning: warnings.join(' | ') } : {}) };
 }

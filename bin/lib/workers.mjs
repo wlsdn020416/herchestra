@@ -6,14 +6,23 @@ import { CLI_PATH, CLI_COMMAND, NAME_RE, QUOTA_PATTERNS, QUOTA_LINES, QUOTA_CHEC
 import { die, me, parseArgs, passthrough, run, runJson, sleep } from './util.mjs';
 import { loadState, reportsDir, statePath, stateRoot, updateState } from './state.mjs';
 import { readJsonFile, worker } from './config.mjs';
+import { checkOpencodeModel, saveModelCheck } from './spawn.mjs';
 
 // Returns the screen line that shows a provider usage limit, or null (also when the read fails).
 function quotaLine(terminal, limitMs = QUOTA_READ_MS) {
+  return screenQuotaLine(readScreen(terminal, limitMs));
+}
+
+function readScreen(terminal, limitMs) {
   if (!terminal || limitMs <= 0) return null;
   const r = run('hc', ['read', terminal, '--lines', String(QUOTA_LINES)],
     { allowFail: true, timeout: Math.max(1, Math.floor(Math.min(QUOTA_READ_MS, limitMs))), killSignal: 'SIGKILL' });
-  if (!r.ok) return null;
-  const lines = r.out.split(/\r?\n/).slice(-QUOTA_LINES);
+  return r.ok ? r.out : '';
+}
+
+function screenQuotaLine(screen) {
+  if (!screen) return null;
+  const lines = screen.split(/\r?\n/).slice(-QUOTA_LINES);
   for (const line of lines.reverse()) {
     if (QUOTA_PATTERNS.some(re => re.test(line))) return line.trim().replace(/\s+/g, ' ').slice(0, 160);
   }
@@ -139,18 +148,36 @@ export function cmdStatus(argv) {
     for (let n = attempts.get(name) || 0; n > 0 && !report; n--) report = latestReport(dir, name, n, w, a.brief);
     const t = live[w.terminal];
     let st = !t ? 'gone' : t.state === 'finished' ? `finished(${t.exit_code ?? '?'})` : (t.status || 'running(no status)');
-    if ((st.state ?? st) === 'working' && w.role !== 'orchestrator' && quotaLine(w.terminal)) st = 'quota';
+    const quota = (st.state ?? st) === 'working' && w.role !== 'orchestrator';
+    const pending = w.agent === 'opencode' && ['unconfirmed', 'mismatch'].includes(w.modelCheck) && w.model && w.terminal;
+    if (quota || pending) {
+      const screen = readScreen(w.terminal, quota ? QUOTA_READ_MS : 750);
+      if (quota && screenQuotaLine(screen)) st = 'quota';
+      if (pending && screen) {
+        const check = checkOpencodeModel(screen, w.model);
+        const warning = saveModelCheck(name, w, check, { persist: inScope(w, false, live) });
+        if (warning) console.error(`warning: ${warning}`);
+      }
+    }
+    const model = w.model || (w.effort ? `effort=${w.effort}` : '-');
+    const details = w.modelCheck ? { model, modelCheck: w.modelCheck, modelShown: w.modelShown } : {};
     const agent = w.role === 'orchestrator' ? `${w.agent} (orch)` : w.agent;
     if (a.brief) {
       const head = w.worktree && run('git', ['-C', root, 'rev-parse', '--short', '--verify',
         `refs/heads/${w.worktree.branch}`], { allowFail: true });
-      return { name, agent, status: st.state ?? st, outcome: report?.outcome ?? null,
+      return { name, agent, ...details, status: st.state ?? st, outcome: report?.outcome ?? null,
         summary: report?.summary || '', head: head?.ok ? head.out : null };
     }
-    return { name, owner: w.owner ?? null, agent, role: w.role || 'worker', tier: w.tier || '-', model: w.model || (w.effort ? `effort=${w.effort}` : '-'), terminal: w.terminal, status: st, branch: w.worktree ? w.worktree.branch : '-', cwd: w.cwd, report };
+    return { name, owner: w.owner ?? null, agent, role: w.role || 'worker', tier: w.tier || '-', model, ...details, terminal: w.terminal, status: st, branch: w.worktree ? w.worktree.branch : '-', cwd: w.cwd, report };
   });
   if (a.json) { console.log(JSON.stringify(rows, null, 2)); return; }
   if (!rows.length) { console.log(`no workers (${statePath()})`); return; }
+  for (const r of rows) {
+    if (r.modelCheck !== 'mismatch' || !r.modelShown) continue;
+    const label = `${r.model}→${r.modelShown}!`;
+    if (a.brief) r.agent += `(${label})`;
+    else r.model = label;
+  }
   if (a.brief) {
     for (const r of rows) console.log([r.name, r.agent, r.status, r.outcome || '-', r.summary || '-', r.head || '-'].join('  '));
     return;

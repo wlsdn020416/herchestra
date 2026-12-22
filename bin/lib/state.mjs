@@ -22,7 +22,7 @@ export function statePath() {
 
 export function stripBom(s) { return s.replace(/^\uFEFF/, ''); }
 
-export function loadState() {
+export function loadState({ bestEffort = false } = {}) {
   let text;
   try { text = fs.readFileSync(statePath(), 'utf8'); }
   catch (e) { if (e.code === 'ENOENT') return { version: 1, workers: {}, tabs: {} }; throw e; }
@@ -31,12 +31,13 @@ export function loadState() {
     s.workers = s.workers || {}; s.tabs = s.tabs || {};
     return s;
   } catch (e) {
+    if (bestEffort) throw e;
     die(`cannot parse ${statePath()} (${e.message}); fix or remove it`);
   }
 }
 
 // Parallel `herchestra spawn` calls are common: serialize read-modify-write with a lock file.
-export function withStateLock(fn, lock = statePath() + '.lock') {
+export function withStateLock(fn, lock = statePath() + '.lock', { bestEffort = false } = {}) {
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   const deadline = Date.now() + 15000;
   const token = `${process.pid}-${Date.now()}-${Math.random()}`;
@@ -46,6 +47,7 @@ export function withStateLock(fn, lock = statePath() + '.lock') {
     catch (e) {
       if (e.code !== 'EEXIST') throw e;
       try { if (Date.now() - fs.statSync(lock).mtimeMs > 300000) fs.unlinkSync(lock); } catch { /* gone */ }
+      if (bestEffort) throw new Error(`state is locked (${lock})`);
       if (Date.now() > deadline) die(`state is locked by another herchestra (${lock}); remove it if no herchestra is running`);
       sleep(100);
     }
@@ -62,13 +64,14 @@ export function withStateLock(fn, lock = statePath() + '.lock') {
 }
 
 // read the latest state, apply mutate(state), write it back atomically
-export function updateState(mutate) {
+// Optional updates can skip lock contention and catch errors instead of exiting.
+export function updateState(mutate, options) {
   return withStateLock(() => {
-    const s = loadState();
+    const s = loadState(options);
     const r = mutate(s);
     saveState(s);
     return r;
-  });
+  }, undefined, options);
 }
 
 export function saveState(s) {
