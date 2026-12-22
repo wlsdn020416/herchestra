@@ -272,6 +272,8 @@ test('Claude --readonly limits built-ins and only permits report edits', (t) => 
   assert.equal(argv[argv.indexOf('--disallowedTools') + 2], '--permission-mode');
   const tools = argv[argv.indexOf('--allowedTools') + 1].split(',');
   for (const shell of ['Bash', 'PowerShell']) {
+    assert.ok(tools.includes(`${shell}(git ls-tree:*)`));
+    assert.ok(!tools.some(rule => rule.includes('git cat-file')));
     // git grep -nO<cmd> runs a program: not pre-approved, denied above
     assert.ok(!tools.some(rule => rule.includes('git grep')));
     assert.ok(!tools.includes(`${shell}(npm pack --dry-run)`));
@@ -298,7 +300,7 @@ test('Claude --readonly limits built-ins and only permits report edits', (t) => 
   const task = JSON.parse(readFileSync(fx.hcLog, 'utf8')).at(-1);
   assert.ok(task.includes('write only under ' + reports));
   assert.match(task, /Write\/Edit tools only, never the shell/);
-  assert.match(task, /Run only these pre-approved shell commands.*ls-files, npm pack --dry-run --ignore-scripts.*gh pr list/);
+  assert.match(task, /Run only these pre-approved shell commands.*ls-files\/ls-tree, npm pack --dry-run --ignore-scripts.*gh pr list/);
   assert.equal(JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json'))).workers.demo.readonly, 'enforced');
 });
 
