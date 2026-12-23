@@ -424,6 +424,7 @@ test('review pins both endpoints, saves the exact diff and launches independent 
     assert.equal(w.worktree, null);
     assert.deepEqual(calls[i].slice(0, 7), ['run', '--bg', '--json', '--name', reviewers[i], '--cwd', fx.cwd]);
     const task = calls[i].at(-1);
+    assert.ok(task.includes('Your working directory is the repository. Run git here without -C because git -C pauses for approval.'));
     assert.equal(task.includes('Write/Edit tools only'), agent === 'claude');
     for (const part of [head, base, focus, '.orchestra/reviews/demo/diff.patch', path.join(results, agent + '.json'),
       'Do not open other reviewers', '[]', 'DONE', 'Read-only task']) assert.ok(task.includes(part), part);

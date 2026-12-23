@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reviewers are instructed to run git in the repository without `-C` to avoid approval prompts.
 - OpenCode spawn warnings distinguish a missing TUI label from a different model. `status` and `status --brief` recheck unconfirmed and mismatched models once per call and show mismatches as `requested→shown!`.
 - Claude reviewers using `--readonly` can run `git ls-tree` to list files at a specific commit without a permission prompt.
 - `herchestra <command> --help` and `-h` show command-specific usage. Option errors point to that help, and `wait <name>` suggests `wait done <name>`.
