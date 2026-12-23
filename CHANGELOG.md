@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `herchestra review A..B` stops before launching reviewers if A is not an ancestor of B and suggests `A...B`.
+- Reviewers are instructed to run one git command at a time and use Read and Grep for line ranges and searches to avoid approval prompts.
 - Reviewers are instructed to run git in the repository without `-C` to avoid approval prompts.
 - OpenCode spawn warnings distinguish a missing TUI label from a different model. `status` and `status --brief` recheck unconfirmed and mismatched models once per call and show mismatches as `requested→shown!`.
 - Claude reviewers using `--readonly` can run `git ls-tree` to list files at a specific commit without a permission prompt.

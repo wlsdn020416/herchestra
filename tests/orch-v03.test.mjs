@@ -397,6 +397,11 @@ test('review pins both endpoints, saves the exact diff and launches independent 
   const nested = path.join(fx.cwd, 'nested');
   mkdirSync(nested);
   const range = 'list...collect';
+  const rejected = run([cli, 'review', 'list..collect', '--hidden', '--id', 'demo'], fx);
+  assert.equal(rejected.status, 1);
+  assert.match(rejected.stderr, /list\.\.\.collect.*base.*ancestor.*head/);
+  assert.equal(existsSync(fx.hcLog), false);
+  assert.equal(existsSync(path.join(fx.cwd, '.orchestra', 'reviews', 'demo')), false);
   const focus = 'Check retries';
   const result = run([cli, 'review', range, '--hidden', '--id', 'demo', '--focus', focus], { ...fx, cwd: nested });
   const dir = path.join(fx.cwd, '.orchestra', 'reviews', 'demo');
@@ -426,6 +431,7 @@ test('review pins both endpoints, saves the exact diff and launches independent 
     const task = calls[i].at(-1);
     assert.ok(task.includes('Your working directory is the repository. Run git here without -C because git -C pauses for approval.'));
     assert.equal(task.includes('Write/Edit tools only'), agent === 'claude');
+    assert.match(task, /Run one git command at a time without variables, pipes, ; or && because compound commands pause for approval\. Use Read for line ranges and Grep for searches\./);
     for (const part of [head, base, focus, '.orchestra/reviews/demo/diff.patch', path.join(results, agent + '.json'),
       'Do not open other reviewers', '[]', 'DONE', 'Read-only task']) assert.ok(task.includes(part), part);
     assert.ok(!task.includes(agents[1 - i] + '.json'));
@@ -436,11 +442,11 @@ test('review pins both endpoints, saves the exact diff and launches independent 
   assert.match(succeed(run([cli, 'review', 'list'], fx)), /demo.*claude.json/);
   assert.deepEqual(JSON.parse(succeed(run([cli, 'review', 'collect', 'demo', '--json'], fx))).counts, { claude: 0, codex: null });
 
-  const other = JSON.parse(succeed(run([cli, 'review', 'list..collect', '--hidden',
+  const other = JSON.parse(succeed(run([cli, 'review', 'collect^..collect', '--hidden',
     '--agents', 'opencode,claude', '--tier', 'medium'], fx)));
   assert.match(other.id, /^r-\d{8}-\d{6}$/);
   assert.deepEqual(other.reviewers, [other.id + '-opencode', other.id + '-claude']);
-  assert.equal(readFileSync(path.join(other.dir, 'diff.patch'), 'utf8'), git(fx, 'diff', base + '..' + head).stdout);
+  assert.equal(readFileSync(path.join(other.dir, 'diff.patch'), 'utf8'), git(fx, 'diff', head + '^..' + head).stdout);
   commit(fx, 'move head', '--allow-empty');
   assert.equal(run([cli, 'review', range, '--hidden', '--id', 'demo'], fx).status, 1);
   assert.equal(JSON.parse(readFileSync(path.join(dir, 'meta.json'), 'utf8')).head, head);
