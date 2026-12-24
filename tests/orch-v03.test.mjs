@@ -514,7 +514,7 @@ test('review collect tells running, ended and unknown reviewers apart when a res
   fx.env.ORCH_TEST_REPLIES = JSON.stringify({ ls: { terminals: [] } });
   res = collect();
   assert.equal(JSON.parse(succeed(res)).missing.codex, 'ended');
-  assert.match(res.stderr, /warning: codex: reviewer sample-codex ended without a result; re-run with: .*review main\.\.\.topic --agents codex --tier high --id sample-r/);
+  assert.match(res.stderr, /warning: codex: reviewer sample-codex ended without a result; re-run with: .*review main\.\.\.topic --agents claude,codex,opencode --tier high --id sample-r/);
   // finished terminal -> ended
   fx.env.ORCH_TEST_REPLIES = JSON.stringify({ ls: { terminals: [{ address: 't-c', state: 'finished', exit_code: 0 }] } });
   assert.equal(JSON.parse(succeed(collect())).missing.codex, 'ended');

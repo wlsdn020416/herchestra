@@ -208,7 +208,7 @@ function collectReview(dir, meta, json, root) {
     if (counts[agent] !== null) continue;
     missing[agent] = missingState(id, agent, root);
     if (missing[agent] !== 'ended') continue;
-    const opts = [`--agents ${agent}`, meta.tier && `--tier ${meta.tier}`, `--id ${id}-r`].filter(Boolean).join(' ');
+    const opts = [`--agents ${agents.join(",")}`, meta.tier && `--tier ${meta.tier}`, `--id ${id}-r`].filter(Boolean).join(' ');
     console.error(`warning: ${agent}: reviewer ${id}-${agent} ended without a result; re-run with: ${CLI_COMMAND} review ${range} ${opts}`);
   }
   const { agreed, only } = groupFindings(findings, agents);
