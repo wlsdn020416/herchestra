@@ -40,6 +40,7 @@ if (name === 'hc' || name === 'herdr-app') {
   // Node resolves its script argument before the Windows preload runs.
   if (windows) args[0] = path.relative(process.cwd(), args[0]);
   fs.writeFileSync(path.join(process.env.ORCH_TEST_LOG_DIR, name + '-argv.json'), JSON.stringify(args));
+  if (name === 'herdr-app' && args[0] === 'ls' && process.env.ORCH_TEST_FAIL_APP_LS) process.exit(1);
   if (name === 'herdr-app' && process.env.ORCH_TEST_LAYOUT) {
     if (args[0] === 'ls') fs.writeSync(1, process.env.ORCH_TEST_LAYOUT);
     else if (args[1] === 'tab.new') {
@@ -1764,6 +1765,32 @@ for (const [cols, options] of [[44, []], [116, ['--tab', 'new']], [159, ['--tab'
     assert.deepEqual(state.tabs, {});
   });
 }
+
+for (const options of [[], ['--tab', 'auto']]) {
+  test(`an unreachable Herdr window starts the worker hidden and warns (${options.join(' ') || 'default'})`, t => {
+    const fx = scriptedFixture(t, {}, {});
+    fx.env.ORCH_TEST_FAIL_APP_LS = '1';
+    const result = JSON.parse(succeed(run([cli, 'spawn', 'opencode', 'demo', ...options, 'task'], fx)));
+    assert.equal(result.warning, `Herdr window not reachable; started hidden, view it with node "${cli}" read demo`);
+    assert.equal(result.tab, null);
+    const calls = fx.calls();
+    assert.equal(calls.at(-1)[0], 'run');
+    assert.equal(calls.at(-1)[1], '--bg');
+    const state = JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json')));
+    assert.equal(state.workers.demo.tab, null);
+    assert.deepEqual(state.tabs, {});
+  });
+}
+
+test('an unreachable Herdr window still fails with an explicit --tab new', t => {
+  const fx = scriptedFixture(t, {}, {});
+  fx.env.ORCH_TEST_FAIL_APP_LS = '1';
+  const result = run([cli, 'spawn', 'opencode', 'demo', '--tab', 'new', 'task'], fx);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /herdr-app ls failed: is the Herdr window open/);
+  const state = JSON.parse(readFileSync(path.join(fx.cwd, '.orchestra', 'state.json')));
+  assert.equal(state.workers.demo, undefined);
+});
 
 for (const [cols, option, expected] of [[44, 'here', 'current'], [116, 'pinned', 'pinned'], [160, 'auto', 'current']]) {
   test(`a ${cols}-column window keeps --tab ${option} visible`, t => {

@@ -437,14 +437,18 @@ export function spawnWorker({ a, agent, name, task, orchestrator, model, effort,
   let place = { tab: null };
   if (!a.hidden) {
     const l = runJson('herdr-app', ['ls'], { allowFail: true });
-    if (!l) fail('herdr-app ls failed: is the Herdr window open? (or use --hidden)');
-    const tabs = {};
-    const tabOpts = a.orchestrator ? { tabName: name, forceNew: !a.tab || a.tab === 'auto' || a.tab === 'new' }
-      : {};
-    try { place = chooseTab(a.tab || 'auto', cwd, { tabs }, l, tabOpts); }
-    catch (e) { fail(String(e.message || e)); }
-    const id = Object.keys(tabs)[0];
-    if (id) createdTab = { tab: id, info: tabs[id] };
+    if (!l && !a.orchestrator && (!a.tab || a.tab === 'auto')) {
+      place = { tab: null, warning: 'Herdr window not reachable; started hidden' };
+    } else {
+      if (!l) fail('herdr-app ls failed: is the Herdr window open? (or use --hidden)');
+      const tabs = {};
+      const tabOpts = a.orchestrator ? { tabName: name, forceNew: !a.tab || a.tab === 'auto' || a.tab === 'new' }
+        : {};
+      try { place = chooseTab(a.tab || 'auto', cwd, { tabs }, l, tabOpts); }
+      catch (e) { fail(String(e.message || e)); }
+      const id = Object.keys(tabs)[0];
+      if (id) createdTab = { tab: id, info: tabs[id] };
+    }
   }
 
   if (plan) {
