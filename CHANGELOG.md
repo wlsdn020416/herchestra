@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `herchestra spawn` starts the worker hidden with a warning when the Herdr window is not reachable and no `--tab` (other than `auto`) or `--orchestrator` is given, instead of failing.
 - `herchestra review A..B` stops before launching reviewers if A is not an ancestor of B and suggests `A...B`.
 - Reviewers are instructed to run one git command at a time and use Read and Grep for line ranges and searches to avoid approval prompts.
 - Reviewers are instructed to run git in the repository without `-C` to avoid approval prompts.
