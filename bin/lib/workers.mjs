@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { CLI_PATH, CLI_COMMAND, NAME_RE, QUOTA_PATTERNS, QUOTA_LINES, QUOTA_CHECK_MS, QUOTA_READ_MS } from './constants.mjs';
-import { die, me, parseArgs, passthrough, run, runJson, sleep } from './util.mjs';
+import { die, me, parseArgs, keepAwake, passthrough, run, runJson, sleep } from './util.mjs';
 import { loadState, reportsDir, statePath, stateRoot, updateState } from './state.mjs';
 import { readJsonFile, worker } from './config.mjs';
 import { checkOpencodeModel, saveModelCheck } from './spawn.mjs';
@@ -470,6 +470,7 @@ function waitDone(names, timeout, json) {
 }
 
 export function cmdWait(argv) {
+  keepAwake();
   if (argv[0] === 'done') {
     const a = parseArgs(argv.slice(1), { opts: ['timeout'], flags: ['json'] });
     const timeout = Number(a.timeout ?? 540);
