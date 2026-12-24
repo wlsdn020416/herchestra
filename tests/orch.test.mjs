@@ -119,7 +119,7 @@ for (const [label, args, message] of [
 
 test('hidden spawn passes the expected arguments to hc', (t) => {
   const cwd = mkdtempSync(path.join(testsDir, '.orch-'));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  t.after(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const windows = process.platform === 'win32';
   const env = { ...process.env };
   for (const key of Object.keys(env)) {

@@ -47,7 +47,7 @@ test("art scripts still run when started through a symlinked path", async t => {
   const { isMain } = await import("../herdr/art/make-art.mjs");
   const real = fileURLToPath(new URL("../herdr/art/make-banner.mjs", import.meta.url));
   const dir = mkdtempSync(join(tmpdir(), "art-link-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const link = join(dir, "link.mjs");
   try { symlinkSync(real, link); } catch { t.skip("symlinks unavailable"); return; }
   assert.ok(isMain(new URL("../herdr/art/make-banner.mjs", import.meta.url).href, link));

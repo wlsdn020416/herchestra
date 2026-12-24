@@ -25,7 +25,7 @@ test('CI runs on main pushes, pull requests and release workflow calls', () => {
 
 test('release checks a stable matching tag and emits only its changelog section', t => {
   const cwd = mkdtempSync(fileURLToPath(new URL('./.release-', import.meta.url)));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  t.after(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const output = path.join(cwd, 'output');
   const notes = '- First "change"\n- Second `change`\npublish=false';
   writeFileSync(path.join(cwd, 'CHANGELOG.md'),

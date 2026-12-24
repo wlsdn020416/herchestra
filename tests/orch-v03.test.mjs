@@ -122,12 +122,12 @@ if (name === 'hc' || name === 'herdr-app') {
 });
 
 after(() => {
-  if (tools) rmSync(tools, { recursive: true, force: true });
+  if (tools) rmSync(tools, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
 function fixture(t, { useGit = false } = {}) {
   const root = mkdtempSync(path.join(testsDir, '.orch-v03-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const home = path.join(root, 'home');
   const cwd = path.join(root, 'repo');
   mkdirSync(home);

@@ -26,7 +26,7 @@ test('npm exposes herchestra and its orch alias and matches the Claude Code mani
 
 test('npm entry installs from a package directory into a temporary home', t => {
   const cwd = mkdtempSync(path.join(root, 'tests', '.npm test-'));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  t.after(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const pkg = path.join(cwd, 'node_modules', manifest.name);
   mkdirSync(pkg, { recursive: true });
   for (const file of ['package.json', ...manifest.files]) {
@@ -39,7 +39,7 @@ test('npm entry installs from a package directory into a temporary home', t => {
 
 test('npm tarball excludes development files and installs into a temporary home', t => {
   const cwd = mkdtempSync(path.join(root, 'tests', '.pack test-'));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  t.after(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const args = ['pack', '--ignore-scripts', '--offline', '--json', '--pack-destination', cwd];
   // Windows Node distributions ship npm.cmd alongside node.exe. Run its JS entry directly.
   const windows = process.platform === 'win32';

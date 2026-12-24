@@ -11,7 +11,7 @@ const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 function fixture(t) {
   const home = fs.mkdtempSync(path.join(path.dirname(cli), '../tests/.theme-'));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const app = path.join(home, 'app');
   const env = { ...process.env, HOME: home, USERPROFILE: home, HERDR_APP_HOME: app };
   for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key];
