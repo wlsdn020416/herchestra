@@ -14,7 +14,7 @@ const pass = ([tool, arg]) => ({
 
 function fixture(t) {
   const cwd = mkdtempSync(fileURLToPath(new URL('./.verify-', import.meta.url)));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  t.after(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const git = (...args) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.org',
     '-c', 'commit.gpgSign=false', ...args], { cwd, windowsHide: true });
   git('init', '-q', '-b', 'main');
