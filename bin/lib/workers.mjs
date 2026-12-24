@@ -59,7 +59,7 @@ function* reportEntries(dir) {
   }
 }
 
-function reportAttempts(dir) {
+export function reportAttempts(dir) {
   const attempts = new Map();
   for (const [name, n] of reportEntries(dir)) {
     if (n > (attempts.get(name) || 0)) attempts.set(name, n);
@@ -101,7 +101,7 @@ export function cmdReport(argv) {
   run('hc', ['send', to, `[${name}] ${outcome}: ${summary} (report: ${file})`]);
 }
 
-function latestReport(dir, name, attempt, w = {}, brief = false) {
+export function latestReport(dir, name, attempt, w = {}, brief = false) {
   if (!attempt) return null;
   const file = path.join(dir, `${name}-${attempt}.md`);
   // Read only the header, even for a long report.

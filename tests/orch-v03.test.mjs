@@ -492,6 +492,42 @@ function reviewFixture(t) {
   return { fx, dir, write };
 }
 
+test('review collect tells running, ended and unknown reviewers apart when a result is missing', t => {
+  const { fx, dir, write } = reviewFixture(t);
+  write('meta', { id: 'sample', range: 'main...topic', base: 'abc', head: 'def', tier: 'high',
+    agents: ['claude', 'codex', 'opencode'] });
+  const finding = { file: 'x.js', line: 1, severity: 'low', title: 'T', scenario: 'S' };
+  write('claude', [finding]);
+  const started = new Date(Date.now() - 60000).toISOString();
+  const w = terminal => ({ agent: 'codex', terminal, cwd: fx.cwd, started });
+  mkdirSync(path.join(fx.cwd, '.orchestra', 'reports'), { recursive: true });
+  // codex: live terminal without a report -> running; opencode: no worker in state -> unknown
+  writeFileSync(path.join(fx.cwd, '.orchestra', 'state.json'), JSON.stringify({ workers: { 'sample-codex': w('t-c') } }));
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify({ ls: { terminals: [{ address: 't-c', state: 'live', status: 'working' }] } });
+  const collect = () => run([cli, 'review', 'collect', 'sample', '--json'], fx);
+  let res = collect();
+  assert.deepEqual(JSON.parse(succeed(res)).missing, { codex: 'running', opencode: 'unknown' });
+  assert.doesNotMatch(res.stderr, /ended without a result/);
+  assert.match(succeed(run([cli, 'review', 'collect', 'sample'], fx)), /claude: 1, codex: no result \(running\), opencode: no result \(unknown\)/);
+  assert.match(readFileSync(path.join(dir, 'report.md'), 'utf8'), /Agents: claude: 1, codex: no result \(running\), opencode: no result \(unknown\)/);
+  // terminal gone -> ended, with the re-run hint
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify({ ls: { terminals: [] } });
+  res = collect();
+  assert.equal(JSON.parse(succeed(res)).missing.codex, 'ended');
+  assert.match(res.stderr, /warning: codex: reviewer sample-codex ended without a result; re-run with: .*review main\.\.\.topic --agents codex --tier high --id sample-r/);
+  // finished terminal -> ended
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify({ ls: { terminals: [{ address: 't-c', state: 'finished', exit_code: 0 }] } });
+  assert.equal(JSON.parse(succeed(collect())).missing.codex, 'ended');
+  // reported but no result file -> ended even while the terminal is live
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify({ ls: { terminals: [{ address: 't-c', state: 'live', status: 'working' }] } });
+  writeFileSync(path.join(fx.cwd, '.orchestra', 'reports', 'sample-codex-1.md'),
+    `name: sample-codex\noutcome: DONE\nterminal: t-c\ntime: ${new Date().toISOString()}\nsummary: x\n\n`);
+  assert.equal(JSON.parse(succeed(collect())).missing.codex, 'ended');
+  // a reviewer with a result is not listed
+  write('codex', []);
+  assert.deepEqual(JSON.parse(succeed(collect())).missing, { opencode: 'unknown' });
+});
+
 test('review collect groups by location and distinct agents, validates findings and orders sections', t => {
   const { fx, dir, write } = reviewFixture(t);
   const finding = (line, title, severity = 'low', file = 'x.js') =>
@@ -533,10 +569,10 @@ test('review list checks file existence, collect distinguishes absent or malform
   assert.match(list, /sample.*main\.\.\.topic.*claude,codex,opencode.*claude.json.*codex.json/);
   assert.doesNotMatch(list, /opencode.json/);
   const cmd = [cli, 'review', 'collect', 'sample'];
-  assert.match(succeed(run(cmd, fx)), /claude: no result, codex: no result, opencode: no result/);
+  assert.match(succeed(run(cmd, fx)), /claude: no result \(unknown\), codex: no result \(unknown\), opencode: no result \(unknown\)/);
   write('claude', []);
   assert.deepEqual(JSON.parse(succeed(run([...cmd, '--json'], fx))).counts, { claude: 0, codex: null, opencode: null });
-  assert.match(readFileSync(path.join(dir, 'report.md'), 'utf8'), /claude: 0, codex: no result, opencode: no result/);
+  assert.match(readFileSync(path.join(dir, 'report.md'), 'utf8'), /claude: 0, codex: no result \(unknown\), opencode: no result \(unknown\)/);
   assert.equal(existsSync(fx.hcLog), false);
 });
 

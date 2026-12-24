@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `herchestra review collect` marks a reviewer without a result as `no result (running|ended|unknown)` (`--json` adds `missing`), using the worker record, its report files and `hc ls`; an `ended` reviewer gets a re-run hint on stderr.
 - `herchestra wait` keeps a Mac awake with `caffeinate -i -w` while it waits. Set `HERCHESTRA_NO_KEEP_AWAKE=1` to turn it off.
 - `herchestra spawn` starts the worker hidden with a warning when the Herdr window is not reachable and no `--tab` (other than `auto`) or `--orchestrator` is given, instead of failing.
 - `herchestra review A..B` stops before launching reviewers if A is not an ancestor of B and suggests `A...B`.
