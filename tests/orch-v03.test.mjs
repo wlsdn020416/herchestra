@@ -519,8 +519,14 @@ test('review collect tells running, ended and unknown reviewers apart when a res
   // finished terminal -> ended
   fx.env.ORCH_TEST_REPLIES = JSON.stringify({ ls: { terminals: [{ address: 't-c', state: 'finished', exit_code: 0 }] } });
   assert.equal(JSON.parse(succeed(collect())).missing.codex, 'ended');
-  // idle terminal (turn finished) -> ended
+  // live but idle: maybe a pause, so no re-run advice, only a check hint
   fx.env.ORCH_TEST_REPLIES = JSON.stringify({ ls: { terminals: [{ address: 't-c', state: 'live', status: 'idle' }] } });
+  res = collect();
+  assert.equal(JSON.parse(succeed(res)).missing.codex, 'idle');
+  assert.match(res.stderr, /warning: codex: reviewer sample-codex is idle without a result; check it with .*read sample-codex before re-running/);
+  assert.doesNotMatch(res.stderr, /re-run with/);
+  // status done -> ended
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify({ ls: { terminals: [{ address: 't-c', state: 'live', status: 'done' }] } });
   assert.equal(JSON.parse(succeed(collect())).missing.codex, 'ended');
   // reported but no result file -> ended even while the terminal is live
   fx.env.ORCH_TEST_REPLIES = JSON.stringify({ ls: { terminals: [{ address: 't-c', state: 'live', status: 'working' }] } });

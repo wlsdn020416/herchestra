@@ -5,7 +5,7 @@ import path from 'node:path';
 import { CLI_COMMAND, AGENTS, NAME_RE } from './constants.mjs';
 import { checkHelp, die, parseArgs, run, runJson } from './util.mjs';
 import { loadState, reportsDir, stateRoot, stripBom } from './state.mjs';
-import { isFinishedStatus, prepareSpawn, spawnWorker } from './spawn.mjs';
+import { prepareSpawn, spawnWorker } from './spawn.mjs';
 import { latestReport, reportAttempts } from './workers.mjs';
 
 // ---------- independent review ----------
@@ -169,8 +169,8 @@ function reviewResults(dir, meta) {
   return /^review-[a-f0-9-]{36}$/.test(meta.results) ? path.join(reportsDir(dir), meta.results) : dir;
 }
 
-// Why a reviewer left no result: running (terminal live, no report yet), ended (reported,
-// finished or terminal gone) or unknown (not in state, no terminal, or hc ls failed).
+// Why a reviewer left no result: running (terminal live, no report yet), idle (live but idle:
+// maybe a short pause, so no re-run advice), ended (reported, finished or terminal gone) or unknown (not in state, no terminal, or hc ls failed).
 function missingState(id, agent, root) {
   const name = `${id}-${agent}`;
   const w = loadState().workers[name];
@@ -182,8 +182,8 @@ function missingState(id, agent, root) {
   const ls = runJson('hc', ['ls', '--json', '--all'], { allowFail: true });
   if (!Array.isArray(ls?.terminals)) return 'unknown';
   const t = ls.terminals.find(x => x.address === w.terminal);
-  if (!t || isFinishedStatus(t)) return 'ended';
-  return 'running';
+  if (!t || t.state !== 'live' || t.status === 'done') return 'ended';
+  return t.status === 'idle' ? 'idle' : 'running';
 }
 
 function collectReview(dir, meta, json, root) {
@@ -207,6 +207,10 @@ function collectReview(dir, meta, json, root) {
   for (const agent of agents) {
     if (counts[agent] !== null) continue;
     missing[agent] = missingState(id, agent, root);
+    if (missing[agent] === 'idle') {
+      console.error(`warning: ${agent}: reviewer ${id}-${agent} is idle without a result; check it with ${CLI_COMMAND} read ${id}-${agent} before re-running`);
+      continue;
+    }
     if (missing[agent] !== 'ended') continue;
     const opts = [`--agents ${agents.join(",")}`, meta.tier && `--tier ${meta.tier}`].filter(Boolean).join(' ');
     console.error(`warning: ${agent}: reviewer ${id}-${agent} ended without a result; re-run with: ${CLI_COMMAND} review ${range} ${opts}`);
