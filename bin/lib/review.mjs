@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { CLI_COMMAND, AGENTS, NAME_RE } from './constants.mjs';
-import { checkHelp, die, parseArgs, run } from './util.mjs';
+import { checkHelp, die, parseArgs, run, runJson } from './util.mjs';
 import { loadState, reportsDir, stateRoot, stripBom } from './state.mjs';
 import { prepareSpawn, spawnWorker } from './spawn.mjs';
+import { latestReport, reportAttempts } from './workers.mjs';
 
 // ---------- independent review ----------
 
@@ -168,7 +169,26 @@ function reviewResults(dir, meta) {
   return /^review-[a-f0-9-]{36}$/.test(meta.results) ? path.join(reportsDir(dir), meta.results) : dir;
 }
 
-function collectReview(dir, meta, json) {
+// Why a reviewer left no result: running (terminal live, no report yet), idle (live but idle:
+// maybe a short pause, so no re-run advice), ended (reported, finished or terminal gone) or unknown (not in state, no terminal, or hc ls failed).
+function missingState(id, agent, root) {
+  const name = `${id}-${agent}`;
+  const w = loadState().workers[name];
+  if (!w?.terminal) return 'unknown';
+  const wroot = w.worktree?.repo || w.cwd || root;
+  const rdir = reportsDir(wroot);
+  const attempts = reportAttempts(rdir).get(name) || 0;
+  for (let n = attempts; n > 0; n--) if (latestReport(rdir, name, n, w)) return 'ended';
+  const ls = runJson('hc', ['ls', '--json', '--all'], { allowFail: true });
+  if (!Array.isArray(ls?.terminals)) return 'unknown';
+  const t = ls.terminals.find(x => x.address === w.terminal);
+  // The OpenCode plugin reports status as an object {app, state}.
+  const status = t?.status?.state ?? t?.status;
+  if (!t || t.state !== 'live' || status === 'done') return 'ended';
+  return status === 'idle' ? 'idle' : 'running';
+}
+
+function collectReview(dir, meta, json, root) {
   const { id, range, base, head, agents } = meta;
   const resultsDir = reviewResults(dir, meta);
   const findings = [];
@@ -185,9 +205,21 @@ function collectReview(dir, meta, json) {
     if (dropped) console.error(`warning: ${agent}: dropped ${dropped} invalid finding(s)`);
     for (const f of valid) findings.push({ ...f, agent });
   }
+  const missing = {};
+  for (const agent of agents) {
+    if (counts[agent] !== null) continue;
+    missing[agent] = missingState(id, agent, root);
+    if (missing[agent] === 'idle') {
+      console.error(`warning: ${agent}: reviewer ${id}-${agent} is idle without a result; check it with ${CLI_COMMAND} read ${id}-${agent} before re-running`);
+      continue;
+    }
+    if (missing[agent] !== 'ended') continue;
+    const opts = [`--agents ${agents.join(",")}`, meta.tier && `--tier ${meta.tier}`].filter(Boolean).join(' ');
+    console.error(`warning: ${agent}: reviewer ${id}-${agent} ended without a result; re-run with: ${CLI_COMMAND} review ${range} ${opts}`);
+  }
   const { agreed, only } = groupFindings(findings, agents);
   const sections = [['Agreed', agreed], ...agents.map(agent => ['Only ' + agent, only[agent]])];
-  const results = agents.map(agent => `${agent}: ${counts[agent] ?? 'no result'}`).join(', ');
+  const results = agents.map(agent => `${agent}: ${counts[agent] ?? `no result (${missing[agent]})`}`).join(', ');
   // Keep reviewer text inside its own Markdown item.
   const inline = s => String(s ?? '').replace(/[\r\n]+/g, ' ').replace(/[\\<>\[\]`*]/g, '\\$&');
   const lines = [`# Independent review – ${id}`, '', `Range: ${inline(range)}`, '', `Base: ${base}`, '',
@@ -206,7 +238,7 @@ function collectReview(dir, meta, json) {
   }
   const report = path.join(dir, 'report.md');
   fs.writeFileSync(report, lines.join('\n'));
-  if (json) console.log(JSON.stringify({ ...meta, counts, agreed, only, report }, null, 2));
+  if (json) console.log(JSON.stringify({ ...meta, counts, missing, agreed, only, report }, null, 2));
   else {
     console.log(results);
     console.log(sections.map(([title, groups]) => `${title}: ${groups.length}`).join(', '));
@@ -239,7 +271,7 @@ export function cmdReview(argv) {
     const dir = path.join(reviews, id);
     const meta = reviewMeta(dir);
     if (!meta) die('missing or invalid review metadata for ' + id);
-    return collectReview(dir, meta, a.json);
+    return collectReview(dir, meta, a.json, root);
   }
   startReview(argv, root, reviews);
 }
