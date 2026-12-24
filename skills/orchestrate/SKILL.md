@@ -177,6 +177,7 @@ node "$HOME/.herchestra/bin/herchestra.mjs" spawn claude landing-ui --worktree -
 - Keep verdicts private until all reviewers report. Check `node "$HOME/.herchestra/bin/herchestra.mjs" review list` for missing files. Treat `no result` as incomplete.
 - Read `.orchestra/reviews/auth-review/report.md`. Check shared and unique findings. Reproduce each high or medium finding reported by only one reviewer. Use the three-line grouping only to locate issues.
 - Send confirmed fixes back to the builder (`node "$HOME/.herchestra/bin/herchestra.mjs" send <name> "..."`), or spawn a new worker on the same branch's area after cleaning up the old one. Escalate the tier if the same worker failed twice.
+- Do not forward a reviewer's suggested fix as written. Check the same verdict or state in the code (for example the 60-second idle grace in `waitDone`, `bin/lib/workers.mjs`) and send the fix that matches it, so the next review does not flag it.
 
 ## 5. Merge
 
@@ -187,12 +188,12 @@ node "$HOME/.herchestra/bin/herchestra.mjs" spawn claude landing-ui --worktree -
 
 - Follow `CONTRIBUTING.md`. Keep at least two independent non-authors per PR, excluding yourself, until decision 0001 records five R0/R1 entries. Exclude #6–#8. Then apply the switch and audit rules.
 - Exclude every worker who committed to the PR and anyone who resolved conflicts. Never count the orchestrator in shadow mode. After the switch, count the orchestrator only for a single-reviewer R1 under decision 0001 §3.
-- Own the last edit. Run `node scripts/verify.mjs` on clean final integration HEAD before push. Repeat after any SHA or environment change. Put the JSON path and summary in the PR. Never substitute worker JSON.
+- Own the last edit. Run `node scripts/verify.mjs` on clean integration HEAD before each push. While it runs, do not send fixes to the worker that owns that worktree; a changed worktree makes verify refuse to save evidence with "Uncommitted changes". Save the full output to a file and summarize from that file; do not filter it with grep. Repeat after any SHA or environment change. Put the JSON path and summary in the PR. Never substitute worker JSON.
 - On check or CI failure, stop. Record `owner | SHA | first failing check | next action | pause reason` on one line in the PR or, before opening it, in `.orchestra/handoff.md`. Use `미상` for an unknown reason.
 - Keep each reviewer's PR verdict. Skip reposting the full report.
 - Have authors map every finding as `<PR review ID>/<1-based finding number>` once in one comment. Group only identical failing inputs, results and fixes. Answer once per defect at the highest severity.
 - The orchestrator classifies each fix diff under decision 0001 so that both independent reviewers check R2 fix diffs under a new review ID for each new revision and only reviewers who raised `high` or `medium` findings re-check other fix diffs.
-- Treat new or changed executable behavior beyond the finding as R2. Use a fresh `node "$HOME/.herchestra/bin/herchestra.mjs" review --id` for the independent review.
+- Treat new or changed executable behavior beyond the finding as R2, including a fix that adds a new state, output or warning, or that follows a design change you directed, even if it answers the finding. Classify the fix before you send it to the worker, not after. Use a fresh `node "$HOME/.herchestra/bin/herchestra.mjs" review --id` for the independent review.
 - Run re-checks alongside CI. An R2 fix diff always goes to both independent reviewers under a new review ID, whoever raised the finding.
 - For any other fix diff, do not rerun a full review: send only the reviewers who raised `high` or `medium` findings the previous and current SHAs, their findings, the counterexample and the new JSON path, in their existing sessions, and have them check the fix diff only.
 - Match PR HEAD to the evidence. Check CI and review requirements. Post the merge conditions. Only the authorized orchestrator may squash-merge.
