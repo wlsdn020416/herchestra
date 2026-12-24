@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `herchestra wait` keeps a Mac awake with `caffeinate -i -w` while it waits. Set `HERCHESTRA_NO_KEEP_AWAKE=1` to turn it off.
 - `herchestra spawn` starts the worker hidden with a warning when the Herdr window is not reachable and no `--tab` (other than `auto`) or `--orchestrator` is given, instead of failing.
 - `herchestra review A..B` stops before launching reviewers if A is not an ancestor of B and suggests `A...B`.
 - Reviewers are instructed to run one git command at a time and use Read and Grep for line ranges and searches to avoid approval prompts.

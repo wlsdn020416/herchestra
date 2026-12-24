@@ -1,6 +1,6 @@
 // Small utilities: process helpers, argument parsing.
 
-import { spawnSync } from 'node:child_process';
+import { spawn as nodeSpawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -139,4 +139,14 @@ export function resolveProgram(name) {
     }
   } catch { /* fall through */ }
   return { prefix: [name], batch: true };
+}
+
+// On macOS, keep the machine awake while this process runs (caffeinate exits with it via -w).
+export function keepAwake({ platform = process.platform, env = process.env, spawn = nodeSpawn, pid = process.pid } = {}) {
+  if (platform !== 'darwin' || env.HERCHESTRA_NO_KEEP_AWAKE === '1') return;
+  try {
+    const child = spawn('caffeinate', ['-i', '-w', String(pid)], { detached: true, stdio: 'ignore' });
+    if (child && typeof child.on === 'function') child.on('error', () => {});
+    if (child && typeof child.unref === 'function') child.unref();
+  } catch { /* ignore */ }
 }
