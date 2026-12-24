@@ -5,7 +5,7 @@ import path from 'node:path';
 import { CLI_COMMAND, AGENTS, NAME_RE } from './constants.mjs';
 import { checkHelp, die, parseArgs, run, runJson } from './util.mjs';
 import { loadState, reportsDir, stateRoot, stripBom } from './state.mjs';
-import { prepareSpawn, spawnWorker } from './spawn.mjs';
+import { isFinishedStatus, prepareSpawn, spawnWorker } from './spawn.mjs';
 import { latestReport, reportAttempts } from './workers.mjs';
 
 // ---------- independent review ----------
@@ -182,7 +182,7 @@ function missingState(id, agent, root) {
   const ls = runJson('hc', ['ls', '--json', '--all'], { allowFail: true });
   if (!Array.isArray(ls?.terminals)) return 'unknown';
   const t = ls.terminals.find(x => x.address === w.terminal);
-  if (!t || t.state !== 'live' || t.status === 'done') return 'ended';
+  if (!t || isFinishedStatus(t)) return 'ended';
   return 'running';
 }
 
@@ -208,7 +208,7 @@ function collectReview(dir, meta, json, root) {
     if (counts[agent] !== null) continue;
     missing[agent] = missingState(id, agent, root);
     if (missing[agent] !== 'ended') continue;
-    const opts = [`--agents ${agents.join(",")}`, meta.tier && `--tier ${meta.tier}`, `--id ${id}-r`].filter(Boolean).join(' ');
+    const opts = [`--agents ${agents.join(",")}`, meta.tier && `--tier ${meta.tier}`].filter(Boolean).join(' ');
     console.error(`warning: ${agent}: reviewer ${id}-${agent} ended without a result; re-run with: ${CLI_COMMAND} review ${range} ${opts}`);
   }
   const { agreed, only } = groupFindings(findings, agents);

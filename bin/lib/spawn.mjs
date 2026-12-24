@@ -243,7 +243,7 @@ export function cmdSpawn(argv) {
 // Exact comparison of resolved real paths (no case folding: case-sensitive volumes exist).
 const realPath = x => { try { return fs.realpathSync.native(x); } catch { return path.resolve(x); } };
 const samePathAs = (x, y) => !!x && !!y && realPath(x) === realPath(y);
-const isFinishedStatus = t => t.state !== 'live' || ['done', 'idle'].includes(t.status);
+export const isFinishedStatus = t => t.state !== 'live' || ['done', 'idle'].includes(t.status);
 
 // --cwd points into another worker's worktree: validate the takeover, fail closed. Nothing is
 // changed here; spawnWorker moves the record under the state lock.
