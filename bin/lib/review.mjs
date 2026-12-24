@@ -182,8 +182,10 @@ function missingState(id, agent, root) {
   const ls = runJson('hc', ['ls', '--json', '--all'], { allowFail: true });
   if (!Array.isArray(ls?.terminals)) return 'unknown';
   const t = ls.terminals.find(x => x.address === w.terminal);
-  if (!t || t.state !== 'live' || t.status === 'done') return 'ended';
-  return t.status === 'idle' ? 'idle' : 'running';
+  // The OpenCode plugin reports status as an object {app, state}.
+  const status = t?.status?.state ?? t?.status;
+  if (!t || t.state !== 'live' || status === 'done') return 'ended';
+  return status === 'idle' ? 'idle' : 'running';
 }
 
 function collectReview(dir, meta, json, root) {

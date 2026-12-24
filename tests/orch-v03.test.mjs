@@ -528,6 +528,15 @@ test('review collect tells running, ended and unknown reviewers apart when a res
   // status done -> ended
   fx.env.ORCH_TEST_REPLIES = JSON.stringify({ ls: { terminals: [{ address: 't-c', state: 'live', status: 'done' }] } });
   assert.equal(JSON.parse(succeed(collect())).missing.codex, 'ended');
+  // OpenCode reports status as an object
+  const objStatus = state => { fx.env.ORCH_TEST_REPLIES = JSON.stringify({ ls: { terminals: [{ address: 't-c', state: 'live', status: { app: 'opencode', state } }] } }); };
+  objStatus('done');
+  assert.equal(JSON.parse(succeed(collect())).missing.codex, 'ended');
+  objStatus('idle');
+  assert.equal(JSON.parse(succeed(collect())).missing.codex, 'idle');
+  objStatus('working');
+  assert.equal(JSON.parse(succeed(collect())).missing.codex, 'running');
+  fx.env.ORCH_TEST_REPLIES = JSON.stringify({ ls: { terminals: [{ address: 't-c', state: 'live', status: 'working' }] } });
   // reported but no result file -> ended even while the terminal is live
   fx.env.ORCH_TEST_REPLIES = JSON.stringify({ ls: { terminals: [{ address: 't-c', state: 'live', status: 'working' }] } });
   writeFileSync(path.join(fx.cwd, '.orchestra', 'reports', 'sample-codex-1.md'),
