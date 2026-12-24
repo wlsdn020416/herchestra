@@ -10,6 +10,7 @@
 - Reviewers are instructed to run git in the repository without `-C` to avoid approval prompts.
 - OpenCode spawn warnings distinguish a missing TUI label from a different model. `status` and `status --brief` recheck unconfirmed and mismatched models once per call and show mismatches as `requested→shown!`.
 - Claude reviewers using `--readonly` can run `git ls-tree` to list files at a specific commit without a permission prompt.
+- The orchestrate skill tells the orchestrator to check a reviewer's suggested fix against the code's handling of the same state before sending it, to classify a fix that adds a state, output or warning as R2 before sending it, and to run verify only after review ends, without changing the worktree while it runs.
 - `herchestra <command> --help` and `-h` show command-specific usage. Option errors point to that help, and `wait <name>` suggests `wait done <name>`.
 - The orchestrate skill adds three operating rules: when review rounds trail on, narrow the re-check to the original reviewers' own findings on the fix diff (R2 fixes still go to two independent reviewers); put a fail-closed checklist in tasks that move state; a worker who adds or changes a time-dependent test passes that test file twice in a row, and the orchestrator's `verify` checks the full suite.
 
